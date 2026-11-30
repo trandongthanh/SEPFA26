@@ -3,11 +3,11 @@ import {
   ConflictException,
   GoneException,
   Injectable,
-  InternalServerErrorException,
   Logger,
   OnModuleDestroy,
   OnModuleInit,
   Optional,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -156,7 +156,14 @@ export class EkycService implements OnModuleInit, OnModuleDestroy {
     const frontFile = files[0];
 
     // 1. Gọi AI Service OCR (EasyOCR - Vietnamese) trực tiếp từ buffer trong RAM
-    const { data: ocrResult, error: ocrError } = await this.callAiOcr(frontFile.buffer);
+    const {
+      data: ocrResult,
+      error: ocrError,
+      isServiceError,
+    } = await this.callAiOcr(frontFile.buffer);
+    if (isServiceError) {
+      throw new ServiceUnavailableException(ocrError || 'EKYC_AI_SERVICE_UNAVAILABLE');
+    }
     if (!ocrResult || !ocrResult.full_name) {
       throw new BadRequestException(ocrError || 'EKYC_OCR_FAILED');
     }
@@ -279,15 +286,21 @@ export class EkycService implements OnModuleInit, OnModuleDestroy {
     }
 
     // 2. Gọi AI Service Face Match (DeepFace + ArcFace) hoàn toàn trong RAM
-    const { result: matchResult, error: matchError } = await this.callAiFaceMatch(
-      idCardFile.buffer,
-      selfieFile.buffer,
-    );
+    const {
+      result: matchResult,
+      error: matchError,
+      isServiceError,
+    } = await this.callAiFaceMatch(idCardFile.buffer, selfieFile.buffer);
 
     if (!matchResult) {
+      if (isServiceError) {
+        throw new ServiceUnavailableException(matchError || 'EKYC_AI_SERVICE_UNAVAILABLE');
+      }
       await this.ekycRepo.update(record.id, {
         status: 'REJECTED',
-        rejectionReason: matchError || 'Không thể so khớp khuôn mặt — lỗi AI Service.',
+        rejectionReason:
+          matchError ||
+          'Không thể nhận diện khuôn mặt rõ nét để đối chiếu. Vui lòng chụp lại rõ mặt và đủ ánh sáng.',
         faceMatch: false,
       });
       throw new BadRequestException(matchError || 'EKYC_FACE_MATCH_API_ERROR');
@@ -452,10 +465,23 @@ export class EkycService implements OnModuleInit, OnModuleDestroy {
 
   private ensureAiService() {
     if (!this.aiServiceUrl) {
-      throw new InternalServerErrorException(
-        'AI_SERVICE_URL_NOT_CONFIGURED — Vui lòng cấu hình AI_SERVICE_URL trong .env (mặc định: http://localhost:8000)',
+      this.logger.error(
+        'AI_SERVICE_URL_NOT_CONFIGURED — missing AI_SERVICE_URL in .env',
       );
+      throw new ServiceUnavailableException('EKYC_AI_SERVICE_UNAVAILABLE');
     }
+  }
+
+  private extractAiDetail(rawText: string): string | null {
+    try {
+      const parsed = JSON.parse(rawText) as { detail?: unknown };
+      if (typeof parsed?.detail === 'string' && parsed.detail.trim()) {
+        return parsed.detail.trim();
+      }
+    } catch {
+      // Ignore non-JSON error body
+    }
+    return null;
   }
 
   // ---- AI Service Calls ----
@@ -465,7 +491,11 @@ export class EkycService implements OnModuleInit, OnModuleDestroy {
    */
   private async callAiOcr(
     imageBuffer: Buffer,
-  ): Promise<{ data: AiOcrResponse['data'] | null; error?: string }> {
+  ): Promise<{
+    data: AiOcrResponse['data'] | null;
+    error?: string;
+    isServiceError?: boolean;
+  }> {
     try {
       const formData = new FormData();
       const blob = new Blob([imageBuffer], { type: 'image/jpeg' });
@@ -480,13 +510,32 @@ export class EkycService implements OnModuleInit, OnModuleDestroy {
       if (!res.ok) {
         const text = await res.text();
         this.logger.error(`AI Service OCR error: ${res.status} ${text}`);
-        return { data: null, error: `AI Service OCR lỗi HTTP ${res.status}: ${text}` };
+        if (res.status >= 400 && res.status < 500) {
+          const detail = this.extractAiDetail(text);
+          return {
+            data: null,
+            error:
+              detail ||
+              'Không nhận diện được ảnh mặt trước thẻ CCCD hợp lệ. Vui lòng chụp lại rõ nét, đủ 4 góc thẻ.',
+            isServiceError: false,
+          };
+        }
+        return {
+          data: null,
+          error: 'EKYC_AI_SERVICE_UNAVAILABLE',
+          isServiceError: true,
+        };
       }
 
       const json = (await res.json()) as AiOcrResponse;
 
       if (!json.success || !json.data) {
-        return { data: null, error: 'AI Service OCR không nhận diện được ảnh. Vui lòng chụp lại rõ hơn.' };
+        return {
+          data: null,
+          error:
+            'Không nhận diện được thông tin trên ảnh CCCD. Vui lòng chụp lại rõ nét và đủ ánh sáng.',
+          isServiceError: false,
+        };
       }
 
       this.logger.log(`AI OCR completed in ${json.processing_time_ms}ms (confidence=${(json.data.confidence * 100).toFixed(1)}%)`);
@@ -496,16 +545,17 @@ export class EkycService implements OnModuleInit, OnModuleDestroy {
       this.logger.error(`AI Service OCR exception: ${(err as Error).message}`);
 
       if ((err as Error).name === 'TimeoutError' || (err as Error).message.includes('timeout')) {
-        return { data: null, error: 'AI Service OCR quá thời gian xử lý. Vui lòng thử lại.' };
-      }
-      if ((err as Error).message.includes('ECONNREFUSED') || (err as Error).message.includes('fetch failed')) {
         return {
           data: null,
-          error: `AI Service không khả dụng tại ${this.aiServiceUrl}. Vui lòng kiểm tra AI Service đã chạy chưa (cd AI && python main.py).`,
+          error: 'EKYC_AI_SERVICE_TIMEOUT',
+          isServiceError: true,
         };
       }
-
-      return { data: null, error: `AI Service OCR lỗi: ${(err as Error).message}` };
+      return {
+        data: null,
+        error: 'EKYC_AI_SERVICE_UNAVAILABLE',
+        isServiceError: true,
+      };
     }
   }
 
@@ -515,7 +565,11 @@ export class EkycService implements OnModuleInit, OnModuleDestroy {
   private async callAiFaceMatch(
     idCardBuffer: Buffer,
     selfieBuffer: Buffer,
-  ): Promise<{ result: { isMatch: boolean; similarity: number } | null; error?: string }> {
+  ): Promise<{
+    result: { isMatch: boolean; similarity: number } | null;
+    error?: string;
+    isServiceError?: boolean;
+  }> {
     try {
       const formData = new FormData();
       const idBlob = new Blob([idCardBuffer], { type: 'image/jpeg' });
@@ -532,14 +586,35 @@ export class EkycService implements OnModuleInit, OnModuleDestroy {
       if (!res.ok) {
         const text = await res.text();
         this.logger.error(`AI Service FaceMatch error: ${res.status} ${text}`);
-        return { result: null, error: `AI Service FaceMatch lỗi HTTP ${res.status}: ${text}` };
+        if (res.status >= 400 && res.status < 500) {
+          const detail = this.extractAiDetail(text);
+          return {
+            result: null,
+            error:
+              detail ||
+              'Không thể nhận diện khuôn mặt rõ nét để đối chiếu. Vui lòng chụp lại rõ mặt và đủ ánh sáng.',
+            isServiceError: false,
+          };
+        }
+        return {
+          result: null,
+          error: 'EKYC_AI_SERVICE_UNAVAILABLE',
+          isServiceError: true,
+        };
       }
 
       const json = (await res.json()) as AiFaceMatchResponse;
 
       if (json.data?.error) {
         this.logger.warn(`AI Service FaceMatch returned error: ${json.data.error}`);
-        return { result: null, error: `AI Service FaceMatch: ${json.data.error}` };
+        if (/chưa sẵn sàng|DeepFace|No CUDA|Traceback|Exception/i.test(json.data.error)) {
+          return {
+            result: null,
+            error: 'EKYC_AI_SERVICE_UNAVAILABLE',
+            isServiceError: true,
+          };
+        }
+        return { result: null, error: json.data.error, isServiceError: false };
       }
 
       this.logger.log(
@@ -556,14 +631,18 @@ export class EkycService implements OnModuleInit, OnModuleDestroy {
     } catch (err) {
       this.logger.error(`AI Service FaceMatch exception: ${(err as Error).message}`);
 
-      if ((err as Error).message.includes('ECONNREFUSED') || (err as Error).message.includes('fetch failed')) {
+      if ((err as Error).name === 'TimeoutError' || (err as Error).message.includes('timeout')) {
         return {
           result: null,
-          error: `AI Service không khả dụng tại ${this.aiServiceUrl}. Vui lòng kiểm tra AI Service đã chạy chưa.`,
+          error: 'EKYC_AI_SERVICE_TIMEOUT',
+          isServiceError: true,
         };
       }
-
-      return { result: null, error: `AI Service FaceMatch lỗi: ${(err as Error).message}` };
+      return {
+        result: null,
+        error: 'EKYC_AI_SERVICE_UNAVAILABLE',
+        isServiceError: true,
+      };
     }
   }
 
@@ -630,7 +709,14 @@ export class EkycService implements OnModuleInit, OnModuleDestroy {
     }
 
     // 1. Quét OCR trong RAM
-    const { data: ocrResult, error: ocrError } = await this.callAiOcr(frontFile.buffer);
+    const {
+      data: ocrResult,
+      error: ocrError,
+      isServiceError: ocrIsServiceError,
+    } = await this.callAiOcr(frontFile.buffer);
+    if (ocrIsServiceError) {
+      throw new ServiceUnavailableException(ocrError || 'EKYC_AI_SERVICE_UNAVAILABLE');
+    }
     if (!ocrResult || !ocrResult.full_name) {
       throw new BadRequestException(
         ocrError || 'Không thể đọc được họ tên trên thẻ. Vui lòng chụp rõ nét, đủ ánh sáng và không bị lóa.',
@@ -660,7 +746,13 @@ export class EkycService implements OnModuleInit, OnModuleDestroy {
     // 4. So khớp khuôn mặt trong RAM (KHÔNG upload Cloudinary, KHÔNG lưu URL ảnh)
     const matchRes = await this.callAiFaceMatch(frontFile.buffer, selfieFile.buffer);
     if (!matchRes.result) {
-      throw new BadRequestException(matchRes.error || 'So khớp khuôn mặt eKYC thất bại.');
+      if (matchRes.isServiceError) {
+        throw new ServiceUnavailableException(matchRes.error || 'EKYC_AI_SERVICE_UNAVAILABLE');
+      }
+      throw new BadRequestException(
+        matchRes.error ||
+          'Không thể đối chiếu khuôn mặt. Vui lòng chụp lại rõ mặt và đủ ánh sáng.',
+      );
     }
     const { isMatch, similarity } = matchRes.result;
     if (!isMatch || similarity < FACE_MATCH_THRESHOLD) {
