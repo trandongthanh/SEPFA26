@@ -335,6 +335,41 @@ api.interceptors.response.use(
   }
 );
 
+/**
+ * Lấy access token mới bằng refresh token, dùng chung khoá với 2 interceptor ở trên
+ * (đang có request khác refresh thì đợi kết quả của nó, không gọi /auth/refresh lần hai).
+ * Dùng cho socket /ws: BE từ chối kết nối bằng UNAUTHORIZED khi access token hết hạn,
+ * mà socket không đi qua interceptor của axios nên phải tự xin token mới.
+ * Trả null khi không có refresh token hoặc refresh lỗi. BE từ chối refresh token (4xx) thì
+ * phiên đã chết → xoá phiên như interceptor; lỗi mạng / BE đang khởi động thì giữ phiên để thử lại sau.
+ */
+export async function refreshAccessToken(): Promise<string | null> {
+  const { refreshToken, setTokens, clearAuth } = useAuthStore.getState();
+  if (!refreshToken) return null;
+
+  if (isRefreshing) {
+    return new Promise<string>((resolve, reject) => {
+      failedQueue.push({ resolve, reject });
+    }).catch(() => null);
+  }
+
+  isRefreshing = true;
+  try {
+    const baseURL = api.defaults.baseURL ?? 'https://lancare-hub-api.onrender.com';
+    const res = await axios.post<AuthTokensResponse>(`${baseURL}/api/v1/auth/refresh`, { refreshToken });
+    setTokens({ accessToken: res.data.accessToken, refreshToken: res.data.refreshToken });
+    processQueue(null, res.data.accessToken);
+    return res.data.accessToken;
+  } catch (err) {
+    processQueue(err, null);
+    const status = axios.isAxiosError(err) ? err.response?.status : undefined;
+    if (status !== undefined && status >= 400 && status < 500) clearAuth();
+    return null;
+  } finally {
+    isRefreshing = false;
+  }
+}
+
 // ===== Các hàm gọi API auth (khớp đúng với BE endpoints) =====
 
 export const authApi = {
