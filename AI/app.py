@@ -34,6 +34,7 @@ with gr.Blocks(title="LanCare Hub AI eKYC") as demo:
     btn.click(fn=status_check, inputs=None, outputs=out)
 
 if __name__ == "__main__":
+    # Applies CPU-safe DataLoader(pin_memory=False) patch for ZeroGPU before serving traffic.
     ocr_service.init_reader()
     face_service.init_model()
 

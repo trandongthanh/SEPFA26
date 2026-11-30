@@ -237,15 +237,15 @@ async def anti_fraud_endpoint(
             )
         
         # Overall pass/fail
-        doc_passed = result.get('document_fraud', {}).get('passed', True)
-        selfie_passed = result.get('selfie_liveness', {}).get('is_live', True)
+        doc_passed = bool(result.get('document_fraud', {}).get('passed', True))
+        selfie_passed = bool(result.get('selfie_liveness', {}).get('is_live', True))
         
         elapsed = time.time() - start
         logger.info(f"Anti-fraud analysis completed in {elapsed:.2f}s")
         
         return {
             'success': True,
-            'overall_passed': doc_passed and selfie_passed,
+            'overall_passed': bool(doc_passed and selfie_passed),
             'data': result,
             'processing_time_ms': round(elapsed * 1000),
         }

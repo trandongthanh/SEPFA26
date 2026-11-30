@@ -1,4 +1,5 @@
 import re
+import threading
 import unicodedata
 import cv2
 import numpy as np
@@ -6,6 +7,10 @@ from typing import Optional, List, Dict, Any
 import logging
 
 logger = logging.getLogger(__name__)
+
+_reader_lock = threading.Lock()
+_patch_lock = threading.Lock()
+_dataloader_patched = False
 
 # Try importing EasyOCR
 try:
@@ -87,17 +92,53 @@ NON_PERSON_NAME_KEYWORDS = (
     'THUONG TRU',
 )
 
+def _disable_dataloader_pin_memory() -> None:
+    """Force PyTorch DataLoader(pin_memory=False) so EasyOCR CPU inference never touches CUDA on ZeroGPU."""
+    global _dataloader_patched
+    if _dataloader_patched:
+        return
+    with _patch_lock:
+        if _dataloader_patched:
+            return
+        try:
+            import torch.utils.data
+        except Exception:
+            return
+
+        orig_init = torch.utils.data.DataLoader.__init__
+        if getattr(orig_init, "_lancare_pin_memory_disabled", False):
+            _dataloader_patched = True
+            return
+
+        def _cpu_safe_init(self, *args, **kwargs):
+            if len(args) > 7:
+                args_list = list(args)
+                args_list[7] = False
+                args = tuple(args_list)
+            else:
+                kwargs["pin_memory"] = False
+            kwargs.pop("pin_memory_device", None)
+            return orig_init(self, *args, **kwargs)
+
+        _cpu_safe_init._lancare_pin_memory_disabled = True
+        torch.utils.data.DataLoader.__init__ = _cpu_safe_init
+        _dataloader_patched = True
+        logger.info("Applied CPU-safe PyTorch DataLoader patch (pin_memory=False).")
+
+
 def init_reader():
     """Pre-load EasyOCR model on startup."""
     global reader
+    _disable_dataloader_pin_memory()
     if HAS_EASYOCR:
-        if reader is None:
-            logger.info("Loading EasyOCR reader (vi, en)...")
-            try:
-                reader = easyocr.Reader(['vi', 'en'], gpu=False)
-                logger.info("EasyOCR reader loaded successfully.")
-            except Exception as e:
-                logger.error(f"Failed to load EasyOCR reader: {e}")
+        with _reader_lock:
+            if reader is None:
+                logger.info("Loading EasyOCR reader (vi, en)...")
+                try:
+                    reader = easyocr.Reader(['vi', 'en'], gpu=False)
+                    logger.info("EasyOCR reader loaded successfully.")
+                except Exception as e:
+                    logger.error(f"Failed to load EasyOCR reader: {e}")
 
 def extract_cccd_info(image_bytes: bytes) -> dict:
     """
@@ -105,6 +146,7 @@ def extract_cccd_info(image_bytes: bytes) -> dict:
     Uses EasyOCR if available; otherwise uses fallback image analysis.
     """
     global reader
+    _disable_dataloader_pin_memory()
     if HAS_EASYOCR:
         if reader is None:
             init_reader()
@@ -147,13 +189,15 @@ def _has_clipped_text(text_lines: List[Dict], img_w: int, img_h: int) -> bool:
     return clipped_right >= 2 or clipped_bottom >= 2
 
 def _extract_with_easyocr(image_bytes: bytes) -> dict:
+    _disable_dataloader_pin_memory()
     nparr = np.frombuffer(image_bytes, np.uint8)
     img = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
     if img is None:
         return {"error": "Không thể đọc tệp ảnh. Vui lòng chụp lại hoặc chọn ảnh rõ nét định dạng JPG/PNG."}
 
     img_h, img_w = img.shape[:2]
-    results = reader.readtext(img, detail=1, paragraph=False)
+    with _reader_lock:
+        results = reader.readtext(img, detail=1, paragraph=False)
     text_lines = []
     for (bbox, text, conf) in results:
         xs = [p[0] for p in bbox]
@@ -328,60 +372,147 @@ def _extract_gender(all_text: str) -> Optional[str]:
         return 'Nữ'
     return 'Nam'
 
+def _merge_lines_reading_order(lines: List[Dict]) -> str:
+    """Group OCR boxes into visual rows and join tokens left-to-right within each row."""
+    if not lines:
+        return ""
+    heights = sorted(max(1.0, float(l.get('y_max', l['y']) - l.get('y_min', l['y']))) for l in lines)
+    h_med = heights[len(heights) // 2] if heights else 20.0
+    row_tol = max(12.0, h_med * 0.55)
+
+    ordered = sorted(lines, key=lambda l: l['y'])
+    rows: List[List[Dict]] = []
+    row_y_avgs: List[float] = []
+    for box in ordered:
+        if rows and abs(box['y'] - row_y_avgs[-1]) <= row_tol:
+            rows[-1].append(box)
+            row_y_avgs[-1] = sum(b['y'] for b in rows[-1]) / len(rows[-1])
+        else:
+            rows.append([box])
+            row_y_avgs.append(box['y'])
+
+    row_texts: List[str] = []
+    for row in rows:
+        row.sort(key=lambda b: b.get('x_min', b['x']))
+        joined = ' '.join(b['text'].strip() for b in row if b['text'].strip())
+        joined = re.sub(r'\s+([,.;:])', r'\1', joined)
+        if joined:
+            row_texts.append(joined)
+
+    return _clean_address(', '.join(row_texts))
+
+
+def _box_height(line: Dict) -> float:
+    return max(10.0, float(line.get('y_max', line['y'] + 10) - line.get('y_min', line['y'] - 10)))
+
+
+def _strip_label_trailing_text(line: Dict, label_pattern: str) -> Optional[Dict]:
+    """If an OCR box merged the field label and part of its value, return a synthetic box for the value."""
+    text = line['text'].strip()
+    m = re.search(label_pattern, text, flags=re.IGNORECASE)
+    if not m:
+        return None
+    rem = text[m.end():].lstrip(' :/-').strip()
+    rem_folded = _fold_ascii(rem)
+    if not rem or any(k in rem_folded for k in ('PLACE OF ORIGIN', 'PLACE OF RESIDENCE', 'QUE QUAN', 'THUONG TRU')):
+        return None
+    return {
+        **line,
+        'text': rem,
+        'x_min': line.get('x_max', line['x']),
+        'x': line.get('x_max', line['x']),
+    }
+
+
 def _extract_origin(text_lines: List[Dict]) -> Optional[str]:
-    """Extract Place of Origin (Quê quán) dynamically from text lines."""
-    y_origin_label = None
-    y_residence_label = None
+    """Extract Place of Origin (Quê quán) dynamically with left-to-right row ordering."""
+    origin_lbl_boxes = []
+    residence_lbl_boxes = []
 
     for line in text_lines:
-        t_lower = line['text'].lower()
-        if any(k in t_lower for k in ['quê quán', 'que quan', 'place of origin', 'qu qun']):
-            y_origin_label = line['y']
-        elif any(k in t_lower for k in ['thường trú', 'thuong tru', 'place of residence', 'noi thu']):
-            if y_residence_label is None or line['y'] < y_residence_label:
-                y_residence_label = line['y']
+        folded = _fold_ascii(line['text'])
+        if any(k in folded for k in ['QUE QUAN', 'PLACE OF ORIGIN', 'QU QUN']):
+            origin_lbl_boxes.append(line)
+        elif any(k in folded for k in ['THUONG TRU', 'PLACE OF RESIDENCE', 'NOI THU']):
+            residence_lbl_boxes.append(line)
 
-    if y_origin_label is not None:
-        origin_lines = []
-        for line in text_lines:
-            if line['y'] > y_origin_label + 5:
-                if y_residence_label is not None and line['y'] >= y_residence_label - 5:
-                    continue
-                t = line['text'].strip()
-                if not any(k in t.lower() for k in ['place of', 'quê quán', 'qu quán', 'qu qun', 'place of origin']):
-                    origin_lines.append(t)
-        if origin_lines:
-            merged = ', '.join(origin_lines)
-            return _clean_address(merged)
-    return None
+    if not origin_lbl_boxes:
+        return None
+
+    y_origin = min(b['y'] for b in origin_lbl_boxes)
+    h_origin = max(_box_height(b) for b in origin_lbl_boxes)
+    origin_x_min = min(b.get('x_min', b['x']) for b in origin_lbl_boxes)
+    origin_x_max = max(b.get('x_max', b['x']) for b in origin_lbl_boxes)
+    y_res = min(b['y'] for b in residence_lbl_boxes) if residence_lbl_boxes else None
+    h_res = max((_box_height(b) for b in residence_lbl_boxes), default=20.0)
+
+    origin_boxes: List[Dict] = []
+    for lbl in origin_lbl_boxes:
+        inline_val = _strip_label_trailing_text(lbl, r'(?:quê quán|que quan|place of origin|qu qun)')
+        if inline_val:
+            origin_boxes.append(inline_val)
+
+    for line in text_lines:
+        if line in origin_lbl_boxes:
+            continue
+        folded = _fold_ascii(line['text'])
+        if any(k in folded for k in ['QUE QUAN', 'PLACE OF ORIGIN', 'QU QUN', 'PLACE OF RESIDENCE', 'THUONG TRU']):
+            continue
+        # Ignore left-side portrait / expiry region
+        if line.get('x_max', line['x']) < origin_x_min - 8:
+            continue
+        same_row = abs(line['y'] - y_origin) <= max(12.0, h_origin * 0.6) and line.get('x_min', line['x']) >= origin_x_max - 12
+        below_origin = line['y'] > y_origin + h_origin * 0.45
+        above_res = y_res is None or line['y'] < y_res - max(10.0, h_res * 0.45)
+        if (same_row or below_origin) and above_res:
+            origin_boxes.append(line)
+
+    merged = _merge_lines_reading_order(origin_boxes)
+    return merged or None
+
 
 def _extract_residence(text_lines: List[Dict]) -> Optional[str]:
-    """Extract Place of Residence (Nơi thường trú) dynamically from text lines."""
-    y_residence_label = None
+    """Extract Place of Residence (Nơi thường trú) dynamically with same-row capture & row ordering."""
+    res_lbl_boxes = []
+    for line in text_lines:
+        folded = _fold_ascii(line['text'])
+        if any(k in folded for k in ['THUONG TRU', 'PLACE OF RESIDENCE', 'NOI THU']):
+            res_lbl_boxes.append(line)
+
+    if not res_lbl_boxes:
+        return None
+
+    y_res = max(b['y'] for b in res_lbl_boxes)
+    h_res = max(_box_height(b) for b in res_lbl_boxes)
+    res_x_min = min(b.get('x_min', b['x']) for b in res_lbl_boxes)
+    res_x_max = max(b.get('x_max', b['x']) for b in res_lbl_boxes)
+
+    res_boxes: List[Dict] = []
+    for lbl in res_lbl_boxes:
+        inline_val = _strip_label_trailing_text(lbl, r'(?:nơi\s*thường\s*trú|noi\s*thu\S*\s*tr\S*|thường\s*trú|thuong\s*tru|place of residence)')
+        if inline_val:
+            res_boxes.append(inline_val)
 
     for line in text_lines:
-        t_lower = line['text'].lower()
-        if any(k in t_lower for k in ['thường trú', 'thuong tru', 'place of residence', 'noi thu']):
-            y_residence_label = line['y']
+        if line in res_lbl_boxes:
+            continue
+        t = line['text'].strip()
+        folded = _fold_ascii(t)
+        if any(k in folded for k in ['GIA TRI', 'COGI', 'EXPIRY', 'DATE OF']):
+            continue
+        # Exclude portrait/expiry left column (including standalone expiry dates on far left)
+        if line.get('x_max', line['x']) < res_x_min - 8:
+            continue
+        if re.fullmatch(r'\d{1,2}/\d{1,2}/\d{4}', t) and line.get('x_min', line['x']) < res_x_min + 20:
+            continue
 
-    if y_residence_label is not None:
-        res_lines = []
-        for line in text_lines:
-            # Address lines appear below the residence label and on the right side of portrait
-            if line['y'] > y_residence_label + 5:
-                t = line['text'].strip()
-                t_lower = t.lower()
-                # Ignore expiry date lines (usually on the left side under portrait)
-                if any(k in t_lower for k in ['giá trị', 'gia tri', 'cogi', 'expiry', 'date of', 'gi tr']):
-                    continue
-                # If on the same line as "Place of residence:", strip the label
-                cleaned_t = re.sub(r'^(Noi thu\S+ tr\S+|Place of residence:?)\s*', '', t, flags=re.IGNORECASE).strip()
-                if cleaned_t and not any(k in cleaned_t.lower() for k in ['place of', 'residence', 'thuờng trú', 'noi thu']):
-                    res_lines.append(cleaned_t)
-        if res_lines:
-            merged = ', '.join(res_lines)
-            return _clean_address(merged)
-    return None
+        same_row = abs(line['y'] - y_res) <= max(14.0, h_res * 0.65) and line.get('x_min', line['x']) >= res_x_max - 15
+        below_res = line['y'] > y_res + h_res * 0.45
+        if same_row or below_res:
+            res_boxes.append(line)
+
+    merged = _merge_lines_reading_order(res_boxes)
+    return merged or None
 
 def _clean_address(addr: str) -> str:
     """Generic clean-up for Vietnamese addresses recognized via OCR."""

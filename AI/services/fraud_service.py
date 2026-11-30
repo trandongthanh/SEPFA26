@@ -106,16 +106,16 @@ def analyze_document_fraud(image_bytes: bytes) -> dict:
         
         # Calculate overall fraud score (weighted average)
         # Each sub-score is 0-100 (higher = more suspicious)
-        fraud_score = (
+        fraud_score = float(
             ela_result['score'] * 0.4 +      # ELA has highest weight
             moire_result['score'] * 0.35 +    # Moiré is strong indicator
             edge_result['score'] * 0.25       # Edge is supplementary
         )
         
-        passed = fraud_score < 50  # Under 50 = likely genuine
+        passed = bool(fraud_score < 50)  # Under 50 = likely genuine
         
         result = {
-            'fraud_score': round(fraud_score, 2),
+            'fraud_score': round(float(fraud_score), 2),
             'passed': passed,
             'verdict': 'GENUINE' if passed else 'SUSPICIOUS',
             'details': {
@@ -172,16 +172,16 @@ def analyze_selfie_liveness(image_bytes: bytes) -> dict:
         reflection_result = _reflection_detection(img)
         
         # Combine scores (higher = more likely REAL)
-        liveness_score = (
+        liveness_score = float(
             lbp_result['realness'] * 0.5 +
             color_result['realness'] * 0.3 +
             reflection_result['realness'] * 0.2
         )
         
-        is_live = liveness_score >= 50
+        is_live = bool(liveness_score >= 50)
         
         result = {
-            'liveness_score': round(liveness_score, 2),
+            'liveness_score': round(float(liveness_score), 2),
             'is_live': is_live,
             'verdict': 'REAL' if is_live else 'SPOOF',
             'details': {
@@ -251,7 +251,7 @@ def _ela_analysis(pil_image: Image.Image, quality: int = 90) -> dict:
         # Nghiên cứu trên CASIA 1.0/2.0 cho thấy ảnh gốc có CV ≈ 0.8-1.5,
         # ảnh bị chỉnh sửa có CV ≈ 2.0-4.0+. Hệ số CV*20 + max_diff*0.3
         # giảm false positive từ ảnh smartphone JPEG nén tự nhiên.
-        score = min(100, coefficient_of_variation * 20 + max_diff * 0.3)
+        score = float(min(100, coefficient_of_variation * 20 + max_diff * 0.3))
         
         return {
             'score': round(score, 2),
@@ -312,7 +312,7 @@ def _moire_detection(img: np.ndarray) -> dict:
         #   • Ảnh chụp thật (smartphone → thẻ CCCD): freq_ratio ≈ 0.50 – 0.68
         #   • Ảnh chụp lại qua màn hình LCD/OLED:     freq_ratio ≈ 0.75 – 0.90+
         # Baseline = 0.70 (an toàn cho ảnh nét), Scale = 150 (nhu hòa hơn).
-        score = min(100, max(0, (freq_ratio - MOIRE_BASELINE) * MOIRE_SCALE))
+        score = float(min(100, max(0, (freq_ratio - MOIRE_BASELINE) * MOIRE_SCALE)))
         
         return {
             'score': round(score, 2),
@@ -368,7 +368,7 @@ def _edge_consistency(img: np.ndarray) -> dict:
         
         # Score: 0-100 (higher = more suspicious)
         # Hsu & Chang (ICME 2006): thẻ gốc CV ≈ 0.8-1.2, cắt ghép CV ≈ 1.5-3.0+
-        score = min(100, max(0, (cv_density - EDGE_CV_BASELINE) * EDGE_SCALE))
+        score = float(min(100, max(0, (cv_density - EDGE_CV_BASELINE) * EDGE_SCALE)))
         
         return {
             'score': round(score, 2),
@@ -422,7 +422,7 @@ def _lbp_texture_analysis(img: np.ndarray) -> dict:
         
         # Real faces have diverse LBP patterns (higher entropy)
         # Printed/screen photos have more uniform/periodic patterns (lower entropy)
-        entropy = -np.sum(hist[hist > 0] * np.log2(hist[hist > 0]))
+        entropy = float(-np.sum(hist[hist > 0] * np.log2(hist[hist > 0])))
         
         # Higher entropy = more natural texture = more likely real
         # Chingovska et al. (BIOSIG 2012, IDIAP/EPFL) trên Replay-Attack:
@@ -431,7 +431,7 @@ def _lbp_texture_analysis(img: np.ndarray) -> dict:
         #   Screen replay: entropy ≈ 4.5 – 5.8
         # Dùng LBP_ENTROPY_FLOOR (4.0) và LBP_ENTROPY_CEIL (7.0) để mapping.
         max_entropy = 8.0  # log2(256)
-        realness = min(100, max(0, (entropy - LBP_ENTROPY_FLOOR) / (LBP_ENTROPY_CEIL - LBP_ENTROPY_FLOOR) * 100))
+        realness = float(min(100, max(0, (entropy - LBP_ENTROPY_FLOOR) / (LBP_ENTROPY_CEIL - LBP_ENTROPY_FLOOR) * 100)))
         
         return {
             'realness': round(realness, 2),
@@ -474,8 +474,10 @@ def _color_distribution_analysis(img: np.ndarray) -> dict:
         variation_score = min(100, sat_std * 2)
         brightness_score = min(100, val_std * 1.5)
         
-        realness = (sat_score * 0.4 + variation_score * 0.3 + brightness_score * 0.3)
-        realness = max(0, min(100, realness))
+        realness = float(
+            sat_score * 0.4 + variation_score * 0.3 + brightness_score * 0.3
+        )
+        realness = float(max(0, min(100, realness)))
         
         return {
             'realness': round(realness, 2),
@@ -514,12 +516,12 @@ def _reflection_detection(img: np.ndarray) -> dict:
         contours, _ = cv2.findContours(bright_regions, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
         
         # Count large rectangular bright regions
-        large_bright_regions = sum(1 for c in contours if cv2.contourArea(c) > 500)
+        large_bright_regions = int(sum(1 for c in contours if cv2.contourArea(c) > 500))
         
         # Few/no bright spots and no large bright regions = likely real
         # Many bright spots or large bright regions = likely screen
-        reflection_score = bright_ratio * 500 + large_bright_regions * 10
-        realness = max(0, min(100, 100 - reflection_score))
+        reflection_score = float(bright_ratio * 500 + large_bright_regions * 10)
+        realness = float(max(0, min(100, 100 - reflection_score)))
         
         return {
             'realness': round(realness, 2),
