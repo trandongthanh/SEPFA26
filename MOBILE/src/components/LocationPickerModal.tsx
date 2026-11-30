@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
+  Keyboard,
   Modal,
   StyleSheet,
   Text,
@@ -19,6 +20,8 @@ interface LocationPickerModalProps {
   initialLat?: number | null;
   initialLng?: number | null;
   initialAddress?: string;
+  /** Mở modal là đặt con trỏ vào ô tìm kiếm (khách chạm vào ô địa chỉ để tìm). */
+  autoFocusSearch?: boolean;
   onClose: () => void;
   onSelectLocation: (data: { address: string; lat: number; lng: number }) => void;
 }
@@ -31,10 +34,32 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
   initialLat,
   initialLng,
   initialAddress = '',
+  autoFocusSearch = false,
   onClose,
   onSelectLocation,
 }) => {
   const webViewRef = useRef<WebView>(null);
+  // Chữ do CHƯƠNG TRÌNH điền vào ô tìm (mở modal, chọn gợi ý, kéo/chạm ghim) — không phải khách gõ,
+  // nên không tìm gợi ý lại (trước đây chọn xong / kéo ghim xong là danh sách gợi ý tự bật lên lần nữa).
+  const programmaticQueryRef = useRef<string | null>(null);
+  // Mã của lần tìm / lần đổi toạ độ → địa chỉ mới nhất: kết quả về muộn của lần cũ thì bỏ
+  // (gõ nhanh hoặc chạm liên tục, trước đây kết quả cũ có thể đè kết quả mới).
+  const searchReqRef = useRef(0);
+  const geocodeReqRef = useRef(0);
+  const searchInputRef = useRef<TextInput>(null);
+
+  // Mở từ ô địa chỉ → đặt con trỏ vào ô tìm kiếm. Chờ modal mở xong mới focus: autoFocus lúc vừa gắn
+  // hay bị Modal giành mất focus (gặp cả trên Android lẫn web).
+  useEffect(() => {
+    if (!visible || !autoFocusSearch) return;
+    const timer = setTimeout(() => searchInputRef.current?.focus(), 350);
+    return () => clearTimeout(timer);
+  }, [visible, autoFocusSearch]);
+
+  const setQueryProgrammatically = (text: string) => {
+    programmaticQueryRef.current = text;
+    setSearchQuery(text);
+  };
 
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [predictions, setPredictions] = useState<GoongPrediction[]>([]);
@@ -53,35 +78,51 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
       setLat(startLat);
       setLng(startLng);
       setFormattedAddress(initialAddress);
-      setSearchQuery(initialAddress);
+      setQueryProgrammatically(initialAddress);
       setPredictions([]);
     }
   }, [visible, initialLat, initialLng, initialAddress]);
 
-  // Debounced search for predictions
+  // Gợi ý theo thời gian thực khi khách gõ (chờ 0,4 giây sau lần gõ cuối)
   useEffect(() => {
-    if (!searchQuery || searchQuery.trim().length < 2) {
+    if (searchQuery === programmaticQueryRef.current) {
+      searchReqRef.current += 1;
       setPredictions([]);
+      setSearching(false);
+      return;
+    }
+    programmaticQueryRef.current = null;
+    if (!searchQuery || searchQuery.trim().length < 2) {
+      searchReqRef.current += 1;
+      setPredictions([]);
+      setSearching(false);
       return;
     }
 
+    const reqId = ++searchReqRef.current;
     const timer = setTimeout(async () => {
       setSearching(true);
-      const results = await goongService.searchPlaceAutocomplete(searchQuery);
+      const results = await goongService.searchPlaceAutocomplete(searchQuery, { lat, lng });
+      if (reqId !== searchReqRef.current) return; // đã có lần gõ mới hơn
       setPredictions(results);
       setSearching(false);
     }, 400);
 
     return () => clearTimeout(timer);
+    // lat/lng chỉ dùng để ưu tiên gợi ý gần, không cần tìm lại khi ghim di chuyển.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchQuery]);
 
   // Handle selecting a prediction item
   const handleSelectPrediction = async (item: GoongPrediction) => {
+    Keyboard.dismiss();
     setPredictions([]);
-    setSearchQuery(item.description);
+    setQueryProgrammatically(item.description);
+    const reqId = ++geocodeReqRef.current;
     setGeocoding(true);
 
     const detail = await goongService.getPlaceDetail(item.place_id);
+    if (reqId !== geocodeReqRef.current) return; // khách đã chọn / chạm chỗ khác
     setGeocoding(false);
 
     if (detail) {
@@ -101,25 +142,30 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
     }
   };
 
-  // Handle receiving message from WebView (Leaflet marker drag end)
+  // Tin nhắn từ bản đồ trong WebView: khách kéo ghim (MARKER_DRAGGED) hoặc chạm vào bản đồ (MAP_TAPPED)
+  // → lấy toạ độ mới, đổi ra địa chỉ để tự điền.
   const handleWebViewMessage = async (event: any) => {
     try {
       const data = JSON.parse(event.nativeEvent.data);
-      if (data.type === 'MARKER_DRAGGED' && data.lat && data.lng) {
+      if ((data.type === 'MARKER_DRAGGED' || data.type === 'MAP_TAPPED') && data.lat && data.lng) {
         const draggedLat = Number(data.lat);
         const draggedLng = Number(data.lng);
 
+        Keyboard.dismiss();
+        setPredictions([]);
         setLat(draggedLat);
         setLng(draggedLng);
+        const reqId = ++geocodeReqRef.current;
         setGeocoding(true);
 
         // Reverse Geocode
         const addressText = await goongService.reverseGeocode(draggedLat, draggedLng);
+        if (reqId !== geocodeReqRef.current) return; // khách đã chạm / kéo tiếp chỗ khác
         setGeocoding(false);
 
         if (addressText) {
           setFormattedAddress(addressText);
-          setSearchQuery(addressText);
+          setQueryProgrammatically(addressText);
         }
       }
     } catch (err) {
@@ -184,6 +230,18 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
             .setLngLat([curLng, curLat])
             .addTo(map);
 
+          // Chạm vào bản đồ → ghim nhảy tới chỗ chạm, báo toạ độ về app để tự điền địa chỉ
+          map.on('click', function (e) {
+            marker.setLngLat(e.lngLat);
+            if (window.ReactNativeWebView) {
+              window.ReactNativeWebView.postMessage(JSON.stringify({
+                type: 'MAP_TAPPED',
+                lat: e.lngLat.lat,
+                lng: e.lngLat.lng
+              }));
+            }
+          });
+
           // Event when marker drag ends
           marker.on('dragend', function () {
             var lngLat = marker.getLngLat();
@@ -227,6 +285,7 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
           <View style={styles.searchInputContainer}>
             <Ionicons name="search" size={20} color="#6B7280" style={{ marginRight: 8 }} />
             <TextInput
+              ref={searchInputRef}
               style={styles.searchInput}
               placeholder="Nhập địa chỉ để tìm kiếm..."
               value={searchQuery}
@@ -283,7 +342,7 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
           />
           <View style={styles.mapHintBadge}>
             <Ionicons name="hand-left-outline" size={14} color="#6027D2" />
-            <Text style={styles.mapHintText}>Chạm & Kéo ghim màu tím để tinh chỉnh vị trí</Text>
+            <Text style={styles.mapHintText}>Chạm vào bản đồ hoặc kéo ghim tím để chọn vị trí</Text>
           </View>
         </View>
 
