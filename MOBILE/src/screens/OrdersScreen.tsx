@@ -174,11 +174,17 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({ navigation, route })
   };
 
   const renderOrderItem = ({ item }: { item: OrderItem }) => {
-    const statusInfo = STATUS_MAP[item.status] || {
-      label: item.status,
-      color: '#4A5568',
-      bg: '#EDF2F7',
-    };
+    // Khách đã đồng ý biên bản nhận cây: đơn VẪN là HANDOVER_AWAITING_CONFIRM (BE giữ nguyên tới khi vườn
+    // nộp tiền bảo đảm), chỉ phiên nhận cây sang AWAITING_DEPOSIT — giống màn chi tiết (OrderDetailScreen).
+    const isAwaitingDeposit =
+      item.status === 'HANDOVER_AWAITING_CONFIRM' && item.handoverStatus === 'AWAITING_DEPOSIT';
+    const statusInfo = isAwaitingDeposit
+      ? { label: 'Chờ vườn nộp tiền bảo lãnh', color: '#2563EB', bg: '#EFF6FF' }
+      : STATUS_MAP[item.status] || {
+          label: item.status,
+          color: '#4A5568',
+          bg: '#EDF2F7',
+        };
 
     const formattedDate = item.scheduledPickupAt
       ? new Date(item.scheduledPickupAt).toLocaleDateString('vi-VN')
@@ -242,17 +248,19 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({ navigation, route })
         {item.status === 'HANDOVER_AWAITING_CONFIRM' && (
           <View
             style={{
-              backgroundColor: '#ECFDF5',
+              backgroundColor: isAwaitingDeposit ? '#EFF6FF' : '#ECFDF5',
               borderWidth: 1,
-              borderColor: '#6EE7B7',
+              borderColor: isAwaitingDeposit ? '#93C5FD' : '#6EE7B7',
               borderRadius: 10,
               paddingHorizontal: 10,
               paddingVertical: 8,
               marginBottom: 10,
             }}
           >
-            <Text style={{ fontSize: 12, fontWeight: '700', color: '#047857' }}>
-              Nhà vườn đã tải biên bản bàn giao — Bấm vào đơn để kiểm tra & xác nhận bàn giao cây
+            <Text style={{ fontSize: 12, fontWeight: '700', color: isAwaitingDeposit ? '#1D4ED8' : '#047857' }}>
+              {isAwaitingDeposit
+                ? 'Bạn đã xác nhận bàn giao — Đang chờ nhà vườn nộp tiền bảo lãnh (tối đa 2 giờ)'
+                : 'Nhà vườn đã tải biên bản bàn giao — Bấm vào đơn để kiểm tra & xác nhận bàn giao cây'}
             </Text>
           </View>
         )}
