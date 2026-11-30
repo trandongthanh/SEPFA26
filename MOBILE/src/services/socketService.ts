@@ -182,6 +182,18 @@ class SocketService {
       });
     });
 
+    // 8. Xoá thông báo (ở thiết bị khác) — payload { notificationId, unreadCount } giống notification.read,
+    // nên đi chung listener để cập nhật số trên chuông.
+    s.on('notification.deleted', (data: NotificationReadPayload) => {
+      this.notificationReadListeners.forEach((listener) => {
+        try {
+          listener(data);
+        } catch (e) {
+          console.error(e);
+        }
+      });
+    });
+
     s.on('disconnect', (reason: any) => {
       console.log('[SocketService] Disconnected:', reason);
     });

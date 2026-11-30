@@ -69,12 +69,12 @@ export interface NotificationListResponse {
   unreadCount: number;
   page: number;
   limit: number;
-  totalPages: number;
 }
 
 export interface QueryNotificationsParams {
   page?: number;
   limit?: number;
+  // Chỉ dùng ở FE: BE lọc bằng `isRead` và trả 400 nếu gặp field lạ.
   unreadOnly?: boolean;
 }
 
@@ -85,7 +85,12 @@ export const notificationsApi = {
   },
 
   list: async (params?: QueryNotificationsParams): Promise<NotificationListResponse> => {
-    const res = await api.get<NotificationListResponse>('/api/v1/notifications', { params });
+    const query: { page?: number; limit?: number; isRead?: boolean } = {
+      page: params?.page,
+      limit: params?.limit,
+    };
+    if (params?.unreadOnly) query.isRead = false;
+    const res = await api.get<NotificationListResponse>('/api/v1/notifications', { params: query });
     return res.data;
   },
 

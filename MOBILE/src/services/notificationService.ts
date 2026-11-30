@@ -69,7 +69,6 @@ export interface NotificationListResponse {
   unreadCount: number;
   page: number;
   limit: number;
-  totalPages: number;
 }
 
 export interface QueryNotificationsParams {
@@ -77,6 +76,18 @@ export interface QueryNotificationsParams {
   limit?: number;
   unreadOnly?: boolean;
 }
+
+/**
+ * Mã đơn mà thông báo trỏ tới. BE để orderId trong metadata với khiếu nại, add-on, tiền hoàn,
+ * cuộc gọi nhỡ; báo cáo chăm sóc dùng serviceOrderId; thông báo loại ORDER thì refId chính là mã đơn.
+ */
+export const getNotificationOrderId = (item: NotificationItem): string | null => {
+  const meta = item.metadata ?? {};
+  if (typeof meta.orderId === 'string' && meta.orderId) return meta.orderId;
+  if (typeof meta.serviceOrderId === 'string' && meta.serviceOrderId) return meta.serviceOrderId;
+  if (item.refEntity === 'ORDER' && item.refId) return item.refId;
+  return null;
+};
 
 export const notificationService = {
   /**

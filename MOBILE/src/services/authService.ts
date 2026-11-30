@@ -169,3 +169,17 @@ export const loginWithGoogle = async (
     throw new Error('Không thể kết nối đến máy chủ. Vui lòng kiểm tra kết nối mạng.');
   }
 };
+
+/**
+ * Đăng xuất phía server (POST /auth/logout) — thu hồi refresh token của máy này.
+ * Bắt buộc gửi refreshToken: bỏ trống thì BE thu hồi phiên trên MỌI thiết bị.
+ * Không ném lỗi: mất mạng / token đã hết hạn thì app vẫn xoá token ở máy và về màn đăng nhập.
+ */
+export const logoutFromServer = async (refreshToken: string | null): Promise<void> => {
+  if (!refreshToken) return;
+  try {
+    await apiClient.post('/auth/logout', { refreshToken }, { timeout: 5000 });
+  } catch {
+    // Bỏ qua — phiên sẽ tự hết hạn phía server.
+  }
+};

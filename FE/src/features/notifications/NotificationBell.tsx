@@ -44,6 +44,47 @@ const getNotificationIcon = (type: NotificationType) => {
   return <BellOutlined className="text-blue-500 text-base" />;
 };
 
+// Mã đơn mà thông báo trỏ tới: BE để orderId trong metadata (khiếu nại, add-on, giải ngân, cuộc gọi nhỡ),
+// báo cáo chăm sóc dùng serviceOrderId, thông báo loại ORDER thì refId chính là mã đơn.
+const getNotificationOrderId = (item: NotificationItem): string | null => {
+  const meta = item.metadata ?? {};
+  if (typeof meta.orderId === 'string' && meta.orderId) return meta.orderId;
+  if (typeof meta.serviceOrderId === 'string' && meta.serviceOrderId) return meta.serviceOrderId;
+  if (item.refEntity === 'ORDER' && item.refId) return item.refId;
+  return null;
+};
+
+// Trang cần mở khi bấm thông báo; null = không có trang phù hợp, chỉ đánh dấu đã đọc.
+const getNotificationHref = (item: NotificationItem, role?: string): string | null => {
+  if (role === 'ADMIN') {
+    // Admin không có trang chi tiết đơn → mở trang quản lý tương ứng.
+    switch (item.refEntity) {
+      case 'DISPUTE':
+        return item.refId ? `/admin/disputes/${item.refId}` : '/admin/disputes';
+      case 'DISBURSEMENT':
+        return '/admin/disbursements';
+      case 'PROVIDER_PROFILE':
+        return item.refId ? `/admin/verify/providers/${item.refId}` : '/admin/verify/providers';
+      case 'CUSTOMER_PROFILE':
+        return item.refId ? `/admin/verify/customers/${item.refId}` : '/admin/verify/customers';
+      case 'SERVICE_PACKAGE':
+        return '/admin/verify/packages';
+      default:
+        return null;
+    }
+  }
+
+  if (role === 'PROVIDER') {
+    // Đơn, khiếu nại, add-on, báo cáo chăm sóc, giải ngân, cuộc gọi nhỡ → chi tiết đơn.
+    const orderId = getNotificationOrderId(item);
+    if (orderId) return `/provider/orders/${orderId}`;
+    if (item.refEntity === 'SERVICE_PACKAGE') return '/provider/packages';
+    if (item.refEntity === 'PROVIDER_PROFILE') return '/provider/profile';
+  }
+
+  return null;
+};
+
 export default function NotificationBell() {
   const router = useRouter();
   const user = useAuthStore((s) => s.user);
@@ -79,29 +120,8 @@ export default function NotificationBell() {
     }
     setOpen(false);
 
-    // Điều hướng dựa vào vai trò và refEntity
-    const role = user?.role;
-    if (item.refEntity === 'ORDER' && item.refId) {
-      if (role === 'PROVIDER') {
-        router.push(`/provider/orders/${item.refId}`);
-      }
-    } else if (item.refEntity === 'DISPUTE' && item.refId) {
-      if (role === 'ADMIN') {
-        router.push(`/admin/disputes/${item.refId}`);
-      } else if (role === 'PROVIDER') {
-        router.push(`/provider/orders`);
-      }
-    } else if (item.refEntity === 'DISBURSEMENT') {
-      if (role === 'ADMIN') {
-        router.push(`/admin/disbursements`);
-      }
-    } else if (item.refEntity === 'PROVIDER_PROFILE') {
-      if (role === 'ADMIN') {
-        router.push(`/admin/verify/providers`);
-      } else if (role === 'PROVIDER') {
-        router.push(`/provider/profile`);
-      }
-    }
+    const href = getNotificationHref(item, user?.role);
+    if (href) router.push(href);
   };
 
   const content = (
