@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -20,6 +20,7 @@ import {
 
 interface OrdersScreenProps {
   navigation: any;
+  route?: any;
 }
 
 const TABS = [
@@ -29,6 +30,18 @@ const TABS = [
   { key: 'COMPLETED', label: 'Hoàn thành' },
   { key: 'PAID', label: 'Đã thanh toán' },
 ];
+
+// Tab "Đã thanh toán": mọi đơn đã trả tiền, từ lúc thanh toán tới khi xong / tranh chấp.
+const PAID_TAB_STATUSES = new Set([
+  'PAID',
+  'HANDOVER_IN_PROGRESS',
+  'HANDOVER_AWAITING_CONFIRM',
+  'IN_CARE',
+  'RETURN_IN_PROGRESS',
+  'RETURN_AWAITING_CONFIRM',
+  'COMPLETED',
+  'DISPUTED',
+]);
 
 const STATUS_MAP: Record<string, { label: string; color: string; bg: string }> = {
   DRAFT: { label: 'Đơn nháp', color: '#718096', bg: '#EDF2F7' },
@@ -48,12 +61,17 @@ const STATUS_MAP: Record<string, { label: string; color: string; bg: string }> =
   DISPUTED: { label: 'Tranh chấp', color: '#C53030', bg: '#FED7D7' },
 };
 
-export const OrdersScreen: React.FC<OrdersScreenProps> = ({ navigation }) => {
+export const OrdersScreen: React.FC<OrdersScreenProps> = ({ navigation, route }) => {
   const [orders, setOrders] = useState<OrderItem[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [refreshing, setRefreshing] = useState<boolean>(false);
   const [activeTab, setActiveTab] = useState<string>('ALL');
   const [callingOrderId, setCallingOrderId] = useState<string | null>(null);
+  const [page, setPage] = useState<number>(1);
+  const [hasMore, setHasMore] = useState<boolean>(false);
+  const [loadingMore, setLoadingMore] = useState<boolean>(false);
+  // Tăng mỗi lần tải lại: kết quả của tab cũ về muộn sẽ bị bỏ, không ghi đè tab đang xem.
+  const requestIdRef = useRef(0);
 
   const handleQuickCall = async (orderId: string) => {
     setCallingOrderId(orderId);
@@ -80,38 +98,68 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({ navigation }) => {
     }
   };
 
+  // Tải lại trang 1 của tab. Tab "Đã thanh toán" gộp nhiều trạng thái mà BE chỉ lọc được 1,
+  // nên tải đủ mọi trang rồi lọc ở máy; các tab khác phân trang ở BE, cuộn tới cuối thì tải thêm.
   const fetchOrders = async (statusTab = activeTab) => {
+    const requestId = ++requestIdRef.current;
     try {
       if (statusTab === 'PAID') {
-        const res = await orderService.listOrders('ALL');
-        const paidStatuses = new Set([
-          'PAID',
-          'HANDOVER_IN_PROGRESS',
-          'HANDOVER_AWAITING_CONFIRM',
-          'IN_CARE',
-          'RETURN_IN_PROGRESS',
-          'RETURN_AWAITING_CONFIRM',
-          'COMPLETED',
-          'DISPUTED',
-        ]);
-        setOrders((res.items || []).filter((o) => paidStatuses.has(o.status)));
+        const all = await orderService.listAllOrders('ALL');
+        if (requestId !== requestIdRef.current) return;
+        setOrders(all.filter((o) => PAID_TAB_STATUSES.has(o.status)));
+        setPage(1);
+        setHasMore(false);
       } else {
-        const res = await orderService.listOrders(statusTab);
-        setOrders(res.items || []);
+        const res = await orderService.listOrders(statusTab, 1);
+        if (requestId !== requestIdRef.current) return;
+        setOrders(res.items);
+        setPage(1);
+        setHasMore(res.hasMore);
       }
     } catch (err: any) {
+      if (requestId !== requestIdRef.current) return;
       console.error('Error fetching orders:', err);
       setOrders([]);
+      setHasMore(false);
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (requestId === requestIdRef.current) {
+        setLoading(false);
+        setRefreshing(false);
+      }
+    }
+  };
+
+  const handleLoadMore = async () => {
+    if (!hasMore || loadingMore || loading || refreshing || activeTab === 'PAID') return;
+    const requestId = requestIdRef.current;
+    const nextPage = page + 1;
+    setLoadingMore(true);
+    try {
+      const res = await orderService.listOrders(activeTab, nextPage);
+      if (requestId !== requestIdRef.current) return;
+      // Bỏ trùng phòng khi có đơn mới chen vào làm lệch trang.
+      setOrders((prev) => {
+        const seen = new Set(prev.map((o) => o.id));
+        return [...prev, ...res.items.filter((o) => !seen.has(o.id))];
+      });
+      setPage(nextPage);
+      setHasMore(res.hasMore);
+    } catch (err: any) {
+      console.error('Error loading more orders:', err);
+    } finally {
+      setLoadingMore(false);
     }
   };
 
   useFocusEffect(
     useCallback(() => {
-      fetchOrders(activeTab);
-    }, [activeTab])
+      const initialTab = route?.params?.initialTab;
+      const targetTab = initialTab || activeTab;
+      if (initialTab && initialTab !== activeTab) {
+        setActiveTab(initialTab);
+      }
+      fetchOrders(targetTab);
+    }, [activeTab, route?.params?.initialTab])
   );
 
   const handleTabChange = (tabKey: string) => {
@@ -288,6 +336,13 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({ navigation }) => {
               onRefresh={handleRefresh}
               colors={['#6027D2']}
             />
+          }
+          onEndReached={handleLoadMore}
+          onEndReachedThreshold={0.3}
+          ListFooterComponent={
+            loadingMore ? (
+              <ActivityIndicator style={{ paddingVertical: 16 }} color="#6027D2" />
+            ) : null
           }
           ListEmptyComponent={
             <View style={styles.emptyContainer}>

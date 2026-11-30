@@ -20,6 +20,7 @@ import { CustomerProfileResponse, UpdateCustomerProfilePayload, VerificationStat
 import { storage } from '../utils/storage';
 import { GoogleSignin } from '../utils/googleAuth';
 import { socketService } from '../services/socketService';
+import { logoutFromServer } from '../services/authService';
 import { navigationRef } from '../navigation/navigationRef';
 
 // Nhãn trạng thái xác thực — khớp CUSTOMER_STATUS bên trang admin.
@@ -238,6 +239,11 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ navigation }) => {
 
           try {
             socketService.disconnect();
+          } catch (_) {}
+
+          // Thu hồi phiên trên server trước khi xoá token ở máy (cần access token để gọi).
+          try {
+            await logoutFromServer(await storage.getRefreshToken());
           } catch (_) {}
 
           try {

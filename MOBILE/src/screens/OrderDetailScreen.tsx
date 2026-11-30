@@ -38,8 +38,11 @@ import {
 import { providerService } from '../services/providerService';
 import { calculateRoadDistanceKm } from '../utils/distance';
 import { CustomerCancelSection } from '../components/order/CustomerCancelSection';
+import { CancelledOrderCard } from '../components/order/CancelledOrderCard';
 import { DisputeResultCard } from '../components/order/DisputeResultCard';
 import { SettlementCard, isSettlementShown } from '../components/order/SettlementCard';
+import { PaymentClaimsModal } from '../components/order/PaymentClaimsModal';
+import { paymentClaimService } from '../services/paymentClaimService';
 import { customerFeeFor, formatVnd, toNumber } from '../components/order/orderMoney';
 import {
   videoCallService,
@@ -98,10 +101,15 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
   const [activeCall, setActiveCall] = useState<VideoCallResponseDto | null>(null);
   const [callHistory, setCallHistory] = useState<VideoCallResponseDto[]>([]);
 
+  // Phiếu báo đã chuyển tiền: null = đóng; 'form' mở thẳng form (từ phần thanh toán), 'list' từ tab Hỗ trợ.
+  const [claimsView, setClaimsView] = useState<'form' | 'list' | null>(null);
+  const [claimsCount, setClaimsCount] = useState<number>(0);
+
   // Contract Modal state
   const [contractModalVisible, setContractModalVisible] = useState<boolean>(false);
   const [contractLoading, setContractLoading] = useState<boolean>(false);
   const [contractData, setContractData] = useState<any | null>(null);
+  const [customerProfile, setCustomerProfile] = useState<any | null>(null);
   const [signingLoading, setSigningLoading] = useState<boolean>(false);
 
   // Sign Confirmation Modal state
@@ -459,6 +467,14 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
     fetchDetail();
   }, [orderId]);
 
+  // Số phiếu báo đã gửi, hiện ở thẻ trong tab Hỗ trợ.
+  useEffect(() => {
+    paymentClaimService
+      .listForOrder(orderId)
+      .then((list) => setClaimsCount(list.length))
+      .catch(() => {});
+  }, [orderId]);
+
   // Fetch provider GPS if not on order object
   useEffect(() => {
     const pId = (order as any)?.providerId || order?.provider?.id;
@@ -514,8 +530,12 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
     setContractModalVisible(true);
     setContractLoading(true);
     try {
-      const data = await orderService.getContract(orderId);
+      const [data, prof] = await Promise.all([
+        orderService.getContract(orderId),
+        customerService.getMyProfile().catch(() => null),
+      ]);
       setContractData(data);
+      if (prof) setCustomerProfile(prof);
     } catch (err: any) {
       console.error('Failed to load contract:', err);
       const msg = err?.response?.data?.message || 'Không thể tải chi tiết hợp đồng.';
@@ -739,6 +759,9 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
           </Text>
         </View>
 
+        {/* Đơn đã huỷ: vì sao, ai huỷ, được hoàn bao nhiêu — tự ẩn với trạng thái khác */}
+        <CancelledOrderCard order={order} />
+
         {/* Dynamic Action Section based on Order Status */}
         {order.status === 'AGREEMENT_PENDING' && (
           <View style={[styles.actionBannerCard, { borderColor: '#DD6B20', backgroundColor: '#FFFAF0' }]}>
@@ -788,6 +811,23 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
             >
               <Ionicons name="card-outline" size={18} color="#FFFFFF" />
               <Text style={styles.primaryActionBtnText}>Thanh toán ngay bằng VietQR</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={styles.claimLink}
+              onPress={() => setClaimsView('form')}
+              activeOpacity={0.85}
+              accessibilityRole="button"
+            >
+              <View style={styles.claimLinkIcon}>
+                <Ionicons name="alert" size={16} color="#B45309" />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.claimLinkTitle}>Đã chuyển tiền mà đơn chưa cập nhật?</Text>
+                <Text style={styles.claimLinkSub}>
+                  Gửi phiếu báo kèm ảnh sao kê để admin kiểm tra và hoàn lại khoản đó.
+                </Text>
+              </View>
+              <Ionicons name="chevron-forward" size={18} color="#6027D2" />
             </TouchableOpacity>
           </View>
         )}
@@ -1107,14 +1147,20 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
               { key: 'overview', label: 'Thông tin' },
               {
                 key: 'care',
-                label: careReports.length > 0 ? `Báo cáo (${careReports.length})` : 'Báo cáo',
+                label: 'Báo cáo',
+                badge: careReports.length,
               },
               {
                 key: 'addons',
-                label: addons.length > 0 ? `Dịch vụ thêm (${addons.length})` : 'Dịch vụ thêm',
+                label: 'Dịch vụ thêm',
+                badge: addons.length,
               },
               { key: 'support', label: 'Hỗ trợ' },
-            ] as Array<{ key: 'overview' | 'care' | 'addons' | 'support'; label: string }>
+            ] as Array<{
+              key: 'overview' | 'care' | 'addons' | 'support';
+              label: string;
+              badge?: number;
+            }>
           ).map((tab) => {
             const active = activeTab === tab.key;
             return (
@@ -1127,17 +1173,51 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
                   borderRadius: 9,
                   backgroundColor: active ? '#FFFFFF' : 'transparent',
                   alignItems: 'center',
+                  justifyContent: 'center',
+                  position: 'relative',
                 }}
               >
-                <Text
-                  style={{
-                    fontSize: 12,
-                    fontWeight: active ? '700' : '600',
-                    color: active ? '#6027D2' : '#4A5568',
-                  }}
-                >
-                  {tab.label}
-                </Text>
+                <View style={{ position: 'relative', alignItems: 'center', justifyContent: 'center' }}>
+                  <Text
+                    style={{
+                      fontSize: 12,
+                      fontWeight: active ? '700' : '600',
+                      color: active ? '#6027D2' : '#4A5568',
+                    }}
+                  >
+                    {tab.label}
+                  </Text>
+                  {Boolean(tab.badge && tab.badge > 0) && (
+                    <View
+                      style={{
+                        position: 'absolute',
+                        top: -7,
+                        right: -13,
+                        minWidth: 16,
+                        height: 16,
+                        borderRadius: 8,
+                        backgroundColor: '#E53E3E',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        paddingHorizontal: 3,
+                        borderWidth: 1.5,
+                        borderColor: active ? '#FFFFFF' : '#EDF2F7',
+                      }}
+                    >
+                      <Text
+                        style={{
+                          color: '#FFFFFF',
+                          fontSize: 9,
+                          fontWeight: 'bold',
+                          textAlign: 'center',
+                          includeFontPadding: false,
+                        }}
+                      >
+                        {tab.badge! > 99 ? '99+' : tab.badge}
+                      </Text>
+                    </View>
+                  )}
+                </View>
               </TouchableOpacity>
             );
           })}
@@ -1762,6 +1842,28 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
 
         {activeTab === 'support' && (
           <>
+        {/* Phiếu báo đã chuyển tiền */}
+        <View style={styles.card}>
+          <View style={styles.historyHeader}>
+            <Ionicons name="receipt-outline" size={18} color="#6027D2" />
+            <Text style={styles.cardTitle}>Phiếu báo đã chuyển tiền ({claimsCount})</Text>
+          </View>
+          <Text style={{ fontSize: 13, color: '#4A5568', lineHeight: 18, marginBottom: 12 }}>
+            Bạn đã chuyển tiền (tiền đơn hoặc dịch vụ thêm) mà đơn chưa cập nhật? Gửi phiếu báo kèm ảnh sao kê để admin
+            kiểm tra và hoàn lại khoản đó.
+          </Text>
+          <TouchableOpacity
+            onPress={() => setClaimsView(claimsCount > 0 ? 'list' : 'form')}
+            style={styles.claimCardBtn}
+            activeOpacity={0.85}
+          >
+            <Text style={styles.claimCardBtnText}>
+              {claimsCount > 0 ? 'Xem phiếu đã gửi' : 'Gửi phiếu báo'}
+            </Text>
+            <Ionicons name="chevron-forward" size={16} color="#6027D2" />
+          </TouchableOpacity>
+        </View>
+
         {/* Call History Section */}
         {callHistory.length > 0 && (
           <View style={styles.card}>
@@ -1925,22 +2027,30 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
                 {};
 
               const customerName =
-                customerParty.fullName && customerParty.fullName !== 'Chưa cung cấp'
+                customerParty.fullName && customerParty.fullName !== 'Chưa cung cấp' && customerParty.fullName !== 'Khách hàng'
                   ? customerParty.fullName
-                  : order.customerNote || 'Khách hàng';
+                  : customerProfile?.fullName || (order as any).customer?.fullName || order.customerNote || 'Khách hàng';
               const customerPhone =
                 customerParty.phone && customerParty.phone !== 'Chưa cung cấp'
                   ? customerParty.phone
-                  : 'Chưa cập nhật SĐT';
+                  : customerProfile?.phone || (order as any).customer?.phone || (order as any).customer?.account?.phone || 'Chưa cập nhật SĐT';
               const customerAddress =
                 customerParty.address && customerParty.address !== 'Chưa cung cấp'
                   ? customerParty.address
-                  : order.pickupAddress || 'Chưa cập nhật địa chỉ';
+                  : customerProfile?.defaultPickupAddress || customerProfile?.address || order.pickupAddress || 'Chưa cập nhật địa chỉ';
+              const customerDob =
+                customerParty.dateOfBirth && customerParty.dateOfBirth !== 'Chưa cung cấp' && customerParty.dateOfBirth !== 'Chưa cập nhật'
+                  ? customerParty.dateOfBirth
+                  : customerProfile?.dateOfBirth || (order as any).customer?.dateOfBirth || 'Chưa cung cấp';
+              const customerOrigin =
+                customerParty.placeOfOrigin && customerParty.placeOfOrigin !== 'Chưa cung cấp' && customerParty.placeOfOrigin !== 'Chưa cập nhật'
+                  ? customerParty.placeOfOrigin
+                  : customerProfile?.placeOfOrigin || (order as any).customer?.placeOfOrigin || 'Chưa cung cấp';
 
               const providerName =
                 providerParty.fullName && providerParty.fullName !== 'Chưa cung cấp'
                   ? providerParty.fullName
-                  : order.provider?.gardenName || 'Nhà vườn';
+                  : providerParty.displayName || order.provider?.gardenName || 'Nhà vườn';
               const providerPhone =
                 providerParty.phone && providerParty.phone !== 'Chưa cung cấp'
                   ? providerParty.phone
@@ -1949,6 +2059,14 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
                 providerParty.address && providerParty.address !== 'Chưa cung cấp'
                   ? providerParty.address
                   : order.provider?.address || 'Chưa cập nhật địa chỉ';
+              const providerDob =
+                providerParty.dateOfBirth && providerParty.dateOfBirth !== 'Chưa cung cấp'
+                  ? providerParty.dateOfBirth
+                  : (order.provider as any)?.dateOfBirth || (order.provider as any)?.account?.dateOfBirth || 'Chưa cập nhật';
+              const providerOrigin =
+                providerParty.placeOfOrigin && providerParty.placeOfOrigin !== 'Chưa cung cấp'
+                  ? providerParty.placeOfOrigin
+                  : (order.provider as any)?.placeOfOrigin || (order.provider as any)?.account?.placeOfOrigin || 'Chưa cập nhật';
 
               const agreementNumber =
                 contractData.agreementNo ||
@@ -2028,103 +2146,179 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
                       </View>
 
                       <Text style={styles.contractDocTitle}>HỢP ĐỒNG DỊCH VỤ CHĂM SÓC HOA LAN ĐIỆN TỬ</Text>
-                      <Text style={styles.contractNumber}>Số HĐ: {agreementNumber}</Text>
-                      <Text style={styles.contractDate}>
-                        Mã đơn: {order.orderCode} • Ngày lập: {new Date(agreementDate).toLocaleDateString('vi-VN')}
-                      </Text>
+                      <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', alignItems: 'center', gap: 6, marginTop: 6 }}>
+                        <Text style={{ fontSize: 11.5, color: '#1E1B2E' }}>
+                          Số HĐ: <Text style={{ fontWeight: '700' }}>{agreementNumber}</Text>
+                        </Text>
+                        <Text style={{ fontSize: 11.5, color: '#A0AEC0' }}>•</Text>
+                        <Text style={{ fontSize: 11.5, color: '#1E1B2E' }}>
+                          Mã đơn: <Text style={{ fontWeight: '700' }}>{order.orderCode}</Text>
+                        </Text>
+                        <Text style={{ fontSize: 11.5, color: '#A0AEC0' }}>•</Text>
+                        <Text style={{ fontSize: 11.5, color: '#1E1B2E' }}>
+                          Ngày lập: <Text style={{ fontWeight: '700' }}>{new Date(agreementDate).toLocaleDateString('vi-VN')}</Text>
+                        </Text>
+                      </View>
 
                       {/* Legal basis */}
                       <View style={styles.legalBasisBox}>
                         <Text style={styles.legalBasisText}>
-                          • Căn cứ Bộ luật Dân sự số 91/2015/QH13 ngày 24/11/2015;{'\n'}
-                          • Căn cứ Luật Giao dịch điện tử số 20/2023/QH15 ngày 22/06/2023;{'\n'}
-                          • Căn cứ thỏa thuận tự nguyện và khảo sát trực tuyến trên Nền tảng LanCare Hub.
+                          • Căn cứ Bộ luật Dân sự số 91/2015/QH13 ngày 24/11/2015 của Quốc hội Nước CHXHCN Việt Nam;{'\n'}
+                          • Căn cứ Luật Giao dịch điện tử số 20/2023/QH15 ngày 22/06/2023 và các văn bản hướng dẫn thi hành;{'\n'}
+                          • Căn cứ thỏa thuận tự nguyện và biên bản khảo sát trực tuyến qua video call giữa hai bên trên Nền tảng LanCare Hub.
+                        </Text>
+                        <Text style={[styles.legalBasisText, { fontStyle: 'normal', fontWeight: '600', color: '#374151', marginTop: 6 }]}>
+                          Hôm nay, hai bên thống nhất ký kết Hợp đồng dịch vụ chăm sóc hoa lan điện tử với các điều khoản chi tiết như sau:
                         </Text>
                       </View>
                     </View>
 
                     {/* Parties info */}
                     <View style={styles.contractCard}>
-                      <Text style={styles.contractSectionTitle}>I. CÁC BÊN GIAO KẾT</Text>
-                      <View style={styles.partyBox}>
-                        <Text style={styles.partyRole}>BÊN A (BÊN THUÊ DỊCH VỤ / KHÁCH HÀNG):</Text>
-                        <Text style={styles.partyName}>{customerName}</Text>
-                        <Text style={styles.partyDetail}>SĐT: {customerPhone}</Text>
-                        <Text style={styles.partyDetail}>Địa chỉ: {customerAddress}</Text>
-                        <Text style={styles.partyDetail}>
-                          Số CCCD: {customerParty.identityNumber && customerParty.identityNumber !== 'Chưa cung cấp' ? customerParty.identityNumber : 'Chưa cập nhật'}
-                        </Text>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 12 }}>
+                        <Ionicons name="person-outline" size={16} color="#6027D2" />
+                        <Text style={styles.contractSectionTitle}>I. THÔNG TIN CÁC BÊN GIAO KẾT</Text>
                       </View>
 
-                      <View style={[styles.partyBox, { marginTop: 10, borderLeftColor: '#16A34A' }]}>
-                        <Text style={[styles.partyRole, { color: '#16A34A' }]}>BÊN B (BÊN CUNG CẤP DỊCH VỤ / NHÀ VƯỜN):</Text>
+                      {/* Bên A */}
+                      <View style={styles.partyBoxA}>
+                        <View style={styles.partyBadgeA}>
+                          <Text style={styles.partyBadgeTextA}>BÊN A (BÊN THUÊ DỊCH VỤ / KHÁCH HÀNG)</Text>
+                        </View>
+                        <Text style={styles.partyName}>{customerName}</Text>
+                        <View style={{ marginTop: 4 }}>
+                          <View style={styles.partyRow}>
+                            <Text style={styles.partyRowLabel}>Số điện thoại:</Text>
+                            <Text style={styles.partyRowVal}>{customerPhone}</Text>
+                          </View>
+                          <View style={styles.partyRow}>
+                            <Text style={styles.partyRowLabel}>Địa chỉ:</Text>
+                            <Text style={styles.partyRowVal}>{customerAddress}</Text>
+                          </View>
+                          <View style={styles.partyRow}>
+                            <Text style={styles.partyRowLabel}>Ngày sinh:</Text>
+                            <Text style={styles.partyRowVal}>{customerDob}</Text>
+                          </View>
+                          <View style={styles.partyRow}>
+                            <Text style={styles.partyRowLabel}>Quê quán:</Text>
+                            <Text style={styles.partyRowVal}>{customerOrigin}</Text>
+                          </View>
+                        </View>
+                      </View>
+
+                      {/* Bên B */}
+                      <View style={styles.partyBoxB}>
+                        <View style={styles.partyBadgeB}>
+                          <Text style={styles.partyBadgeTextB}>BÊN B (BÊN CUNG CẤP DỊCH VỤ / NHÀ VƯỜN)</Text>
+                        </View>
                         <Text style={styles.partyName}>{providerName}</Text>
-                        <Text style={styles.partyDetail}>SĐT: {providerPhone}</Text>
-                        <Text style={styles.partyDetail}>Địa chỉ vườn: {providerAddress}</Text>
-                        <Text style={styles.partyDetail}>
-                          Định danh/GPKD: {providerParty.identityNumber && providerParty.identityNumber !== 'Chưa cung cấp' ? providerParty.identityNumber : 'Đã xác minh'}
-                        </Text>
+                        <View style={{ marginTop: 4 }}>
+                          <View style={styles.partyRow}>
+                            <Text style={styles.partyRowLabel}>Số điện thoại:</Text>
+                            <Text style={styles.partyRowVal}>{providerPhone}</Text>
+                          </View>
+                          <View style={styles.partyRow}>
+                            <Text style={styles.partyRowLabel}>Địa chỉ vườn:</Text>
+                            <Text style={styles.partyRowVal}>{providerAddress}</Text>
+                          </View>
+                          <View style={styles.partyRow}>
+                            <Text style={styles.partyRowLabel}>Ngày sinh:</Text>
+                            <Text style={styles.partyRowVal}>{providerDob}</Text>
+                          </View>
+                          <View style={styles.partyRow}>
+                            <Text style={styles.partyRowLabel}>Quê quán:</Text>
+                            <Text style={styles.partyRowVal}>{providerOrigin}</Text>
+                          </View>
+                        </View>
                       </View>
                     </View>
 
                     {/* Service & Schedule info */}
                     <View style={styles.contractCard}>
-                      <Text style={styles.contractSectionTitle}>II. GÓI DỊCH VỤ & LỊCH TRÌNH THỰC HIỆN</Text>
-                      <View style={styles.infoRow}>
-                        <Text style={styles.infoLabel}>Gói dịch vụ:</Text>
-                        <Text style={styles.infoValue}>{orderSummary.servicePackageName || 'Chăm sóc hoa lan chuyên sâu'}</Text>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 12 }}>
+                        <Ionicons name="calendar-outline" size={16} color="#6027D2" />
+                        <Text style={styles.contractSectionTitle}>II. THÔNG TIN GÓI DỊCH VỤ & LỊCH TRÌNH THỰC HIỆN</Text>
                       </View>
-                      <View style={styles.infoRow}>
-                        <Text style={styles.infoLabel}>Thời gian chăm sóc:</Text>
-                        <Text style={[styles.infoValue, { color: '#6027D2', fontWeight: '700' }]}>
-                          {orderSummary.durationDays || order.durationDaysSnapshot || 30} ngày
-                        </Text>
-                      </View>
-                      <View style={styles.infoRow}>
-                        <Text style={styles.infoLabel}>Tần suất báo cáo:</Text>
-                        <Text style={styles.infoValue}>
-                          Mỗi {orderSummary.reportFrequencyDays || order.reportFrequencySnapshot || 7} ngày/lần kèm ảnh hiện trạng
-                        </Text>
-                      </View>
-                      <View style={styles.infoRow}>
-                        <Text style={styles.infoLabel}>Hẹn lấy cây:</Text>
-                        <Text style={styles.infoValue}>
-                          {orderSummary.scheduledPickupAt ? new Date(orderSummary.scheduledPickupAt).toLocaleDateString('vi-VN') : 'Theo lịch hẹn'}
-                        </Text>
-                      </View>
-                      <View style={[styles.infoRow, { borderBottomWidth: 0 }]}>
-                        <Text style={styles.infoLabel}>Địa chỉ lấy:</Text>
-                        <Text style={[styles.infoValue, { flex: 1, textAlign: 'right' }]}>
-                          {orderSummary.pickupAddress || order.pickupAddress || customerAddress}
-                        </Text>
+
+                      <View style={styles.innerCardWrapper}>
+                        <View style={styles.contractInfoRow}>
+                          <Text style={styles.contractInfoLabel}>Gói dịch vụ:</Text>
+                          <Text style={[styles.infoValueDark, { flex: 1, textAlign: 'right' }]}>{orderSummary.servicePackageName || 'Chăm sóc hoa lan chuyên sâu'}</Text>
+                        </View>
+                        <View style={styles.contractInfoRow}>
+                          <Text style={styles.contractInfoLabel}>Thời hạn chăm sóc:</Text>
+                          <Text style={[styles.infoValueDark, { color: '#6027D2', fontWeight: '800' }]}>
+                            {orderSummary.durationDays || order.durationDaysSnapshot || 30} ngày
+                          </Text>
+                        </View>
+                        <View style={styles.contractInfoRow}>
+                          <Text style={styles.contractInfoLabel}>Tần suất gửi báo cáo:</Text>
+                          <View style={{ flex: 1, alignItems: 'flex-end' }}>
+                            <Text style={styles.infoValueDark}>
+                              Mỗi {orderSummary.reportFrequencyDays || order.reportFrequencySnapshot || 7} ngày / lần
+                            </Text>
+                            <Text style={{ fontSize: 10.5, color: '#718096', fontStyle: 'italic', marginTop: 1 }}>
+                              (kèm ảnh & video hiện trạng)
+                            </Text>
+                          </View>
+                        </View>
+                        <View style={styles.contractInfoRow}>
+                          <Text style={styles.contractInfoLabel}>Ngày hẹn lấy/tiếp nhận:</Text>
+                          <Text style={styles.infoValueDark}>
+                            {orderSummary.scheduledPickupAt ? new Date(orderSummary.scheduledPickupAt).toLocaleDateString('vi-VN') : 'Theo lịch hẹn'}
+                          </Text>
+                        </View>
+                        <View style={[styles.contractInfoRow, { borderBottomWidth: 0 }]}>
+                          <Text style={styles.contractInfoLabel}>Địa chỉ giao nhận cây:</Text>
+                          <Text style={[styles.infoValueDark, { flex: 1, textAlign: 'right' }]} numberOfLines={3}>
+                            {orderSummary.pickupAddress || order.pickupAddress || customerAddress}
+                          </Text>
+                        </View>
                       </View>
                     </View>
 
                     {/* Plants list */}
                     <View style={styles.contractCard}>
-                      <Text style={styles.contractSectionTitle}>
-                        III. DANH MỤC CÂY GIAO NHẬN ({contractData.plants?.length || 0} chậu)
-                      </Text>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12, gap: 8 }}>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1 }}>
+                          <Ionicons name="images-outline" size={16} color="#6027D2" />
+                          <Text style={styles.contractSectionTitle} numberOfLines={1}>
+                            III. DANH MỤC CÂY GIAO NHẬN & MỨC ĐỀN BÙ
+                          </Text>
+                        </View>
+                        <Text style={{ fontSize: 11, color: '#6B7280', fontWeight: '700', flexShrink: 0 }}>
+                          ({contractData.plants?.length || 0} chậu cây)
+                        </Text>
+                      </View>
+
                       {contractData.plants?.map((plant: any, index: number) => {
                         const declared = plant.declaredValue ? Number(plant.declaredValue) : 0;
-                        // Mức đền theo luật đền thật của BE (orders/compensation-cap.ts): 100% giá khai; không khai = 2 × giá gói.
                         const comp = plant.isValueDeclared && declared > 0
                           ? declared
                           : 2 * Number(pricing.basePricePerPlant || 0);
 
                         return (
-                          <View key={index} style={styles.contractPlantItem}>
-                            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-                              <Text style={styles.contractPlantName}>
-                                {index + 1}. {plant.name}
-                              </Text>
-                              <Text style={{ fontSize: 11, color: '#718096', fontStyle: 'italic' }}>
-                                {plant.speciesName || 'Chưa định danh'}
-                              </Text>
+                          <View key={index} style={styles.contractPlantCard}>
+                            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+                              <View style={{ flex: 1, marginRight: 8 }}>
+                                <Text style={styles.contractPlantName}>
+                                  #{index + 1}. {plant.name}
+                                </Text>
+                                <Text style={{ fontSize: 11, color: '#6B7280', fontStyle: 'italic', marginTop: 1 }}>
+                                  {plant.speciesName || 'Chưa định danh'}
+                                </Text>
+                              </View>
+                              {plant.initialPhotos && plant.initialPhotos.length > 0 && (
+                                <Image
+                                  source={{ uri: plant.initialPhotos[0] }}
+                                  style={{ width: 42, height: 42, borderRadius: 8, borderWidth: 1, borderColor: '#E2E8F0' }}
+                                />
+                              )}
                             </View>
-                            <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginTop: 4 }}>
-                              <Text style={styles.contractPlantValue}>
-                                Giá trị: {declared > 0 ? `${declared.toLocaleString('vi-VN')} VNĐ` : 'Không khai báo'}
+
+                            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 8, paddingTop: 6, borderTopWidth: 1, borderTopColor: '#ECE7FA', flexWrap: 'wrap', gap: 6 }}>
+                              <Text style={{ fontSize: 11, color: '#6B7280' }}>
+                                Giá trị khai báo: <Text style={{ color: '#374151', fontWeight: '600' }}>{declared > 0 ? `${declared.toLocaleString('vi-VN')} VNĐ` : 'Không khai báo'}</Text>
                               </Text>
                               <Text style={{ fontSize: 11, fontWeight: '700', color: '#DC2626' }}>
                                 Đền tối đa (100%): {comp > 0 ? `${comp.toLocaleString('vi-VN')} VNĐ` : 'Theo giá gói'}
@@ -2137,105 +2331,151 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
 
                     {/* Pricing & Escrow */}
                     <View style={styles.contractCard}>
-                      <Text style={styles.contractSectionTitle}>IV. CHI PHÍ DỊCH VỤ & LANCARE ESCROW</Text>
-                      <View style={styles.pricingRow}>
-                        <Text style={styles.pricingLabel}>Phí chăm sóc tạm tính:</Text>
-                        <Text style={styles.pricingValue}>
-                          {Number(pricing.provisionalTotal || order.provisionalTotal || 0).toLocaleString('vi-VN')} VNĐ
-                        </Text>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 12 }}>
+                        <Ionicons name="card-outline" size={16} color="#6027D2" />
+                        <Text style={styles.contractSectionTitle}>IV. CHI PHÍ DỊCH VỤ & QUY ĐỊNH BẢO CHỨNG THANH TOÁN (ESCROW)</Text>
                       </View>
-                      <View style={styles.pricingRow}>
-                        <View style={{ flex: 1, marginRight: 8 }}>
-                          <Text style={styles.pricingLabel}>Phí vận chuyển giao nhận:</Text>
-                          {orderDistanceKm !== null ? (
-                            <Text style={{ fontSize: 11, color: '#6027D2', marginTop: 1, fontWeight: '500' }}>
-                              (Khoảng cách định vị: ~{orderDistanceKm} km)
-                            </Text>
-                          ) : null}
+
+                      <View style={styles.innerCardWrapper}>
+                        <View style={styles.pricingRow}>
+                          <Text style={styles.pricingLabel}>Phí dịch vụ chăm sóc:</Text>
+                          <Text style={styles.pricingValue}>
+                            {Number(pricing.provisionalTotal || order.provisionalTotal || 0).toLocaleString('vi-VN')} VNĐ
+                          </Text>
                         </View>
-                        <Text style={styles.pricingValue}>
-                          {Number(pricing.pickupFee || order.pickupFeeSnapshot || 0).toLocaleString('vi-VN')} VNĐ
-                        </Text>
-                      </View>
-                      <View style={[styles.pricingRow, { borderBottomWidth: 0, paddingTop: 8 }]}>
-                        <Text style={[styles.pricingLabel, { fontWeight: '700', color: '#1A202C' }]}>TỔNG CỘNG:</Text>
-                        <Text style={[styles.pricingValue, { fontSize: 15, fontWeight: '800', color: '#6027D2' }]}>
-                          {Number(
-                            pricing.grandTotal ||
-                            (Number(pricing.provisionalTotal || order.provisionalTotal || 0) +
-                             Number(pricing.pickupFee || order.pickupFeeSnapshot || 0))
-                          ).toLocaleString('vi-VN')} VNĐ
-                        </Text>
-                      </View>
-                      <View style={[styles.clauseHighlight, { backgroundColor: '#EFF6FF', borderColor: '#BFDBFE', marginTop: 8 }]}>
-                        <Ionicons name="shield-checkmark" size={18} color="#2563EB" />
-                        <Text style={[styles.clauseHighlightText, { color: '#1E40AF', fontSize: 11 }]}>
-                          Bảo chứng LanCare Escrow: Toàn bộ chi phí được hệ thống tạm giữ an toàn và chỉ thanh toán cho Nhà vườn sau khi bạn kiểm tra và xác nhận bàn giao nhận lại cây đạt yêu cầu.
-                        </Text>
+                        <View style={styles.pricingRow}>
+                          <View style={{ flex: 1, marginRight: 8 }}>
+                            <Text style={styles.pricingLabel}>Phí vận chuyển giao nhận:</Text>
+                            {orderDistanceKm !== null ? (
+                              <Text style={{ fontSize: 11, color: '#6027D2', marginTop: 1, fontWeight: '500' }}>
+                                (Khoảng cách định vị: ~{orderDistanceKm} km)
+                              </Text>
+                            ) : null}
+                          </View>
+                          <Text style={styles.pricingValue}>
+                            {Number(pricing.pickupFee || order.pickupFeeSnapshot || 0).toLocaleString('vi-VN')} VNĐ
+                          </Text>
+                        </View>
+                        <View style={[styles.pricingRow, { borderBottomWidth: 0, paddingTop: 10 }]}>
+                          <Text style={[styles.pricingLabel, { fontWeight: '800', color: '#1E1B2E', fontSize: 13 }]}>TỔNG GIÁ TRỊ HỢP ĐỒNG:</Text>
+                          <Text style={[styles.pricingValue, { fontSize: 16, fontWeight: '900', color: '#6027D2' }]}>
+                            {Number(
+                              pricing.grandTotal ||
+                              (Number(pricing.provisionalTotal || order.provisionalTotal || 0) +
+                               Number(pricing.pickupFee || order.pickupFeeSnapshot || 0))
+                            ).toLocaleString('vi-VN')}{' '}
+                            VNĐ
+                          </Text>
+                        </View>
+
+                        <View style={[styles.clauseHighlight, { backgroundColor: '#EFF6FF', borderColor: '#BFDBFE', marginTop: 10 }]}>
+                          <Ionicons name="shield-checkmark" size={18} color="#2563EB" style={{ marginTop: 2 }} />
+                          <Text style={[styles.clauseHighlightText, { color: '#1E40AF', fontSize: 11, lineHeight: 16 }]}>
+                            <Text style={{ fontWeight: '700' }}>Cơ chế bảo vệ LanCare Escrow: </Text>
+                            Toàn bộ chi phí dịch vụ được tạm giữ an toàn trong tài khoản trung gian của LanCare Hub. Nhà vườn chỉ được giải ngân sau khi hoàn tất quy trình bàn giao cây và Khách hàng đã kiểm tra, ký xác nhận nghiệm thu đạt yêu cầu.
+                          </Text>
+                        </View>
                       </View>
                     </View>
 
                     {/* Compensation policy */}
                     <View style={styles.contractCard}>
-                      <Text style={styles.contractSectionTitle}>V. CHÍNH SÁCH BỒI THƯỜNG THIỆT HẠI (TỐI ĐA 100%)</Text>
-                      <View style={styles.clauseHighlight}>
-                        <Ionicons name="shield-checkmark" size={20} color="#059669" />
-                        <Text style={styles.clauseHighlightText}>
-                          Cam kết bồi thường tối đa 100% giá trị khai báo của cây (cây không khai giá: tối đa 2 lần giá gói) nếu xảy ra rủi ro trong suốt quá trình chăm sóc hoặc vận chuyển theo thỏa thuận.
-                        </Text>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 12 }}>
+                        <Ionicons name="shield-checkmark-outline" size={16} color="#6027D2" />
+                        <Text style={styles.contractSectionTitle}>V. CHÍNH SÁCH BỒI THƯỜNG THIỆT HẠI (TỐI ĐA 100%)</Text>
                       </View>
-                      <Text style={styles.clauseSummary}>
-                        • Áp dụng khi cây chết, thối ngọn/thối rễ nghiêm trọng do lỗi kỹ thuật chăm sóc của Nhà vườn{'\n'}
-                        • Áp dụng khi cây bị dập nát, gãy hỏng nặng hoặc thất lạc trong quá trình vận chuyển giao nhận
-                      </Text>
+
+                      <View style={styles.compensationContainer}>
+                        <Text style={styles.compensationHeader}>
+                          Mức bồi thường: <Text style={{ color: '#6027D2', fontWeight: '700' }}>tối đa 100% giá trị khai báo của cây</Text> (cây không khai giá: tối đa 2 lần giá gói), đã được hai bên thống nhất tại thời điểm ký hợp đồng.
+                        </Text>
+                        <View style={styles.compensationSubCard}>
+                          <Text style={styles.compensationSubTitle}>Trong quá trình chăm sóc:</Text>
+                          <Text style={styles.compensationSubText}>• Cây suy yếu nghiêm trọng so với biên bản bàn giao ban đầu{'\n'}• Cây chết do lỗi kỹ thuật chăm sóc của Nhà vườn{'\n'}• Cây bị thất lạc trong thời gian lưu giữ tại vườn</Text>
+                        </View>
+                        <View style={styles.compensationSubCard}>
+                          <Text style={styles.compensationSubTitle}>Trong quá trình vận chuyển:</Text>
+                          <Text style={styles.compensationSubText}>• Cây bị dập gãy ngọn, hư hỏng nặng khi giao nhận{'\n'}• Cây bị thất lạc trong quá trình vận chuyển</Text>
+                        </View>
+                      </View>
                     </View>
 
                     {/* Clauses */}
                     <View style={styles.contractCard}>
-                      <Text style={styles.contractSectionTitle}>VI. CÁC ĐIỀU KHOẢN THỎA THUẬN CHUNG</Text>
-                      {clausesToRender.map((clause: string, cIdx: number) => (
-                        <View key={cIdx} style={{ marginBottom: 8 }}>
-                          <Text style={{ fontSize: 11.5, color: '#2D3748', lineHeight: 18 }}>
-                            <Text style={{ fontWeight: '700', color: '#1A202C' }}>{clause.split(':')[0]}:</Text>
-                            {clause.includes(':') ? clause.substring(clause.indexOf(':') + 1) : clause}
-                          </Text>
-                        </View>
-                      ))}
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 12 }}>
+                        <Ionicons name="document-text-outline" size={16} color="#6027D2" />
+                        <Text style={styles.contractSectionTitle}>VI. CÁC ĐIỀU KHOẢN THỎA THUẬN CHUNG</Text>
+                      </View>
+
+                      <View style={styles.clausesWrapper}>
+                        {clausesToRender.map((clause: string, cIdx: number) => {
+                          const parts = clause.split(':');
+                          const title = parts[0];
+                          const rest = clause.includes(':') ? clause.substring(clause.indexOf(':') + 1) : '';
+                          return (
+                            <View key={cIdx} style={{ marginBottom: 8 }}>
+                              <Text style={{ fontSize: 11.5, color: '#4B4764', lineHeight: 18 }}>
+                                <Text style={{ fontWeight: '700', color: '#1E1B2E' }}>{title}:</Text>
+                                {rest}
+                              </Text>
+                            </View>
+                          );
+                        })}
+                      </View>
                     </View>
 
                     {/* Signatures status */}
                     <View style={styles.contractCard}>
-                      <Text style={styles.contractSectionTitle}>VII. TÌNH TRẠNG CHỮ KÝ ĐIỆN TỬ</Text>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 12 }}>
+                        <Ionicons name="create-outline" size={16} color="#6027D2" />
+                        <Text style={styles.contractSectionTitle}>VII. XÁC NHẬN CHỮ KÝ ĐIỆN TỬ CỦA HAI BÊN</Text>
+                      </View>
+
                       <View style={styles.signatureRow}>
-                        <View style={[styles.signatureBlock, isCustomerSigned && { borderColor: '#10B981', backgroundColor: '#F0FDF4' }]}>
-                          <Text style={styles.sigRole}>Bên A (Khách hàng)</Text>
-                          <Text style={{ fontSize: 12, fontWeight: '700', color: '#1A202C', marginBottom: 4 }}>
-                            {customerSig?.signerName || customerName}
-                          </Text>
+                        {/* Bên A */}
+                        <View style={[styles.signatureBlockA, isCustomerSigned && styles.signatureBlockSigned]}>
+                          <Text style={styles.sigRoleA}>ĐẠI DIỆN BÊN A (KHÁCH HÀNG)</Text>
+                          <Text style={styles.sigName}>{customerSig?.signerName || customerName}</Text>
                           {isCustomerSigned ? (
-                            <View style={styles.signedBadge}>
-                              <Ionicons name="checkmark-circle" size={14} color="#059669" />
-                              <Text style={styles.signedText}>ĐÃ KÝ ĐIỆN TỬ</Text>
+                            <View style={styles.sigBadgeSigned}>
+                              <Text style={styles.sigBadgeTextSigned}>✓ ĐÃ KÝ ĐIỆN TỬ</Text>
                             </View>
                           ) : (
-                            <Text style={styles.unsignedText}>Chưa ký</Text>
+                            <View style={styles.sigBadgeUnsigned}>
+                              <Text style={styles.sigBadgeTextUnsigned}>Đang chờ Bên A ký điện tử</Text>
+                            </View>
                           )}
-                        </View>
-                        <View style={[styles.signatureBlock, isProviderSigned && { borderColor: '#10B981', backgroundColor: '#F0FDF4' }]}>
-                          <Text style={styles.sigRole}>Bên B (Nhà vườn)</Text>
-                          <Text style={{ fontSize: 12, fontWeight: '700', color: '#1A202C', marginBottom: 4 }}>
-                            {providerSig?.signerName || providerName}
+                          <Text style={styles.sigTimeText}>
+                            {customerSig?.signedAt
+                              ? `Ký lúc: ${new Date(customerSig.signedAt).toLocaleString('vi-VN')}`
+                              : (isCustomerSigned ? 'Đã xác nhận ký trực tuyến' : '')}
                           </Text>
+                        </View>
+
+                        {/* Bên B */}
+                        <View style={[styles.signatureBlockB, isProviderSigned && styles.signatureBlockSigned]}>
+                          <Text style={styles.sigRoleB}>ĐẠI DIỆN BÊN B (NHÀ VƯỜN)</Text>
+                          <Text style={styles.sigName}>{providerSig?.signerName || providerName}</Text>
                           {isProviderSigned ? (
-                            <View style={styles.signedBadge}>
-                              <Ionicons name="checkmark-circle" size={14} color="#059669" />
-                              <Text style={styles.signedText}>ĐÃ KÝ ĐIỆN TỬ</Text>
+                            <View style={styles.sigBadgeSigned}>
+                              <Text style={styles.sigBadgeTextSigned}>✓ ĐÃ KÝ ĐIỆN TỬ</Text>
                             </View>
                           ) : (
-                            <Text style={styles.unsignedText}>Chưa ký</Text>
+                            <View style={styles.sigBadgeWarning}>
+                              <Text style={styles.sigBadgeTextWarning}>Chưa ký điện tử</Text>
+                            </View>
                           )}
+                          <Text style={styles.sigTimeText}>
+                            {providerSig?.signedAt
+                              ? `Ký lúc: ${new Date(providerSig.signedAt).toLocaleString('vi-VN')}`
+                              : (isProviderSigned ? 'Đã ký hợp đồng điện tử' : '')}
+                          </Text>
                         </View>
                       </View>
+
+                      <Text style={styles.contractFooterNote}>
+                        Hợp đồng điện tử này được tạo lập và bảo chứng an toàn bởi Hệ thống LanCare Hub theo quy định của pháp luật Việt Nam.
+                      </Text>
                     </View>
                   </ScrollView>
 
@@ -3256,6 +3496,15 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
           ) : null}
         </View>
       </Modal>
+
+      <PaymentClaimsModal
+        visible={claimsView !== null}
+        orderId={orderId}
+        orderCode={order?.orderCode}
+        initialView={claimsView ?? 'list'}
+        onClose={() => setClaimsView(null)}
+        onCountChange={setClaimsCount}
+      />
     </SafeAreaView>
   );
 };
@@ -3588,6 +3837,41 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '700',
   },
+  // Lối vào phiếu báo đã chuyển tiền (dưới nút thanh toán) và nút ở tab Hỗ trợ
+  claimLink: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginTop: 10,
+    backgroundColor: '#FFFBEB',
+    borderWidth: 1,
+    borderColor: '#FDE68A',
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  claimLinkIcon: {
+    width: 28,
+    height: 28,
+    borderRadius: 8,
+    backgroundColor: '#FEF3C7',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  claimLinkTitle: { fontSize: 13, fontWeight: '700', color: '#1E1B2E' },
+  claimLinkSub: { fontSize: 11.5, color: '#6E6A8A', lineHeight: 16, marginTop: 1 },
+  claimCardBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+    borderWidth: 1.5,
+    borderColor: '#DDD2F7',
+    borderRadius: 10,
+    paddingVertical: 10,
+    backgroundColor: '#FFFFFF',
+  },
+  claimCardBtnText: { color: '#6027D2', fontWeight: '700', fontSize: 14 },
   viewContractRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -3650,56 +3934,26 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
   nationTitle: {
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '800',
-    color: '#6027D2',
+    color: '#1E1B2E',
     letterSpacing: 0.8,
     textTransform: 'uppercase',
     textAlign: 'center',
   },
   nationSubtitle: {
-    fontSize: 11,
+    fontSize: 11.5,
     fontWeight: '600',
-    color: '#4A5568',
+    color: '#1E1B2E',
     textAlign: 'center',
     marginTop: 2,
   },
   nationDivider: {
-    width: 60,
-    height: 1.5,
-    backgroundColor: '#CBD5E0',
+    width: 80,
+    height: 2,
+    backgroundColor: '#DDD6FE',
     marginTop: 6,
-    marginBottom: 4,
-  },
-  legalBasisBox: {
-    backgroundColor: '#F8FAFC',
-    borderRadius: 8,
-    padding: 10,
-    marginTop: 8,
-    borderWidth: 1,
-    borderColor: '#EDF2F7',
-  },
-  legalBasisText: {
-    fontSize: 10.5,
-    color: '#718096',
-    fontStyle: 'italic',
-    lineHeight: 15,
-  },
-  pricingRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    paddingVertical: 6,
-    borderBottomWidth: 1,
-    borderBottomColor: '#F1F5F9',
-  },
-  pricingLabel: {
-    fontSize: 12,
-    color: '#718096',
-  },
-  pricingValue: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: '#1A202C',
+    marginBottom: 6,
   },
   contractCard: {
     backgroundColor: '#FFFFFF',
@@ -3710,131 +3964,309 @@ const styles = StyleSheet.create({
     borderColor: '#E2E8F0',
   },
   contractDocTitle: {
-    fontSize: 16,
+    fontSize: 15,
     fontWeight: '800',
-    color: '#1A202C',
+    color: '#1E1B2E',
     textAlign: 'center',
+    letterSpacing: 0.5,
   },
-  contractNumber: {
-    fontSize: 12,
-    color: '#718096',
-    textAlign: 'center',
-    marginTop: 4,
-    fontWeight: '600',
+  legalBasisBox: {
+    backgroundColor: '#F9FAFB',
+    borderRadius: 10,
+    padding: 10,
+    marginTop: 10,
+    borderWidth: 1,
+    borderColor: '#F3F4F6',
   },
-  contractDate: {
-    fontSize: 11,
-    color: '#A0AEC0',
-    textAlign: 'center',
-    marginTop: 2,
+  legalBasisText: {
+    fontSize: 10.5,
+    color: '#6B7280',
+    fontStyle: 'italic',
+    lineHeight: 16,
   },
   contractSectionTitle: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: '#2D3748',
-    marginBottom: 10,
-    textTransform: 'uppercase',
-  },
-  partyBox: {
-    backgroundColor: '#F8FAFC',
-    borderRadius: 10,
-    padding: 12,
-    borderLeftWidth: 3,
-    borderLeftColor: '#6027D2',
-  },
-  partyRole: {
-    fontSize: 11,
-    fontWeight: '700',
+    fontSize: 12,
+    fontWeight: '800',
     color: '#6027D2',
+    textTransform: 'uppercase',
+    letterSpacing: 0.5,
+  },
+  partyBoxA: {
+    backgroundColor: '#F8F6FC',
+    borderRadius: 12,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: '#ECE7FA',
+  },
+  partyBadgeA: {
+    alignSelf: 'flex-start',
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#ECE7FA',
+    borderRadius: 6,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    marginBottom: 6,
+  },
+  partyBadgeTextA: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: '#6027D2',
+    letterSpacing: 0.5,
+  },
+  partyBoxB: {
+    backgroundColor: '#F0FDF4',
+    borderRadius: 12,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: '#DCFCE7',
+    marginTop: 10,
+  },
+  partyBadgeB: {
+    alignSelf: 'flex-start',
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#DCFCE7',
+    borderRadius: 6,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    marginBottom: 6,
+  },
+  partyBadgeTextB: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: '#16A34A',
+    letterSpacing: 0.5,
   },
   partyName: {
     fontSize: 14,
     fontWeight: '700',
-    color: '#1A202C',
-    marginTop: 2,
+    color: '#1E1B2E',
+    marginBottom: 4,
   },
-  partyDetail: {
-    fontSize: 12,
-    color: '#4A5568',
-    marginTop: 2,
+  partyRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    marginTop: 4,
   },
-  contractPlantItem: {
-    paddingVertical: 8,
+  partyRowLabel: {
+    fontSize: 11.5,
+    color: '#94A3B8',
+    width: 90,
+    flexShrink: 0,
+  },
+  partyRowVal: {
+    fontSize: 11.5,
+    color: '#4B4764',
+    fontWeight: '500',
+  },
+  innerCardWrapper: {
+    backgroundColor: '#FAF9FD',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#ECE7FA',
+    padding: 12,
+  },
+  contractInfoRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'flex-start',
+    paddingVertical: 7,
     borderBottomWidth: 1,
-    borderBottomColor: '#EDF2F7',
+    borderBottomColor: '#F1F5F9',
+    gap: 8,
+  },
+  contractInfoLabel: {
+    fontSize: 11.5,
+    color: '#94A3B8',
+    flexShrink: 0,
+  },
+  infoValueDark: {
+    fontSize: 11.5,
+    fontWeight: '600',
+    color: '#1E1B2E',
+    textAlign: 'right',
+  },
+  contractPlantCard: {
+    backgroundColor: '#FAF9FD',
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#ECE7FA',
+    padding: 10,
+    marginBottom: 8,
   },
   contractPlantName: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: '#2D3748',
+    fontSize: 12.5,
+    fontWeight: '700',
+    color: '#1E1B2E',
   },
-  contractPlantValue: {
+  pricingRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    paddingVertical: 6,
+    borderBottomWidth: 1,
+    borderBottomColor: '#F1F5F9',
+  },
+  pricingLabel: {
     fontSize: 12,
-    color: '#718096',
-    marginTop: 2,
+    color: '#6B7280',
+  },
+  pricingValue: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#1E1B2E',
   },
   clauseHighlight: {
     flexDirection: 'row',
     alignItems: 'flex-start',
     gap: 8,
     backgroundColor: '#ECFDF5',
-    padding: 12,
-    borderRadius: 10,
+    padding: 10,
+    borderRadius: 8,
     borderWidth: 1,
     borderColor: '#A7F3D0',
-    marginBottom: 10,
   },
   clauseHighlightText: {
     flex: 1,
-    fontSize: 12,
+    fontSize: 11.5,
     color: '#065F46',
-    fontWeight: '600',
-    lineHeight: 18,
+    fontWeight: '500',
+    lineHeight: 16,
   },
-  clauseSummary: {
-    fontSize: 12,
-    color: '#4A5568',
-    lineHeight: 20,
+  compensationContainer: {
+    backgroundColor: '#FAF8FE',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#ECE7FA',
+    padding: 12,
+  },
+  compensationHeader: {
+    fontSize: 11.5,
+    color: '#1E1B2E',
+    fontWeight: '600',
+    lineHeight: 17,
+  },
+  compensationSubCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#ECE7FA',
+    padding: 8,
+    marginTop: 8,
+  },
+  compensationSubTitle: {
+    fontSize: 11.5,
+    fontWeight: '700',
+    color: '#1E1B2E',
+    marginBottom: 4,
+  },
+  compensationSubText: {
+    fontSize: 11,
+    color: '#4B4764',
+    lineHeight: 16,
+  },
+  clausesWrapper: {
+    backgroundColor: '#F8FAFC',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#EDF2F7',
+    padding: 12,
   },
   signatureRow: {
     flexDirection: 'row',
-    gap: 12,
+    gap: 10,
   },
-  signatureBlock: {
+  signatureBlockA: {
     flex: 1,
     backgroundColor: '#F8FAFC',
-    padding: 12,
-    borderRadius: 10,
-    alignItems: 'center',
-    borderWidth: 1,
+    borderRadius: 12,
+    borderWidth: 1.5,
     borderColor: '#E2E8F0',
+    padding: 10,
+    alignItems: 'center',
   },
-  sigRole: {
-    fontSize: 11,
-    fontWeight: '600',
-    color: '#718096',
+  signatureBlockB: {
+    flex: 1,
+    backgroundColor: '#F8FAFC',
+    borderRadius: 12,
+    borderWidth: 1.5,
+    borderColor: '#E2E8F0',
+    padding: 10,
+    alignItems: 'center',
+  },
+  signatureBlockSigned: {
+    backgroundColor: '#F0FDF4',
+    borderColor: '#16A34A',
+  },
+  sigRoleA: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: '#6027D2',
+    textAlign: 'center',
+    letterSpacing: 0.3,
+  },
+  sigRoleB: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: '#16A34A',
+    textAlign: 'center',
+    letterSpacing: 0.3,
+  },
+  sigName: {
+    fontSize: 12.5,
+    fontWeight: '700',
+    color: '#1E1B2E',
+    marginTop: 4,
     marginBottom: 6,
     textAlign: 'center',
   },
-  signedBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    backgroundColor: '#D1FAE5',
-    paddingHorizontal: 8,
-    paddingVertical: 4,
+  sigBadgeSigned: {
+    backgroundColor: '#DCFCE7',
     borderRadius: 6,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
   },
-  signedText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#059669',
+  sigBadgeTextSigned: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: '#16A34A',
   },
-  unsignedText: {
-    fontSize: 11,
-    fontWeight: '600',
-    color: '#E53E3E',
+  sigBadgeUnsigned: {
+    backgroundColor: '#F3F4F6',
+    borderRadius: 6,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+  },
+  sigBadgeTextUnsigned: {
+    fontSize: 10,
+    color: '#6B7280',
     fontStyle: 'italic',
+  },
+  sigBadgeWarning: {
+    backgroundColor: '#FEF3C7',
+    borderRadius: 6,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+  },
+  sigBadgeTextWarning: {
+    fontSize: 10,
+    fontWeight: '600',
+    color: '#D97706',
+  },
+  sigTimeText: {
+    fontSize: 9.5,
+    color: '#9CA3AF',
+    marginTop: 4,
+    textAlign: 'center',
+  },
+  contractFooterNote: {
+    textAlign: 'center',
+    fontSize: 10.5,
+    color: '#9CA3AF',
+    marginTop: 12,
+    paddingTop: 10,
+    borderTopWidth: 1,
+    borderTopColor: '#F3F4F6',
   },
   modalBottomBar: {
     padding: 16,

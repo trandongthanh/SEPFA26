@@ -114,6 +114,8 @@ export interface OrderItem {
   careReportSchedule?: CareReportSchedule | null;
   declaredDepositTotal?: string;
   settlement?: CustomerSettlement | null;
+  // Danh sách lệnh chi cho khách của đơn (tiền hoàn, bồi thường, khai giá trả lại, chuyển dư).
+  customerDisbursements?: CustomerDisbursementItem[];
   // Các mốc giờ BE trả kèm chi tiết đơn (orders.service getOrderDetail).
   deadlines?: OrderDeadlines;
   // Lúc tiền đơn về (SePay). null = chưa từng trả, kể cả đơn huỷ trước khi trả (BE PR #48).
@@ -197,15 +199,24 @@ export interface CustomerSettlement {
   overpayReturned?: string;
 }
 
+export interface CustomerDisbursementItem {
+  id: string;
+  type: 'REFUND' | 'COMPENSATION' | 'DECLARED_RETURN' | 'OVERPAY_RETURN';
+  amount: string;
+  status: 'PENDING' | 'PAID' | 'CANCELLED';
+  eligibleAt: string;
+  paidAt: string | null;
+  receiptUrl: string | null;
+}
+
+export const ORDER_PAGE_SIZE = 20;
+
 export interface PaginatedOrdersResponse {
   items: OrderItem[];
-  meta: {
-    itemCount: number;
-    totalItems: number;
-    itemsPerPage: number;
-    totalPages: number;
-    currentPage: number;
-  };
+  total: number;
+  page: number;
+  limit: number;
+  hasMore: boolean;
 }
 
 export const orderService = {
@@ -258,30 +269,37 @@ export const orderService = {
   /**
    * Danh sách đơn hàng phía mình (GET /orders)
    */
-  async listOrders(status?: string): Promise<PaginatedOrdersResponse> {
-    const params: Record<string, any> = { limit: 50 };
+  async listOrders(status?: string, page = 1, limit = ORDER_PAGE_SIZE): Promise<PaginatedOrdersResponse> {
+    const params: Record<string, any> = { page, limit };
     if (status && status !== 'ALL') {
       params.status = status;
     }
+    // BE trả { data, total, page, limit, statusCounts }.
     const response = await apiClient.get<any>('/orders', { params });
     const raw = response.data;
-    const items: OrderItem[] = Array.isArray(raw)
-      ? raw
-      : raw?.items
-      ? raw.items
-      : raw?.data
-      ? raw.data
-      : [];
+    const items: OrderItem[] = Array.isArray(raw?.data) ? raw.data : [];
+    const total = typeof raw?.total === 'number' ? raw.total : items.length;
     return {
       items,
-      meta: raw?.meta || {
-        itemCount: items.length,
-        totalItems: raw?.total ?? items.length,
-        itemsPerPage: 50,
-        totalPages: 1,
-        currentPage: 1,
-      },
+      total,
+      page,
+      limit,
+      hasMore: page * limit < total,
     };
+  },
+
+  /**
+   * Tải đủ mọi trang (mỗi trang 50 = tối đa của BE). Dùng khi phải lọc nhiều trạng thái ở máy,
+   * ví dụ tab "Đã thanh toán" gộp PAID → COMPLETED mà BE chỉ lọc được 1 trạng thái.
+   */
+  async listAllOrders(status?: string): Promise<OrderItem[]> {
+    const all: OrderItem[] = [];
+    for (let page = 1; page <= 100; page++) {
+      const res = await orderService.listOrders(status, page, 50);
+      all.push(...res.items);
+      if (!res.hasMore || res.items.length === 0) break;
+    }
+    return all;
   },
 
   /**
