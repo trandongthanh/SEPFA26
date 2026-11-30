@@ -12,6 +12,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
 import {
+  getNotificationOrderId,
   NotificationItem,
   notificationService,
   NotificationType,
@@ -119,7 +120,8 @@ export const NotificationsScreen: React.FC<NotificationsScreenProps> = ({ naviga
         } else {
           setNotifications((prev) => [...prev, ...res.data]);
         }
-        setTotalPages(res.totalPages);
+        // BE không trả totalPages → tự tính từ total / limit.
+        setTotalPages(Math.max(1, Math.ceil(res.total / (res.limit || 20))));
         setPage(targetPage);
         setUnreadCount(res.unreadCount);
       } catch (err) {
@@ -165,9 +167,13 @@ export const NotificationsScreen: React.FC<NotificationsScreenProps> = ({ naviga
       }
     }
 
-    // Điều hướng theo ngữ cảnh nếu có liên kết đơn hàng
-    if (item.refEntity === 'ORDER' && item.refId) {
-      navigation.navigate('OrderDetail', { orderId: item.refId });
+    // Đơn, khiếu nại, add-on, báo cáo chăm sóc, tiền hoàn, cuộc gọi nhỡ → mở chi tiết đơn.
+    const orderId = getNotificationOrderId(item);
+    if (orderId) {
+      navigation.navigate('OrderDetail', { orderId });
+    } else if (item.refEntity === 'CUSTOMER_PROFILE') {
+      // Kết quả eKYC / xác minh hồ sơ → tab Tài khoản.
+      navigation.navigate('Profile');
     }
   };
 
@@ -212,7 +218,7 @@ export const NotificationsScreen: React.FC<NotificationsScreenProps> = ({ naviga
 
           <View style={styles.itemFooter}>
             <Text style={styles.itemTime}>{formatTimeAgo(item.createdAt)}</Text>
-            {item.refEntity === 'ORDER' && (
+            {getNotificationOrderId(item) && (
               <View style={styles.tagOrder}>
                 <Text style={styles.tagOrderText}>Xem đơn hàng</Text>
                 <Ionicons name="chevron-forward" size={12} color="#6027D2" />

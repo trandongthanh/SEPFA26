@@ -359,6 +359,8 @@ export interface RefundUnmatchedPayload {
   bankBin?: string;
   // Bắt buộc khi không gắn đơn hoặc khi đổi sang tài khoản khác tài khoản gợi ý.
   note?: string;
+  // Phiếu báo đã chuyển tiền đi kèm (phải đang mở) → BE chuyển phiếu sang RESOLVED.
+  claimId?: string;
 }
 
 export interface DisbursementListResponse {

@@ -3,64 +3,39 @@
 // Tiền chưa khớp: tiền đã vào tài khoản LanCare nhưng BE không ghi được vào đơn nào
 // (không mã, sai mã, về trễ, chuyển thiếu...). Admin bấm Hoàn tiền → BE tạo lệnh chi UNMATCHED_REFUND chi ngay,
 // rồi admin chuyển khoản và bấm "Đã chuyển" ở trang Giải ngân như các lệnh chi khác.
-import React, { useCallback, useEffect, useState } from 'react';
+// Có thể gắn kèm một phiếu báo đã chuyển tiền đang mở → BE chuyển phiếu đó sang "Đã hoàn".
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { ReloadOutlined, RollbackOutlined } from '@ant-design/icons';
-import { App, Button, Form, Input, Modal, Radio, Segmented, Spin, Table, Tag, Tooltip } from 'antd';
+import { App, Button, Form, Modal, Segmented, Select, Spin, Table, Tag } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import dayjs from 'dayjs';
 import { useAuthStore } from '@/lib/auth.store';
 import { getApiErrorCode } from '@/lib/api';
+import { UnmatchedTransactionItem, adminApi } from '@/lib/admin.api';
+import { PaymentClaimItem } from '@/lib/payment-claims.api';
 import {
-  RefundUnmatchedPayload,
-  UnmatchedReason,
-  UnmatchedTransactionItem,
-  adminApi,
-} from '@/lib/admin.api';
+  PARTY_LABELS,
+  REASON_LABELS,
+  RECIPIENT_LABELS,
+  REFUND_ERRORS,
+  RefundAccountFields,
+  RefundFormValues,
+  STALE_REFUND_ERRORS,
+  buildRefundPayload,
+  canAttachClaim,
+  defaultBankChoice,
+  formatVnd,
+  loadOpenPaymentClaims,
+  rankByClaim,
+  refundRules,
+} from '@/features/unmatched-refund/refund-shared';
 import AdminSidebar from '../components/AdminSidebar';
 import AdminHeader from '../components/AdminHeader';
 
 type FilterStatus = 'OPEN' | 'RESOLVED';
-type BankChoice = 'SUGGESTED' | 'OTHER';
 
 const PAGE_SIZE = 10;
-
-const REASON_LABELS: Record<UnmatchedReason, { label: string; color: string }> = {
-  NO_CODE: { label: 'Không có mã', color: 'default' },
-  CODE_NOT_FOUND: { label: 'Mã không khớp', color: 'default' },
-  ORDER_NOT_AWAITING_PAYMENT: { label: 'Đơn không còn chờ thanh toán', color: 'orange' },
-  PAYMENT_DEADLINE_PASSED: { label: 'Về sau hạn thanh toán', color: 'orange' },
-  INSUFFICIENT_AMOUNT: { label: 'Chuyển thiếu tiền đơn', color: 'gold' },
-  ADDON_NOT_PAYABLE: { label: 'Add-on không còn nhận tiền', color: 'orange' },
-  ADDON_INSUFFICIENT: { label: 'Chuyển thiếu tiền add-on', color: 'gold' },
-  DEPOSIT_NOT_PENDING: { label: 'Tiền bảo đảm không còn chờ nộp', color: 'purple' },
-  DEPOSIT_EXPIRED: { label: 'Tiền bảo đảm về trễ', color: 'purple' },
-  DEPOSIT_INSUFFICIENT: { label: 'Nộp thiếu tiền bảo đảm', color: 'purple' },
-  LEGACY_UNKNOWN: { label: 'Chưa rõ lý do', color: 'default' },
-};
-
-const RECIPIENT_LABELS = { CUSTOMER: 'khách', PROVIDER: 'nhà vườn' } as const;
-
-const REFUND_ERRORS: Record<string, string> = {
-  REFUND_BANK_INFO_REQUIRED: 'Chưa có tài khoản nhận tiền. Hãy nhập ngân hàng, số tài khoản và chủ tài khoản.',
-  RESOLUTION_NOTE_REQUIRED: 'Cần ghi chú bằng chứng khi hoàn khoản không gắn đơn hoặc khi đổi tài khoản nhận.',
-  BANK_INFO_INCOMPLETE: 'Thông tin tài khoản chưa đủ: cần cả ngân hàng, số tài khoản và chủ tài khoản.',
-  BANK_INFO_CANNOT_BE_CLEARED: 'Thông tin tài khoản chưa đủ: cần cả ngân hàng, số tài khoản và chủ tài khoản.',
-  TRANSACTION_ALREADY_RESOLVED: 'Khoản này đã được hoàn trước đó. Danh sách sẽ được tải lại.',
-  TRANSACTION_NOT_REFUNDABLE: 'Khoản này đã được ghi vào đơn nên không hoàn ở đây.',
-  UNMATCHED_TRANSACTION_NOT_FOUND: 'Không tìm thấy khoản tiền này. Danh sách sẽ được tải lại.',
-};
-
-const formatVnd = (value: string | number) => `${Number(value || 0).toLocaleString('vi-VN')} đ`;
-
-interface RefundFormValues {
-  bankChoice: BankChoice;
-  bankName?: string;
-  bankAccount?: string;
-  bankHolder?: string;
-  bankBin?: string;
-  note?: string;
-}
 
 export default function AdminUnmatchedTransactionsPage() {
   const router = useRouter();
@@ -79,6 +54,11 @@ export default function AdminUnmatchedTransactionsPage() {
   const [submitting, setSubmitting] = useState(false);
   const [form] = Form.useForm<RefundFormValues>();
   const bankChoice = Form.useWatch('bankChoice', form);
+
+  // Phiếu báo đang mở, tải khi mở hộp thoại Hoàn tiền để gợi ý gắn kèm.
+  const [openClaims, setOpenClaims] = useState<PaymentClaimItem[]>([]);
+  const [claimsLoading, setClaimsLoading] = useState(false);
+  const [claimId, setClaimId] = useState<string | null>(null);
 
   useEffect(() => {
     setMounted(true);
@@ -110,16 +90,32 @@ export default function AdminUnmatchedTransactionsPage() {
     }
   }, [mounted, isAuthenticated, user, fetchItems]);
 
-  const suggestedBank = selected?.suggestedRecipient?.bank ?? null;
-  // Không có tài khoản gợi ý → bắt buộc nhập tay.
-  const usingOtherAccount = !suggestedBank || bankChoice === 'OTHER';
-  // BE bắt ghi chú khi không gắn đơn hoặc đổi tài khoản khác gợi ý.
-  const noteRequired = !selected?.order || (Boolean(suggestedBank) && bankChoice === 'OTHER');
+  const { usingOtherAccount } = refundRules(selected, bankChoice);
+
+  // Phiếu gắn được với khoản đang hoàn (cùng luật BE), cùng đơn / đúng số tiền / gần giờ chuyển lên đầu.
+  const claimOptions = useMemo(() => {
+    if (!selected) return [];
+    const usable = openClaims.filter((c) => canAttachClaim(c, selected));
+    return rankByClaim(
+      usable,
+      (c) => Number(c.amount),
+      (c) => Boolean(selected.order && c.serviceOrderId === selected.order.id),
+      (c) => dayjs(c.transferredAt || c.createdAt).valueOf(),
+      Number(selected.amount),
+      dayjs(selected.receivedAt).valueOf(),
+    );
+  }, [openClaims, selected]);
 
   const openRefund = (record: UnmatchedTransactionItem) => {
     setSelected(record);
+    setClaimId(null);
     form.resetFields();
-    form.setFieldsValue({ bankChoice: record.suggestedRecipient?.bank ? 'SUGGESTED' : 'OTHER' });
+    form.setFieldsValue({ bankChoice: defaultBankChoice(record) });
+    setClaimsLoading(true);
+    loadOpenPaymentClaims()
+      .then(setOpenClaims)
+      .catch(() => setOpenClaims([]))
+      .finally(() => setClaimsLoading(false));
   };
 
   const closeRefund = () => {
@@ -135,14 +131,7 @@ export default function AdminUnmatchedTransactionsPage() {
     } catch {
       return; // lỗi đã hiện dưới từng ô
     }
-    const payload: RefundUnmatchedPayload = {};
-    if (usingOtherAccount) {
-      payload.bankName = values.bankName?.trim();
-      payload.bankAccount = values.bankAccount?.trim();
-      payload.bankHolder = values.bankHolder?.trim();
-      if (values.bankBin?.trim()) payload.bankBin = values.bankBin.trim();
-    }
-    if (values.note?.trim()) payload.note = values.note.trim();
+    const payload = buildRefundPayload(values, usingOtherAccount, claimId);
 
     setSubmitting(true);
     try {
@@ -151,7 +140,8 @@ export default function AdminUnmatchedTransactionsPage() {
       message.success({
         content: (
           <span>
-            Đã tạo lệnh hoàn {formatVnd(selected.amount)}. Chuyển khoản xong thì bấm “Đã chuyển” ở trang{' '}
+            Đã tạo lệnh hoàn {formatVnd(selected.amount)}
+            {claimId ? ' và chốt phiếu báo đi kèm' : ''}. Chuyển khoản xong thì bấm “Đã chuyển” ở trang{' '}
             <a onClick={() => router.push('/admin/disbursements')} className="font-semibold underline">
               Giải ngân
             </a>
@@ -164,7 +154,7 @@ export default function AdminUnmatchedTransactionsPage() {
     } catch (err) {
       const code = getApiErrorCode(err);
       message.error((code && REFUND_ERRORS[code]) || 'Không tạo được lệnh hoàn. Vui lòng thử lại.');
-      if (code === 'TRANSACTION_ALREADY_RESOLVED' || code === 'UNMATCHED_TRANSACTION_NOT_FOUND') {
+      if (code && STALE_REFUND_ERRORS.has(code)) {
         setSelected(null);
         fetchItems();
       }
@@ -371,90 +361,62 @@ export default function AdminUnmatchedTransactionsPage() {
               <div>Nhận lúc {dayjs(selected.receivedAt).format('DD/MM/YYYY HH:mm')}</div>
             </div>
 
+            <div className="space-y-1.5">
+              <div className="text-sm font-medium text-[#1E1B2E]">Gắn phiếu báo (không bắt buộc)</div>
+              <Select
+                id="refund-claim"
+                className="w-full"
+                allowClear
+                loading={claimsLoading}
+                value={claimId ?? undefined}
+                onChange={(v) => setClaimId(v ?? null)}
+                placeholder={
+                  claimsLoading
+                    ? 'Đang tải phiếu báo...'
+                    : claimOptions.length
+                      ? `Chọn phiếu báo (${claimOptions.length} phiếu phù hợp)`
+                      : 'Không có phiếu báo nào phù hợp'
+                }
+                disabled={!claimsLoading && claimOptions.length === 0}
+                optionLabelProp="label"
+                options={claimOptions.map((c) => ({
+                  value: c.id,
+                  label: `${c.submittedBy?.fullName || PARTY_LABELS[c.party]} · ${formatVnd(c.amount)} · ${dayjs(c.createdAt).format('DD/MM HH:mm')}`,
+                  title: c.note || undefined,
+                  data: c,
+                }))}
+                optionRender={(opt) => {
+                  const c = (opt.data as { data: PaymentClaimItem }).data;
+                  return (
+                    <div className="py-0.5">
+                      <div className="text-xs">
+                        <b>{c.submittedBy?.fullName || PARTY_LABELS[c.party]}</b> ({PARTY_LABELS[c.party].toLowerCase()}) ·{' '}
+                        <b className="tabular-nums">{formatVnd(c.amount)}</b>
+                        {Number(c.amount) === Number(selected.amount) && (
+                          <Tag color="success" className="!ml-1.5 !text-[10px] !rounded-md">
+                            Khớp số tiền
+                          </Tag>
+                        )}
+                      </div>
+                      <div className="text-[11px] text-[#6E6A8A] truncate">
+                        {c.orderCode ? `#${c.orderCode} · ` : ''}
+                        {c.note ? `“${c.note}” · ` : ''}
+                        {c.photos?.length || 0} ảnh
+                      </div>
+                    </div>
+                  );
+                }}
+              />
+              <p className="text-[11px] text-[#8B86A4] !m-0">
+                {selected.order
+                  ? 'Chỉ hiện phiếu cùng đơn và đúng người đã chuyển khoản này.'
+                  : 'Khoản không gắn đơn: đối chiếu ảnh sao kê của phiếu trước khi chọn.'}{' '}
+                Chọn phiếu thì phiếu đó tự chuyển sang “Đã hoàn”.
+              </p>
+            </div>
+
             <Form form={form} layout="vertical" requiredMark={false} className="space-y-1">
-              {suggestedBank && selected.suggestedRecipient ? (
-                <Form.Item name="bankChoice" label="Hoàn về tài khoản" className="!mb-3">
-                  <Radio.Group className="flex flex-col gap-2">
-                    <Radio value="SUGGESTED">
-                      <span className="text-xs">
-                        Tài khoản trong hồ sơ {RECIPIENT_LABELS[selected.suggestedRecipient.type]}{' '}
-                        <b>{selected.suggestedRecipient.name || ''}</b>
-                        <br />
-                        <span className="text-[#6E6A8A]">
-                          {suggestedBank.bankName} · {suggestedBank.bankAccount} · {suggestedBank.bankHolder}
-                        </span>
-                      </span>
-                    </Radio>
-                    <Radio value="OTHER">
-                      <span className="text-xs">Tài khoản khác (cần ghi chú bằng chứng)</span>
-                    </Radio>
-                  </Radio.Group>
-                </Form.Item>
-              ) : (
-                <>
-                  <Form.Item name="bankChoice" hidden>
-                    <Input />
-                  </Form.Item>
-                  <p className="text-xs text-[#D97706] !mb-3">
-                    {selected.suggestedRecipient
-                      ? `Hồ sơ ${RECIPIENT_LABELS[selected.suggestedRecipient.type]} chưa có tài khoản ngân hàng. Nhập tài khoản nhận tiền bên dưới.`
-                      : 'Khoản này không gắn đơn nào nên không biết người gửi. Nhập tài khoản nhận và ghi chú bằng chứng.'}
-                  </p>
-                </>
-              )}
-
-              {usingOtherAccount && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-3">
-                  <Form.Item
-                    name="bankName"
-                    label="Ngân hàng"
-                    rules={[{ required: true, whitespace: true, message: 'Nhập tên ngân hàng' }, { max: 100 }]}
-                  >
-                    <Input placeholder="VD: MBBank" />
-                  </Form.Item>
-                  <Form.Item
-                    name="bankAccount"
-                    label="Số tài khoản"
-                    rules={[{ required: true, whitespace: true, message: 'Nhập số tài khoản' }, { max: 50 }]}
-                  >
-                    <Input placeholder="VD: 0123456789" />
-                  </Form.Item>
-                  <Form.Item
-                    name="bankHolder"
-                    label="Chủ tài khoản"
-                    rules={[{ required: true, whitespace: true, message: 'Nhập tên chủ tài khoản' }, { max: 100 }]}
-                  >
-                    <Input placeholder="VD: NGUYEN VAN A" />
-                  </Form.Item>
-                  <Form.Item
-                    name="bankBin"
-                    label={
-                      <Tooltip title="Mã 6 số của ngân hàng, dùng để tạo mã VietQR. Có thể bỏ trống.">
-                        <span>Mã BIN (không bắt buộc)</span>
-                      </Tooltip>
-                    }
-                    rules={[{ pattern: /^\d{6}$/, message: 'Mã BIN gồm 6 chữ số' }]}
-                  >
-                    <Input placeholder="VD: 970422" maxLength={6} />
-                  </Form.Item>
-                </div>
-              )}
-
-              <Form.Item
-                name="note"
-                label={noteRequired ? 'Ghi chú bằng chứng (bắt buộc)' : 'Ghi chú (không bắt buộc)'}
-                rules={[
-                  { required: noteRequired, whitespace: true, message: 'Ghi lại bằng chứng: ai xác nhận, ảnh sao kê...' },
-                  { max: 1000 },
-                ]}
-              >
-                <Input.TextArea
-                  rows={3}
-                  showCount
-                  maxLength={1000}
-                  placeholder="VD: Người gửi gửi ảnh sao kê, xác nhận chuyển nhầm."
-                />
-              </Form.Item>
+              <RefundAccountFields txn={selected} form={form} />
             </Form>
           </div>
         )}

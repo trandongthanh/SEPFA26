@@ -41,6 +41,8 @@ import { CustomerCancelSection } from '../components/order/CustomerCancelSection
 import { CancelledOrderCard } from '../components/order/CancelledOrderCard';
 import { DisputeResultCard } from '../components/order/DisputeResultCard';
 import { SettlementCard, isSettlementShown } from '../components/order/SettlementCard';
+import { PaymentClaimsModal } from '../components/order/PaymentClaimsModal';
+import { paymentClaimService } from '../services/paymentClaimService';
 import { customerFeeFor, formatVnd, toNumber } from '../components/order/orderMoney';
 import {
   videoCallService,
@@ -98,6 +100,10 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
   const [callLoading, setCallLoading] = useState<boolean>(false);
   const [activeCall, setActiveCall] = useState<VideoCallResponseDto | null>(null);
   const [callHistory, setCallHistory] = useState<VideoCallResponseDto[]>([]);
+
+  // Phiếu báo đã chuyển tiền: null = đóng; 'form' mở thẳng form (từ phần thanh toán), 'list' từ tab Hỗ trợ.
+  const [claimsView, setClaimsView] = useState<'form' | 'list' | null>(null);
+  const [claimsCount, setClaimsCount] = useState<number>(0);
 
   // Contract Modal state
   const [contractModalVisible, setContractModalVisible] = useState<boolean>(false);
@@ -461,6 +467,14 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
     fetchDetail();
   }, [orderId]);
 
+  // Số phiếu báo đã gửi, hiện ở thẻ trong tab Hỗ trợ.
+  useEffect(() => {
+    paymentClaimService
+      .listForOrder(orderId)
+      .then((list) => setClaimsCount(list.length))
+      .catch(() => {});
+  }, [orderId]);
+
   // Fetch provider GPS if not on order object
   useEffect(() => {
     const pId = (order as any)?.providerId || order?.provider?.id;
@@ -797,6 +811,23 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
             >
               <Ionicons name="card-outline" size={18} color="#FFFFFF" />
               <Text style={styles.primaryActionBtnText}>Thanh toán ngay bằng VietQR</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={styles.claimLink}
+              onPress={() => setClaimsView('form')}
+              activeOpacity={0.85}
+              accessibilityRole="button"
+            >
+              <View style={styles.claimLinkIcon}>
+                <Ionicons name="alert" size={16} color="#B45309" />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.claimLinkTitle}>Đã chuyển tiền mà đơn chưa cập nhật?</Text>
+                <Text style={styles.claimLinkSub}>
+                  Gửi phiếu báo kèm ảnh sao kê để admin kiểm tra và hoàn lại khoản đó.
+                </Text>
+              </View>
+              <Ionicons name="chevron-forward" size={18} color="#6027D2" />
             </TouchableOpacity>
           </View>
         )}
@@ -1811,6 +1842,28 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
 
         {activeTab === 'support' && (
           <>
+        {/* Phiếu báo đã chuyển tiền */}
+        <View style={styles.card}>
+          <View style={styles.historyHeader}>
+            <Ionicons name="receipt-outline" size={18} color="#6027D2" />
+            <Text style={styles.cardTitle}>Phiếu báo đã chuyển tiền ({claimsCount})</Text>
+          </View>
+          <Text style={{ fontSize: 13, color: '#4A5568', lineHeight: 18, marginBottom: 12 }}>
+            Bạn đã chuyển tiền (tiền đơn hoặc dịch vụ thêm) mà đơn chưa cập nhật? Gửi phiếu báo kèm ảnh sao kê để admin
+            kiểm tra và hoàn lại khoản đó.
+          </Text>
+          <TouchableOpacity
+            onPress={() => setClaimsView(claimsCount > 0 ? 'list' : 'form')}
+            style={styles.claimCardBtn}
+            activeOpacity={0.85}
+          >
+            <Text style={styles.claimCardBtnText}>
+              {claimsCount > 0 ? 'Xem phiếu đã gửi' : 'Gửi phiếu báo'}
+            </Text>
+            <Ionicons name="chevron-forward" size={16} color="#6027D2" />
+          </TouchableOpacity>
+        </View>
+
         {/* Call History Section */}
         {callHistory.length > 0 && (
           <View style={styles.card}>
@@ -3443,6 +3496,15 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
           ) : null}
         </View>
       </Modal>
+
+      <PaymentClaimsModal
+        visible={claimsView !== null}
+        orderId={orderId}
+        orderCode={order?.orderCode}
+        initialView={claimsView ?? 'list'}
+        onClose={() => setClaimsView(null)}
+        onCountChange={setClaimsCount}
+      />
     </SafeAreaView>
   );
 };
@@ -3775,6 +3837,41 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '700',
   },
+  // Lối vào phiếu báo đã chuyển tiền (dưới nút thanh toán) và nút ở tab Hỗ trợ
+  claimLink: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginTop: 10,
+    backgroundColor: '#FFFBEB',
+    borderWidth: 1,
+    borderColor: '#FDE68A',
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  claimLinkIcon: {
+    width: 28,
+    height: 28,
+    borderRadius: 8,
+    backgroundColor: '#FEF3C7',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  claimLinkTitle: { fontSize: 13, fontWeight: '700', color: '#1E1B2E' },
+  claimLinkSub: { fontSize: 11.5, color: '#6E6A8A', lineHeight: 16, marginTop: 1 },
+  claimCardBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+    borderWidth: 1.5,
+    borderColor: '#DDD2F7',
+    borderRadius: 10,
+    paddingVertical: 10,
+    backgroundColor: '#FFFFFF',
+  },
+  claimCardBtnText: { color: '#6027D2', fontWeight: '700', fontSize: 14 },
   viewContractRow: {
     flexDirection: 'row',
     alignItems: 'center',
