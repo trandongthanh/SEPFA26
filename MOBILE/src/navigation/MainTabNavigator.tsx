@@ -3,17 +3,22 @@ import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { Ionicons } from '@expo/vector-icons';
 import { HomeScreen } from '../screens/HomeScreen';
 import { OrdersScreen } from '../screens/OrdersScreen';
+import { NotificationsScreen } from '../screens/NotificationsScreen';
 import { ProfileScreen } from '../screens/ProfileScreen';
+import { useNotification } from '../context/NotificationContext';
 
 export type MainTabParamList = {
   Home: undefined;
-  Orders: undefined;
+  Orders: { initialTab?: string } | undefined;
+  Notifications: undefined;
   Profile: undefined;
 };
 
 const Tab = createBottomTabNavigator<MainTabParamList>();
 
 export const MainTabNavigator: React.FC = () => {
+  const { unreadCount } = useNotification();
+
   return (
     <Tab.Navigator
       screenOptions={({ route }) => ({
@@ -39,6 +44,8 @@ export const MainTabNavigator: React.FC = () => {
             iconName = focused ? 'home' : 'home-outline';
           } else if (route.name === 'Orders') {
             iconName = focused ? 'receipt' : 'receipt-outline';
+          } else if (route.name === 'Notifications') {
+            iconName = focused ? 'notifications' : 'notifications-outline';
           } else if (route.name === 'Profile') {
             iconName = focused ? 'person' : 'person-outline';
           }
@@ -56,6 +63,21 @@ export const MainTabNavigator: React.FC = () => {
         name="Orders"
         component={OrdersScreen}
         options={{ tabBarLabel: 'Đơn hàng' }}
+      />
+      <Tab.Screen
+        name="Notifications"
+        component={NotificationsScreen}
+        options={{
+          tabBarLabel: 'Thông báo',
+          tabBarBadge: unreadCount > 0 ? (unreadCount > 99 ? '99+' : unreadCount) : undefined,
+          tabBarBadgeStyle: {
+            backgroundColor: '#E53E3E',
+            color: '#FFFFFF',
+            fontSize: 10,
+            fontWeight: '700',
+            lineHeight: 14,
+          },
+        }}
       />
       <Tab.Screen
         name="Profile"

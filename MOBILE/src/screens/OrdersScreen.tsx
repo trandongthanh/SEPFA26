@@ -20,6 +20,7 @@ import {
 
 interface OrdersScreenProps {
   navigation: any;
+  route?: any;
 }
 
 const TABS = [
@@ -48,7 +49,7 @@ const STATUS_MAP: Record<string, { label: string; color: string; bg: string }> =
   DISPUTED: { label: 'Tranh chấp', color: '#C53030', bg: '#FED7D7' },
 };
 
-export const OrdersScreen: React.FC<OrdersScreenProps> = ({ navigation }) => {
+export const OrdersScreen: React.FC<OrdersScreenProps> = ({ navigation, route }) => {
   const [orders, setOrders] = useState<OrderItem[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [refreshing, setRefreshing] = useState<boolean>(false);
@@ -110,8 +111,13 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({ navigation }) => {
 
   useFocusEffect(
     useCallback(() => {
-      fetchOrders(activeTab);
-    }, [activeTab])
+      const initialTab = route?.params?.initialTab;
+      const targetTab = initialTab || activeTab;
+      if (initialTab && initialTab !== activeTab) {
+        setActiveTab(initialTab);
+      }
+      fetchOrders(targetTab);
+    }, [activeTab, route?.params?.initialTab])
   );
 
   const handleTabChange = (tabKey: string) => {

@@ -18,6 +18,8 @@ import { providerService } from '../services/providerService';
 import { CustomerProfileResponse } from '../types/customer';
 import { ProviderItem, ProviderType } from '../types/provider';
 import { storage } from '../utils/storage';
+import { useNotification } from '../context/NotificationContext';
+import { orderService } from '../services/orderService';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const BANNER_WIDTH = SCREEN_WIDTH - 32;
@@ -75,9 +77,36 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
   // Hero Banner Carousel State & Ref
   const [activeBannerIndex, setActiveBannerIndex] = useState<number>(0);
   const bannerRef = useRef<FlatList>(null);
+  const mainListRef = useRef<FlatList>(null);
 
-  // Unread notifications count (0 until notifications API is integrated)
-  const [unreadNotifications] = useState<number>(0);
+  // Unread notifications count from NotificationContext
+  const { unreadCount: unreadNotifications } = useNotification();
+
+  const handleBannerPress = async (bannerId: string) => {
+    if (bannerId === '1') {
+      // 1. Tìm chuyên gia: lọc EXPERT và cuộn mượt xuống danh sách
+      setSelectedType('EXPERT');
+      mainListRef.current?.scrollToOffset({ offset: 330, animated: true });
+    } else if (bannerId === '2') {
+      // 2. Dịch vụ bảo dưỡng: lọc NURSERY và cuộn mượt xuống danh sách
+      setSelectedType('NURSERY');
+      mainListRef.current?.scrollToOffset({ offset: 330, animated: true });
+    } else if (bannerId === '3') {
+      // 3. Theo dõi tiến độ / Đặt lịch ngay
+      try {
+        const inCareRes = await orderService.listOrders('IN_CARE');
+        if (inCareRes?.items && inCareRes.items.length > 0) {
+          // Khách đang có đơn chăm sóc -> chuyển sang tab Đơn hàng để xem tiến độ & báo cáo
+          navigation.navigate('Orders', { initialTab: 'IN_CARE' });
+        } else {
+          // Khách chưa có đơn -> cuộn mượt xuống danh sách vườn để chọn vườn đặt lịch ngay
+          mainListRef.current?.scrollToOffset({ offset: 330, animated: true });
+        }
+      } catch {
+        mainListRef.current?.scrollToOffset({ offset: 330, animated: true });
+      }
+    }
+  };
 
   // Auto-scroll Hero Carousel every 4.5 seconds
   useEffect(() => {
@@ -104,7 +133,11 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
   };
 
   const renderHeroBannerItem = ({ item }: { item: (typeof HERO_BANNERS)[0] }) => (
-    <View style={styles.bannerCard}>
+    <TouchableOpacity
+      style={styles.bannerCard}
+      activeOpacity={0.9}
+      onPress={() => handleBannerPress(item.id)}
+    >
       {/* 1. Botanical Orchid Image (Positioned on the right & center) */}
       <Image source={item.image} style={styles.bannerBotanicalImage} resizeMode="cover" />
 
@@ -129,15 +162,13 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
         <TouchableOpacity
           style={styles.bannerCtaButton}
           activeOpacity={0.85}
-          onPress={() => {
-            // Action
-          }}
+          onPress={() => handleBannerPress(item.id)}
         >
           <Text style={styles.bannerCtaText}>{item.cta}</Text>
           <Ionicons name="arrow-forward" size={14} color="#FFFFFF" />
         </TouchableOpacity>
       </View>
-    </View>
+    </TouchableOpacity>
   );
 
   // Load Customer Profile
@@ -348,7 +379,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
           style={styles.notificationButton}
           activeOpacity={0.7}
           onPress={() => {
-            alert('Thông báo: Bạn không có thông báo mới nào.');
+            navigation.navigate('Notifications');
           }}
         >
           <Ionicons name="notifications-outline" size={22} color="#1A365D" />
@@ -364,6 +395,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
 
       {/* Main Content Area */}
       <FlatList
+        ref={mainListRef}
         data={providers}
         keyExtractor={(item) => item.id}
         renderItem={renderProviderCard}
