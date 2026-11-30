@@ -49,17 +49,27 @@ export function useVideoCall({
   const clientRef = useRef<StreamVideoClient | null>(null);
   const callRef = useRef<Call | null>(null);
   const hasLeftRef = useRef(false);
+  // Đang vào phòng: chặn gọi joinCall lần 2 song song (React StrictMode chạy effect 2 lần ở dev →
+  // trước đây vào phòng 2 lần, sinh 2 phiên GetStream, phiên thừa không bao giờ được dọn).
+  const joiningRef = useRef(false);
   const onCallEndedRef = useRef(onCallEnded);
+  // Bản mới nhất của mã cuộc gọi — cleanup lúc rời trang chỉ chạy 1 lần nên đọc qua ref.
+  const callIdRef = useRef<string | null>(session?.call?.id ?? null);
 
   useEffect(() => {
     onCallEndedRef.current = onCallEnded;
   }, [onCallEnded]);
+
+  useEffect(() => {
+    callIdRef.current = session?.call?.id ?? null;
+  }, [session]);
 
   const joinCall = useCallback(async () => {
     if (!session) {
       setError('Không có thông tin phiên cuộc gọi.');
       return;
     }
+    if (joiningRef.current || callRef.current) return;
 
     const { stream } = session;
     if (!stream.apiKey || !stream.callId || !stream.token || !stream.userId) {
@@ -67,6 +77,7 @@ export function useVideoCall({
       return;
     }
 
+    joiningRef.current = true;
     setIsJoining(true);
     setError(null);
     hasLeftRef.current = false;
@@ -108,6 +119,9 @@ export function useVideoCall({
       } catch (joinErr) {
         console.warn('[useVideoCall] join call warning:', joinErr);
       }
+
+      // Đã rời trang / kết thúc trong lúc đang vào phòng → không bật camera/mic nữa.
+      if (hasLeftRef.current || callRef.current !== streamCall) return;
 
       setIsJoined(true);
       setIsJoining(false);
@@ -162,6 +176,7 @@ export function useVideoCall({
         setCall(null);
       }
     } finally {
+      joiningRef.current = false;
       setIsJoining(false);
     }
   }, [session]);
@@ -212,21 +227,36 @@ export function useVideoCall({
     return true;
   }, [teardown]);
 
-  // Cleanup khi unmount trang — chỉ teardown GetStream khi người dùng rời cuộc gọi
+  // Rời trang phòng gọi (nút Back của trình duyệt, bấm menu khác…) mà chưa bấm Kết thúc → coi như cúp máy:
+  // rời phòng GetStream (tắt camera/mic, đối phương thấy mình rời) và báo BE kết thúc.
+  // Trước đây chỉ dọn khi đã bấm Kết thúc → camera/mic vẫn bật, đối phương vẫn thấy mình, BE không biết.
+  // React StrictMode (dev) gỡ rồi gắn lại component ngay sau lần đầu, lúc cuộc gọi đã bắt đầu kết nối →
+  // hoãn 1 nhịp: được gắn lại ngay thì KHÔNG phải rời trang thật, bỏ qua (nếu không sẽ tự cúp máy lúc vừa vào).
+  // Đóng tab / tải lại trang không chạy cleanup: BE tự đóng cuộc gọi sau thời gian chờ thiếu người.
+  const mountedRef = useRef(false);
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
-      if (hasLeftRef.current) {
+      mountedRef.current = false;
+      setTimeout(() => {
+        if (mountedRef.current) return;
         const currentCall = callRef.current;
         const currentClient = clientRef.current;
-        if (currentCall) currentCall.leave().catch(() => {});
-        if (currentClient) {
-          try {
-            currentClient.disconnectUser();
-          } catch {
-            /* ignore */
+        if (!currentCall && !currentClient) return;
+        if (!hasLeftRef.current) {
+          hasLeftRef.current = true;
+          const callId = callIdRef.current;
+          if (callId) {
+            videoCallApi.endCall(callId).catch(() => {
+              /* ignore — fire-and-forget */
+            });
           }
         }
-      }
+        callRef.current = null;
+        clientRef.current = null;
+        if (currentCall) currentCall.leave().catch(() => {});
+        if (currentClient) currentClient.disconnectUser().catch(() => {});
+      }, 0);
     };
   }, []);
 
