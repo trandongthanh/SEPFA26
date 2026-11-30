@@ -81,6 +81,18 @@ export default function ParticipantGrid() {
     [uniqueParticipants],
   );
 
+  // Placeholder khi chưa có hình (kèm nút "Chạm để Bật Camera"), dùng chung cho mọi ô video.
+  // PHẢI tạo ở đây, trước mọi `return` và ngoài vòng lặp: React bắt mỗi lần render gọi đúng số hook
+  // như lần trước. Trước đây useMemo nằm trong .map() → đối phương vào phòng (1 → 2 ô) là thêm 1 hook
+  // → lỗi React #310, cả trang /calls sập ("Application error") ở hai bên.
+  const VideoPlaceholder = useMemo(
+    () =>
+      function Placeholder(props: any) {
+        return <NoVideoFallback {...props} camera={cameraState.camera} />;
+      },
+    [cameraState.camera],
+  );
+
   if (uniqueParticipants.length === 0) {
     return (
       <div className="flex-1 flex items-center justify-center text-white/60">
@@ -178,13 +190,7 @@ export default function ParticipantGrid() {
               participant={participant}
               className="h-full w-full [&_video]:w-full [&_video]:h-full [&_video]:object-cover"
               ParticipantViewUI={EmptyUI}
-              VideoPlaceholder={useMemo(
-                () =>
-                  function Placeholder(props: any) {
-                    return <NoVideoFallback {...props} camera={cameraState.camera} />;
-                  },
-                [cameraState.camera]
-              )}
+              VideoPlaceholder={VideoPlaceholder}
             />
             {/* Duy nhất custom label của chúng ta hiển thị */}
             <ParticipantLabel
