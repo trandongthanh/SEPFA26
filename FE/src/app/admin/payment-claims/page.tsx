@@ -32,12 +32,13 @@ import {
   PaymentClaimStatus,
   paymentClaimsApi,
 } from '@/lib/payment-claims.api';
+import RefundByClaimModal from '@/features/unmatched-refund/RefundByClaimModal';
 import AdminSidebar from '../components/AdminSidebar';
 import AdminHeader from '../components/AdminHeader';
 
 const STATUS_TAGS: Record<PaymentClaimStatus, { color: string; label: string; icon: React.ReactNode }> = {
   OPEN: { color: 'gold', label: 'Chờ đối soát', icon: <ClockCircleOutlined /> },
-  RESOLVED: { color: 'green', label: 'Đã hoàn tất', icon: <CheckCircleOutlined /> },
+  RESOLVED: { color: 'green', label: 'Đã hoàn', icon: <CheckCircleOutlined /> },
   REJECTED: { color: 'red', label: 'Đã từ chối', icon: <CloseCircleOutlined /> },
 };
 
@@ -60,6 +61,9 @@ export default function AdminPaymentClaimsPage() {
   const [rejectingClaim, setRejectingClaim] = useState<PaymentClaimItem | null>(null);
   const [rejectSubmitting, setRejectSubmitting] = useState(false);
   const [rejectForm] = Form.useForm();
+
+  // Hộp thoại Hoàn tiền theo phiếu báo
+  const [refundingClaim, setRefundingClaim] = useState<PaymentClaimItem | null>(null);
 
   const fetchData = async () => {
     setLoading(true);
@@ -203,6 +207,15 @@ export default function AdminPaymentClaimsPage() {
             <Tag color={info.color} icon={info.icon} className="!rounded-md !m-0 !text-xs">
               {info.label}
             </Tag>
+            {r.status === 'RESOLVED' && r.refund?.status && (
+              <p className="text-[11px] m-0 text-[#4B4764]">
+                {r.refund.status === 'PAID' ? (
+                  <>Đã chuyển{r.refund.paidAt ? ` ${dayjs(r.refund.paidAt).format('DD/MM HH:mm')}` : ''}</>
+                ) : (
+                  <span className="text-[#D97706]">Chờ chuyển ở Giải ngân</span>
+                )}
+              </p>
+            )}
             {r.rejectReason && (
               <Tooltip title={r.rejectReason}>
                 <p className="text-[11px] text-rose-600 line-clamp-2 m-0 cursor-pointer">
@@ -238,19 +251,30 @@ export default function AdminPaymentClaimsPage() {
     {
       title: 'Thao tác',
       key: 'actions',
-      width: 110,
+      width: 190,
       fixed: 'right',
       render: (_, r) => (
         <div>
           {r.status === 'OPEN' ? (
-            <Button
-              danger
-              size="small"
-              onClick={() => handleOpenReject(r)}
-              className="!rounded-lg text-xs"
-            >
-              Từ chối
-            </Button>
+            <div className="flex gap-1.5">
+              <Button
+                type="primary"
+                size="small"
+                icon={<DollarOutlined />}
+                onClick={() => setRefundingClaim(r)}
+                className="!rounded-lg text-xs !bg-[#6027D2] hover:!bg-[#4E1BA8] !font-semibold"
+              >
+                Hoàn tiền
+              </Button>
+              <Button
+                danger
+                size="small"
+                onClick={() => handleOpenReject(r)}
+                className="!rounded-lg text-xs"
+              >
+                Từ chối
+              </Button>
+            </div>
           ) : (
             <span className="text-xs text-[#A098C2]">Đã xong</span>
           )}
@@ -298,7 +322,7 @@ export default function AdminPaymentClaimsPage() {
               options={[
                 { label: 'Tất cả', value: 'ALL' },
                 { label: 'Chờ đối soát (OPEN)', value: 'OPEN' },
-                { label: 'Đã hoàn tất (RESOLVED)', value: 'RESOLVED' },
+                { label: 'Đã hoàn (RESOLVED)', value: 'RESOLVED' },
                 { label: 'Đã từ chối (REJECTED)', value: 'REJECTED' },
               ]}
               className="!bg-[#F6F4FC]"
@@ -339,6 +363,20 @@ export default function AdminPaymentClaimsPage() {
           </div>
         </main>
       </div>
+
+      {/* Modal: Hoàn tiền theo phiếu báo */}
+      <RefundByClaimModal
+        claim={refundingClaim}
+        onClose={() => setRefundingClaim(null)}
+        onDone={() => {
+          setRefundingClaim(null);
+          fetchData();
+        }}
+        onReject={(c) => {
+          setRefundingClaim(null);
+          handleOpenReject(c);
+        }}
+      />
 
       {/* Modal: Từ chối phiếu */}
       <Modal
