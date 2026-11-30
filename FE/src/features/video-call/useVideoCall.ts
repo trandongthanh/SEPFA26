@@ -34,7 +34,7 @@ interface UseVideoCallReturn {
 }
 
 /**
- * Custom hook quản lý lifecycle video call.
+ * Custom hook quản lý lifecycle video call. Chỉ dùng bên trong ActiveCallProvider (một cuộc gọi cho cả web).
  *
  * Luồng mới (khớp bản chốt BE §5.1):
  * 1. Không gọi /token riêng — BE trả stream credentials kèm theo khi create hoặc join.
@@ -59,18 +59,10 @@ export function useVideoCall({
   // trước đây vào phòng 2 lần, sinh 2 phiên GetStream, phiên thừa không bao giờ được dọn).
   const joiningRef = useRef(false);
   const onCallEndedRef = useRef(onCallEnded);
-  // Bản mới nhất của mã cuộc gọi / chế độ app — cleanup lúc rời trang chỉ chạy 1 lần nên đọc qua ref.
-  const callIdRef = useRef<string | null>(session?.call?.id ?? null);
-  const embeddedRef = useRef(embedded);
 
   useEffect(() => {
     onCallEndedRef.current = onCallEnded;
   }, [onCallEnded]);
-
-  useEffect(() => {
-    callIdRef.current = session?.call?.id ?? null;
-    embeddedRef.current = embedded;
-  }, [session, embedded]);
 
   const joinCall = useCallback(async () => {
     if (!session) {
@@ -235,38 +227,8 @@ export function useVideoCall({
     return true;
   }, [teardown]);
 
-  // Rời trang phòng gọi (nút Back của trình duyệt, bấm menu khác…) mà chưa bấm Kết thúc → coi như cúp máy:
-  // rời phòng GetStream (tắt camera/mic, đối phương thấy mình rời) và báo BE kết thúc.
-  // Trước đây chỉ dọn khi đã bấm Kết thúc → camera/mic vẫn bật, đối phương vẫn thấy mình, BE không biết.
-  // React StrictMode (dev) gỡ rồi gắn lại component ngay sau lần đầu, lúc cuộc gọi đã bắt đầu kết nối →
-  // hoãn 1 nhịp: được gắn lại ngay thì KHÔNG phải rời trang thật, bỏ qua (nếu không sẽ tự cúp máy lúc vừa vào).
-  // Đóng tab / tải lại trang không chạy cleanup: BE tự đóng cuộc gọi sau thời gian chờ thiếu người.
-  const mountedRef = useRef(false);
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-      setTimeout(() => {
-        if (mountedRef.current) return;
-        const currentCall = callRef.current;
-        const currentClient = clientRef.current;
-        if (!currentCall && !currentClient) return;
-        if (!hasLeftRef.current) {
-          hasLeftRef.current = true;
-          const callId = callIdRef.current;
-          if (callId && !embeddedRef.current) {
-            videoCallApi.endCall(callId).catch(() => {
-              /* ignore — fire-and-forget */
-            });
-          }
-        }
-        callRef.current = null;
-        clientRef.current = null;
-        if (currentCall) currentCall.leave().catch(() => {});
-        if (currentClient) currentClient.disconnectUser().catch(() => {});
-      }, 0);
-    };
-  }, []);
+  // Không tự cúp máy khi rời trang: hook này chạy trong ActiveCallProvider (sống suốt phiên dùng web),
+  // rời trang phòng gọi = thu nhỏ cuộc gọi, chỉ nút Kết thúc mới cúp máy.
 
   return { client, call, isJoining, isJoined, error, joinCall, leaveCall, disconnect };
 }

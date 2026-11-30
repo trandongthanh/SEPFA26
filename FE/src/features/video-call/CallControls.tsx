@@ -8,14 +8,16 @@ import {
 
 interface CallControlsProps {
   onLeave: () => void;
+  /** Thu nhỏ: về màn trước, cuộc gọi vẫn chạy (camera, mic giữ nguyên). */
+  onMinimize: () => void;
 }
 
 /**
  * Control bar phía dưới màn hình call.
- * Các nút: Toggle Mic, Toggle Camera, Screen Share, End Call.
+ * Các nút: Thu nhỏ, Toggle Mic, Toggle Camera, Screen Share, End Call.
  * Style tối giản, premium, hiện đại.
  */
-export default function CallControls({ onLeave }: CallControlsProps) {
+export default function CallControls({ onLeave, onMinimize }: CallControlsProps) {
   const {
     useMicrophoneState,
     useCameraState,
@@ -72,6 +74,19 @@ export default function CallControls({ onLeave }: CallControlsProps) {
   return (
     <div className="shrink-0 bg-[#0f0e1a]/90 backdrop-blur-xl border-t border-white/5">
       <div className="flex items-center justify-center gap-3 px-6 py-4">
+        {/* Thu nhỏ — về màn trước, cuộc gọi vẫn chạy; quay lại bằng khung nhỏ góc phải dưới */}
+        <button
+          data-testid="minimize-call-button"
+          onClick={onMinimize}
+          className="group relative flex items-center gap-2 h-12 px-4 rounded-full bg-white/10 hover:bg-white/20 text-white transition-all duration-200 hover:scale-105 active:scale-95"
+          title="Thu nhỏ — xem trang khác, cuộc gọi vẫn tiếp tục"
+        >
+          <MinimizeIcon />
+          <span className="text-sm font-semibold">Thu nhỏ</span>
+        </button>
+
+        <div className="w-px h-8 bg-white/10 mx-1" />
+
         {/* Mic toggle */}
         <ControlButton
           testId="mute-mic-button"
@@ -226,6 +241,17 @@ function ScreenShareIcon() {
       <rect x="2" y="3" width="20" height="14" rx="2" ry="2" />
       <line x1="8" y1="21" x2="16" y2="21" />
       <line x1="12" y1="17" x2="12" y2="21" />
+    </svg>
+  );
+}
+
+function MinimizeIcon() {
+  return (
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <polyline points="4 14 10 14 10 20" />
+      <polyline points="20 10 14 10 14 4" />
+      <line x1="14" y1="10" x2="21" y2="3" />
+      <line x1="3" y1="21" x2="10" y2="14" />
     </svg>
   );
 }

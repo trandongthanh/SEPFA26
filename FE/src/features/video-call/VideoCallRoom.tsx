@@ -1,36 +1,22 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   StreamVideo,
   StreamCall,
   StreamTheme,
   useCallStateHooks,
-  ParticipantsAudio,
 } from '@stream-io/video-react-sdk';
 import '@stream-io/video-react-sdk/dist/css/styles.css';
 
-import { useVideoCall } from './useVideoCall';
 import ParticipantGrid from './ParticipantGrid';
 import CallControls from './CallControls';
-import {
-  videoCallApi,
-  VIDEO_CALL_ENDED_EVENT,
-  VIDEO_CALL_MOVED_EVENT,
-  type VideoCallSessionResponseDto,
-  type VideoCallEndedPayload,
-  type VideoCallMovedPayload,
-} from '@/lib/video-call.api';
+import { clearCallStorage, useActiveCall } from './ActiveCallProvider';
+import { videoCallApi, type VideoCallSessionResponseDto } from '@/lib/video-call.api';
 import { useAuthStore } from '@/lib/auth.store';
 import { isEmbeddedInApp } from '@/lib/embedded';
-
-/** Xóa session + mốc giờ bắt đầu của cuộc gọi khỏi sessionStorage */
-function clearCallStorage(callId: string) {
-  if (typeof window === 'undefined') return;
-  sessionStorage.removeItem(`lancare_call_started_${callId}`);
-  sessionStorage.removeItem(`lancare_call_session_${callId}`);
-}
+import { homePathForRole } from '@/features/auth/homePath';
 
 /** Đọc session từ mọi nguồn có thể: URL Hash -> URL Query -> sessionStorage */
 function resolveInitialSession(callId: string): VideoCallSessionResponseDto | null {
@@ -117,42 +103,41 @@ interface VideoCallRoomProps {
 export default function VideoCallRoom({ callType, callId }: VideoCallRoomProps) {
   const router = useRouter();
   const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
+  const userRole = useAuthStore((state) => state.user?.role);
 
-  const initialSession = useMemo(() => resolveInitialSession(callId), [callId]);
+  // Cuộc gọi chạy ở tầng chung (ActiveCallProvider) — trang này chỉ là màn "phóng to".
+  const active = useActiveCall();
+  const activeForThisCall = active.session?.call.id === callId;
+
+  const initialSession = useMemo(
+    () => (active.session?.call.id === callId ? active.session : resolveInitialSession(callId)),
+    // Chỉ đọc lúc mở trang; quay lại từ khung thu nhỏ thì phiên đã có sẵn ở tầng chung.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [callId],
+  );
   const [session, setSession] = useState<VideoCallSessionResponseDto | null>(initialSession);
   const [loading, setLoading] = useState<boolean>(!initialSession);
   const [initError, setInitError] = useState<string | null>(null);
-  /** Cuộc gọi đã được chuyển sang thiết bị khác của chính mình */
-  const [movedAway, setMovedAway] = useState(false);
 
   // Nhận diện xem có đang chạy trong Mobile WebView hay không
   const isMobile = useMemo(() => isEmbeddedInApp(), []);
 
-  const routerRef = useRef(router);
+  // Có phiên → giao cho tầng chung vào phòng (đang chạy đúng cuộc này thì giữ nguyên, không vào lại).
   useEffect(() => {
-    routerRef.current = router;
-  }, [router]);
-
-  const onCallEnded = useCallback(() => {
-    // Xóa session timer khi cuộc gọi kết thúc
-    clearCallStorage(callId);
-    if (typeof window !== 'undefined' && window.history.length > 1) {
-      routerRef.current.back();
-    } else {
-      routerRef.current.push('/');
+    if (session && active.session?.call.id !== session.call.id && !active.movedAway) {
+      active.startCall(session);
     }
-  }, [callId]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [session]);
 
-  const {
-    client,
-    call,
-    isJoining,
-    isJoined,
-    error,
-    joinCall,
-    leaveCall,
-    disconnect,
-  } = useVideoCall({ session, onCallEnded, embedded: isMobile });
+  // Các giá trị cuộc gọi chỉ tính khi tầng chung đang giữ ĐÚNG cuộc gọi của trang này.
+  const client = activeForThisCall ? active.client : null;
+  const call = activeForThisCall ? active.call : null;
+  const isJoined = activeForThisCall && active.isJoined;
+  const isJoining = !!session && !isJoined && !active.error && !active.movedAway;
+  const error = activeForThisCall ? active.error : null;
+  const movedAway = active.movedAway;
+  const leaveCall = active.endCall;
 
   // Expose các action điều khiển cho Mobile WebView (App native bấm nút là Web chạy ngay)
   useEffect(() => {
@@ -371,44 +356,10 @@ export default function VideoCallRoom({ callType, callId }: VideoCallRoomProps) 
     };
   }, [callId, isAuthenticated, isMobile, session]);
 
-  // Khi đã có session → tự động join vào phòng GetStream (chỉ 1 lần, lỗi thì dừng — không retry vô hạn)
-  useEffect(() => {
-    if (session && !isJoined && !isJoining && !error && !movedAway) {
-      joinCall();
-    }
-  }, [session, isJoined, isJoining, error, movedAway, joinCall]);
+  // Vào phòng, nghe sự kiện kết thúc / chuyển máy: do tầng chung (ActiveCallProvider) lo,
+  // để vẫn chạy khi màn gọi đang thu nhỏ ở trang khác.
 
-  // Sự kiện socket của cuộc gọi hiện tại (được useIncomingCall phát lại qua window event)
-  useEffect(() => {
-    const currentCallId = session?.call.id;
-    if (!currentCallId) return;
-
-    const handleMoved = (e: Event) => {
-      const data = (e as CustomEvent<VideoCallMovedPayload>).detail;
-      // Thiết bị khác của chính mình vừa vào cuộc gọi → thiết bị này rời phòng (không end cuộc gọi)
-      if (data.callId !== currentCallId || data.deviceSessionId === session.deviceSessionId) return;
-      clearCallStorage(callId);
-      setMovedAway(true);
-      disconnect();
-    };
-
-    const handleEnded = (e: Event) => {
-      const data = (e as CustomEvent<VideoCallEndedPayload>).detail;
-      if (data.callId !== currentCallId) return;
-      // Đối phương cúp / hết giờ → rời phòng; nếu chính mình vừa bấm Kết thúc thì bỏ qua
-      disconnect().then((didLeave) => {
-        if (didLeave) onCallEnded();
-      });
-    };
-
-    window.addEventListener(VIDEO_CALL_MOVED_EVENT, handleMoved);
-    window.addEventListener(VIDEO_CALL_ENDED_EVENT, handleEnded);
-    return () => {
-      window.removeEventListener(VIDEO_CALL_MOVED_EVENT, handleMoved);
-      window.removeEventListener(VIDEO_CALL_ENDED_EVENT, handleEnded);
-    };
-  }, [session, callId, disconnect, onCallEnded]);
-
+  // Nút Kết thúc: cúp máy rồi quay về màn trước.
   const handleLeave = async () => {
     clearCallStorage(callId);
     await leaveCall();
@@ -416,6 +367,16 @@ export default function VideoCallRoom({ callType, callId }: VideoCallRoomProps) 
       router.back();
     } else {
       router.push('/');
+    }
+  };
+
+  // Nút Thu nhỏ: về màn trước, cuộc gọi vẫn chạy (khung nhỏ góc phải dưới để quay lại).
+  // Giống hệt bấm Back của trình duyệt. Mở thẳng link cuộc gọi (không có màn trước) → về trang chủ theo vai.
+  const handleMinimize = () => {
+    if (typeof window !== 'undefined' && window.history.length > 1) {
+      router.back();
+    } else {
+      router.push(homePathForRole(userRole));
     }
   };
 
@@ -544,8 +505,7 @@ export default function VideoCallRoom({ callType, callId }: VideoCallRoomProps) 
     <StreamVideo client={client}>
       <StreamCall call={call}>
         <StreamTheme className="h-screen w-screen flex flex-col bg-[#0f0e1a] overflow-hidden">
-          {/* Tự động phát âm thanh của đối phương trên cả Web và Mobile WebView */}
-          <RemoteAudioHelper />
+          {/* Tiếng đối phương phát ở tầng chung (ActiveCallProvider) cho cả web lẫn Mobile WebView. */}
 
           {/* Header với đồng hồ đồng bộ chuẩn Google Meet (ẩn trên Mobile WebView vì Mobile đã có header native) */}
           {!isMobile && <CallTopBar session={session} callId={callId} />}
@@ -554,21 +514,11 @@ export default function VideoCallRoom({ callType, callId }: VideoCallRoomProps) 
           <ParticipantGrid />
 
           {/* Bottom controls (ẩn trên Mobile WebView vì Mobile đã có thanh control native) */}
-          {!isMobile && <CallControls onLeave={handleLeave} />}
+          {!isMobile && <CallControls onLeave={handleLeave} onMinimize={handleMinimize} />}
         </StreamTheme>
       </StreamCall>
     </StreamVideo>
   );
-}
-
-function RemoteAudioHelper() {
-  const { useParticipants } = useCallStateHooks();
-  const participants = useParticipants();
-  const remoteParticipants = useMemo(
-    () => participants.filter((p) => !p.isLocalParticipant),
-    [participants]
-  );
-  return <ParticipantsAudio participants={remoteParticipants} />;
 }
 
 // ===== Call Header Component =====
