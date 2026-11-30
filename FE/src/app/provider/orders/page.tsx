@@ -51,7 +51,9 @@ const ORDER_TABS = [
   { value: 'AGREEMENT_PENDING', label: 'Chờ ký hợp đồng' },
   { value: 'PAID', label: 'Đã thanh toán' },
   { value: 'HANDOVER_IN_PROGRESS', label: 'Đang bàn giao cây' },
-  { value: 'HANDOVER_AWAITING_CONFIRM', label: 'Chờ khách xác nhận' },
+  // Gồm cả đơn chờ khách xác nhận biên bản lẫn đơn khách đã xác nhận, chờ vườn nộp tiền bảo lãnh
+  // (cùng trạng thái HANDOVER_AWAITING_CONFIRM, khác handoverStatus).
+  { value: 'HANDOVER_AWAITING_CONFIRM', label: 'Chờ xác nhận / bảo lãnh' },
   { value: 'IN_CARE', label: 'Đang chăm sóc' },
   { value: 'COMPLETED', label: 'Hoàn thành' },
 ];
@@ -951,7 +953,16 @@ function OrdersPageContent() {
     router.push(`/provider/orders/${orderId}`);
   };
 
-  const getStatusBadge = (status: string) => {
+  const getStatusBadge = (status: string, handoverStatus?: string | null) => {
+    // Khách đã đồng ý biên bản: đơn VẪN là HANDOVER_AWAITING_CONFIRM (BE giữ tới khi vườn nộp tiền bảo đảm),
+    // chỉ phiên nhận cây sang AWAITING_DEPOSIT → giờ là lượt của vườn, không còn "chờ khách".
+    if (status === 'HANDOVER_AWAITING_CONFIRM' && handoverStatus === 'AWAITING_DEPOSIT') {
+      return (
+        <Tag color="gold" icon={<DollarOutlined />}>
+          Khách đã xác nhận — chờ nộp tiền bảo lãnh
+        </Tag>
+      );
+    }
     switch (status) {
       case 'DRAFT':
         return <Tag color="default">Bản nháp</Tag>;
@@ -1177,7 +1188,7 @@ function OrdersPageContent() {
                             >
                               <CopyOutlined className="text-xs" />
                             </button>
-                            {getStatusBadge(order.status)}
+                            {getStatusBadge(order.status, order.handoverStatus)}
                           </div>
 
                           <div className="sm:text-right shrink-0">
@@ -1347,10 +1358,23 @@ function OrdersPageContent() {
                             </Button>
                           )}
 
-                          {order.status === 'HANDOVER_AWAITING_CONFIRM' && (
+                          {order.status === 'HANDOVER_AWAITING_CONFIRM' && order.handoverStatus !== 'AWAITING_DEPOSIT' && (
                             <Tag color="volcano" className="!h-9 !px-3 !rounded-xl flex items-center font-semibold text-xs">
                               Chờ khách xác nhận bàn giao
                             </Tag>
+                          )}
+
+                          {/* Khách đã đồng ý biên bản → vườn có 2 giờ nộp tiền bảo đảm (quá hạn đơn tự huỷ).
+                              QR nộp tiền nằm ở trang chi tiết đơn. */}
+                          {order.status === 'HANDOVER_AWAITING_CONFIRM' && order.handoverStatus === 'AWAITING_DEPOSIT' && (
+                            <Button
+                              type="primary"
+                              icon={<DollarOutlined />}
+                              onClick={() => handleOpenDetail(order.id)}
+                              className="!h-9 !px-4 !rounded-xl !bg-[#D97706] hover:!bg-[#B45309] !text-white !border-none font-semibold text-xs shadow-xs"
+                            >
+                              Nộp tiền bảo lãnh
+                            </Button>
                           )}
 
                           {order.status === 'RETURN_AWAITING_CONFIRM' && (

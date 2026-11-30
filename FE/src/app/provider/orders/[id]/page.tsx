@@ -580,7 +580,15 @@ export default function ProviderOrderDetailPage() {
     }
   };
 
-  const getStatusBadge = (status: string) => {
+  const getStatusBadge = (status: string, handoverStatus?: string | null) => {
+    // Khách đã đồng ý biên bản (phiên nhận cây AWAITING_DEPOSIT) → lượt của vườn nộp tiền bảo đảm.
+    if (status === 'HANDOVER_AWAITING_CONFIRM' && handoverStatus === 'AWAITING_DEPOSIT') {
+      return (
+        <Tag color="gold" icon={<DollarOutlined />}>
+          Khách đã xác nhận — chờ nộp tiền bảo lãnh
+        </Tag>
+      );
+    }
     switch (status) {
       case 'DRAFT':
         return <Tag color="default">Bản nháp</Tag>;
@@ -957,7 +965,7 @@ export default function ProviderOrderDetailPage() {
                   >
                     <CopyOutlined />
                   </button>
-                  {getStatusBadge(order.status)}
+                  {getStatusBadge(order.status, order.handoverStatus)}
                 </div>
                 <p className="text-xs text-[#8B86A4] mt-1">
                   Khởi tạo lúc: {order.createdAt ? new Date(order.createdAt).toLocaleString('vi-VN') : '--'}
