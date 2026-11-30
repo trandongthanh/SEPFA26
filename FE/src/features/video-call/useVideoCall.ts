@@ -9,6 +9,11 @@ interface UseVideoCallOptions {
   session: VideoCallSessionResponseDto | null;
   /** Callback khi cuộc gọi kết thúc (đối phương cúp / bị hệ thống đóng) */
   onCallEnded?: () => void;
+  /**
+   * Trang đang chạy trong WebView của app mobile. App tự báo BE kết thúc bằng phiên đăng nhập của app
+   * (VideoCallScreen handleEndCall), nên web KHÔNG gọi POST /end — web trong WebView không đăng nhập.
+   */
+  embedded?: boolean;
 }
 
 interface UseVideoCallReturn {
@@ -29,7 +34,7 @@ interface UseVideoCallReturn {
 }
 
 /**
- * Custom hook quản lý lifecycle video call.
+ * Custom hook quản lý lifecycle video call. Chỉ dùng bên trong ActiveCallProvider (một cuộc gọi cho cả web).
  *
  * Luồng mới (khớp bản chốt BE §5.1):
  * 1. Không gọi /token riêng — BE trả stream credentials kèm theo khi create hoặc join.
@@ -39,6 +44,7 @@ interface UseVideoCallReturn {
 export function useVideoCall({
   session,
   onCallEnded,
+  embedded = false,
 }: UseVideoCallOptions): UseVideoCallReturn {
   const [client, setClient] = useState<StreamVideoClient | null>(null);
   const [call, setCall] = useState<Call | null>(null);
@@ -49,6 +55,9 @@ export function useVideoCall({
   const clientRef = useRef<StreamVideoClient | null>(null);
   const callRef = useRef<Call | null>(null);
   const hasLeftRef = useRef(false);
+  // Đang vào phòng: chặn gọi joinCall lần 2 song song (React StrictMode chạy effect 2 lần ở dev →
+  // trước đây vào phòng 2 lần, sinh 2 phiên GetStream, phiên thừa không bao giờ được dọn).
+  const joiningRef = useRef(false);
   const onCallEndedRef = useRef(onCallEnded);
 
   useEffect(() => {
@@ -60,6 +69,7 @@ export function useVideoCall({
       setError('Không có thông tin phiên cuộc gọi.');
       return;
     }
+    if (joiningRef.current || callRef.current) return;
 
     const { stream } = session;
     if (!stream.apiKey || !stream.callId || !stream.token || !stream.userId) {
@@ -67,6 +77,7 @@ export function useVideoCall({
       return;
     }
 
+    joiningRef.current = true;
     setIsJoining(true);
     setError(null);
     hasLeftRef.current = false;
@@ -108,6 +119,9 @@ export function useVideoCall({
       } catch (joinErr) {
         console.warn('[useVideoCall] join call warning:', joinErr);
       }
+
+      // Đã rời trang / kết thúc trong lúc đang vào phòng → không bật camera/mic nữa.
+      if (hasLeftRef.current || callRef.current !== streamCall) return;
 
       setIsJoined(true);
       setIsJoining(false);
@@ -162,6 +176,7 @@ export function useVideoCall({
         setCall(null);
       }
     } finally {
+      joiningRef.current = false;
       setIsJoining(false);
     }
   }, [session]);
@@ -195,15 +210,15 @@ export function useVideoCall({
     if (hasLeftRef.current) return;
     hasLeftRef.current = true;
 
-    // Báo BE kết thúc cuộc gọi: POST /video-calls/:id/end
-    if (session?.call.id) {
+    // Báo BE kết thúc cuộc gọi: POST /video-calls/:id/end (trong app mobile thì app tự báo)
+    if (session?.call.id && !embedded) {
       videoCallApi.endCall(session.call.id).catch(() => {
         /* ignore — fire-and-forget */
       });
     }
 
     await teardown();
-  }, [session?.call.id, teardown]);
+  }, [session?.call.id, embedded, teardown]);
 
   const disconnect = useCallback(async () => {
     if (hasLeftRef.current) return false;
@@ -212,23 +227,8 @@ export function useVideoCall({
     return true;
   }, [teardown]);
 
-  // Cleanup khi unmount trang — chỉ teardown GetStream khi người dùng rời cuộc gọi
-  useEffect(() => {
-    return () => {
-      if (hasLeftRef.current) {
-        const currentCall = callRef.current;
-        const currentClient = clientRef.current;
-        if (currentCall) currentCall.leave().catch(() => {});
-        if (currentClient) {
-          try {
-            currentClient.disconnectUser();
-          } catch {
-            /* ignore */
-          }
-        }
-      }
-    };
-  }, []);
+  // Không tự cúp máy khi rời trang: hook này chạy trong ActiveCallProvider (sống suốt phiên dùng web),
+  // rời trang phòng gọi = thu nhỏ cuộc gọi, chỉ nút Kết thúc mới cúp máy.
 
   return { client, call, isJoining, isJoined, error, joinCall, leaveCall, disconnect };
 }

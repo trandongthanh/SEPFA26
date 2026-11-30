@@ -19,7 +19,6 @@ import {
   VideoCallSessionResponseDto,
 } from '../services/videoCallService';
 import { socketService } from '../services/socketService';
-import { storage } from '../utils/storage';
 
 interface VideoCallScreenProps {
   navigation: any;
@@ -49,24 +48,14 @@ export const VideoCallScreen: React.FC<VideoCallScreenProps> = ({
   const [isVideoOff, setIsVideoOff] = useState<boolean>(false);
   const webViewRef = useRef<WebView>(null);
 
-  // 1. Fetch / Join call session if not passed in params & load auth state
-  const [currentUser, setCurrentUser] = useState<any>(null);
-  const [refreshToken, setRefreshToken] = useState<string | null>(null);
-  const [authToken, setAuthToken] = useState<string | null>(null);
-
+  // 1. Fetch / Join call session if not passed in params.
+  // KHÔNG đưa token đăng nhập của app sang trang web trong WebView: web chỉ cần phiên gọi (#session).
+  // BE xoay vòng refresh token và thu hồi MỌI phiên khi thấy token cũ bị dùng lại — web dùng chung
+  // refresh token với app sẽ làm khách bị đăng xuất khỏi mọi thiết bị. Kết thúc cuộc gọi do app tự báo BE.
   const initSession = useCallback(async () => {
     setLoading(true);
     setErrorMsg(null);
     try {
-      const [u, rt, t] = await Promise.all([
-        storage.getUser(),
-        storage.getRefreshToken(),
-        storage.getToken(),
-      ]);
-      if (u) setCurrentUser(u);
-      if (rt) setRefreshToken(rt);
-      if (t) setAuthToken(t);
-
       if (Platform.OS === 'android') {
         try {
           const res = await PermissionsAndroid.requestMultiple([
@@ -169,24 +158,13 @@ export const VideoCallScreen: React.FC<VideoCallScreenProps> = ({
   const getInjectedJavaScript = () => {
     if (!session) return '';
     const sessionStr = JSON.stringify(session);
-    const authState = {
-      state: {
-        user: currentUser || {
-          id: session.call.myRole === 'CALLER' ? session.call.caller.accountId : session.call.callee.accountId,
-          fullName: session.call.myRole === 'CALLER' ? session.call.caller.fullName : session.call.callee.fullName,
-          role: 'CUSTOMER',
-        },
-        refreshToken: refreshToken || null,
-        isAuthenticated: true,
-      },
-      version: 0,
-    };
     return `
       (function() {
         try {
           window.sessionStorage.setItem('lancare_call_session_${callId}', ${JSON.stringify(sessionStr)});
           window.sessionStorage.setItem('lancare_call_started_${callId}', '${Date.now()}');
-          window.localStorage.setItem('lancare-auth', ${JSON.stringify(JSON.stringify(authState))});
+          // Xoá phiên đăng nhập mà bản app cũ đã lỡ lưu vào WebView (có refresh token của app).
+          window.localStorage.removeItem('lancare-auth');
           
           // Giúp Stream Video UI tự tối ưu cho màn hình Mobile trong WebView
           var style = document.createElement('style');
@@ -217,8 +195,8 @@ export const VideoCallScreen: React.FC<VideoCallScreenProps> = ({
 
   const callType = session?.stream?.callType || 'default';
   const sessionHash = session ? encodeURIComponent(JSON.stringify(session)) : '';
-  const tokenQuery = authToken ? `&token=${encodeURIComponent(authToken)}` : '';
-  const webCallUrl = `${FE_WEB_URL}/calls/${callType}/${callId}?isMobile=true${tokenQuery}${sessionHash ? `#session=${sessionHash}` : ''}`;
+  // Không gắn access token vào URL (lọt vào log máy chủ / lịch sử trình duyệt) — phiên gọi trong #session là đủ.
+  const webCallUrl = `${FE_WEB_URL}/calls/${callType}/${callId}?isMobile=true${sessionHash ? `#session=${sessionHash}` : ''}`;
   console.log('[VideoCallScreen] webCallUrl =', webCallUrl);
 
   if (loading) {

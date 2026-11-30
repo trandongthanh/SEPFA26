@@ -5,6 +5,7 @@ import { ConfigProvider, App as AntdApp } from 'antd';
 import viVN from 'antd/locale/vi_VN';
 import { Colors } from '@/lib/colors';
 import { IncomingCallListener } from '@/features/video-call';
+import ActiveCallProvider from '@/features/video-call/ActiveCallProvider';
 
 if (typeof window !== 'undefined') {
   window.addEventListener('error', (event) => {
@@ -54,8 +55,11 @@ export default function AntdProvider({ children }: { children: ReactNode }) {
   return (
     <ConfigProvider locale={viVN} theme={theme}>
       <AntdApp>
-        {children}
-        <IncomingCallListener />
+        {/* Một cuộc gọi video cho cả web: rời màn gọi = thu nhỏ, cuộc gọi vẫn chạy (khung nhỏ góc phải dưới). */}
+        <ActiveCallProvider>
+          {children}
+          <IncomingCallListener />
+        </ActiveCallProvider>
       </AntdApp>
     </ConfigProvider>
   );

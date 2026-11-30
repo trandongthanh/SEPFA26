@@ -1,8 +1,10 @@
 'use client';
 
 import { useEffect, useState, useRef, useCallback } from 'react';
-import { io, Socket } from 'socket.io-client';
+import type { Socket } from 'socket.io-client';
 import { useAuthStore } from '@/lib/auth.store';
+import { openRealtimeSocket } from '@/lib/realtime-socket';
+import { isEmbeddedInApp } from '@/lib/embedded';
 import {
   VIDEO_CALL_ENDED_EVENT,
   VIDEO_CALL_MOVED_EVENT,
@@ -11,8 +13,6 @@ import {
   type VideoCallAcceptedPayload,
   type VideoCallMovedPayload,
 } from '@/lib/video-call.api';
-
-const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL || 'https://lancare-hub-api.onrender.com';
 
 /**
  * Hook kết nối WebSocket tới namespace /ws để lắng nghe sự kiện cuộc gọi video (§5.3 bản chốt).
@@ -26,7 +26,6 @@ const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL || 'https://lancare-hub-ap
  */
 export function useIncomingCall() {
   const [incomingCall, setIncomingCall] = useState<VideoCallRingingPayload | null>(null);
-  const accessToken = useAuthStore((s) => s.accessToken);
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
   const socketRef = useRef<Socket | null>(null);
   const audioContextRef = useRef<AudioContext | null>(null);
@@ -85,7 +84,8 @@ export function useIncomingCall() {
   }, [stopRingtone]);
 
   useEffect(() => {
-    if (!isAuthenticated || !accessToken) {
+    // Trong WebView của app: app đã có chuông riêng, và web không được dùng phiên đăng nhập của app.
+    if (!isAuthenticated || isEmbeddedInApp()) {
       if (socketRef.current) {
         socketRef.current.disconnect();
         socketRef.current = null;
@@ -93,13 +93,10 @@ export function useIncomingCall() {
       return;
     }
 
-    // Connect to /ws namespace (khớp BE gateway: namespace '/ws', auth: { token })
-    const socket = io(`${API_BASE}/ws`, {
-      auth: { token: accessToken },
-      transports: ['websocket', 'polling'],
-      reconnectionAttempts: 5,
-      reconnectionDelay: 3000,
-    });
+    // Namespace /ws của BE. Token đọc lại mỗi lần nối, tự xin token mới khi hết hạn, nối lại không giới hạn
+    // (xem lib/realtime-socket.ts) — trước đây đóng băng token lúc mở và chỉ thử 5 lần nên
+    // để web lâu / BE khởi động lại là không nhận được cuộc gọi nữa.
+    const { socket, dispose } = openRealtimeSocket();
 
     socketRef.current = socket;
 
@@ -142,11 +139,11 @@ export function useIncomingCall() {
     });
 
     return () => {
-      socket.disconnect();
+      dispose();
       socketRef.current = null;
       stopRingtone();
     };
-  }, [isAuthenticated, accessToken, startRingtone, stopRingtone]);
+  }, [isAuthenticated, startRingtone, stopRingtone]);
 
   return {
     incomingCall,

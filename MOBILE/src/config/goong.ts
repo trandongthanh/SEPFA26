@@ -28,13 +28,15 @@ export const goongService = {
   /**
    * Tim kiem goi y dia chi (Place Autocomplete)
    */
-  async searchPlaceAutocomplete(query: string): Promise<GoongPrediction[]> {
+  async searchPlaceAutocomplete(query: string, near?: GoongLocation): Promise<GoongPrediction[]> {
     if (!query || query.trim().length < 2) return [];
     try {
       const response = await axios.get(`${GOONG_CONFIG.BASE_URL}/Place/AutoComplete`, {
         params: {
           api_key: GOONG_CONFIG.API_KEY,
           input: query,
+          // Ưu tiên gợi ý gần vị trí ghim hiện tại (vd gõ "Lê Lợi" ra Lê Lợi gần khách trước).
+          ...(near ? { location: `${near.lat},${near.lng}` } : {}),
         },
       });
       if (response.data && response.data.predictions) {

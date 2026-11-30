@@ -71,6 +71,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ navigation }) => {
   // Edit Modal States
   const [isProfileModalVisible, setIsProfileModalVisible] = useState<boolean>(false);
   const [isGoongMapModalVisible, setIsGoongMapModalVisible] = useState<boolean>(false);
+  const [mapAutoFocusSearch, setMapAutoFocusSearch] = useState<boolean>(false);
   const [saving, setSaving] = useState<boolean>(false);
 
   // Form Fields State
@@ -117,7 +118,9 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ navigation }) => {
       // Populate edit form initial values
       setPhone(res.phone || '');
       setAddress(res.address || '');
-      setDefaultPickupAddress(res.defaultPickupAddress || res.address || '');
+      // Không lấy địa chỉ thường trú (CCCD) làm địa chỉ lấy cây: hai địa chỉ khác nhau, và địa chỉ lấy cây
+      // phải đi kèm vị trí ghim trên bản đồ.
+      setDefaultPickupAddress(res.defaultPickupAddress || '');
       setGpsLat(res.gpsLat ? String(res.gpsLat) : '');
       setGpsLng(res.gpsLng ? String(res.gpsLng) : '');
       setBankName(res.bankName || '');
@@ -154,7 +157,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ navigation }) => {
     if (profile) {
       setPhone(profile.phone || '');
       setAddress(profile.address || '');
-      setDefaultPickupAddress(profile.defaultPickupAddress || profile.address || '');
+      setDefaultPickupAddress(profile.defaultPickupAddress || '');
       setGpsLat(profile.gpsLat ? String(profile.gpsLat) : '');
       setGpsLng(profile.gpsLng ? String(profile.gpsLng) : '');
       setBankName(profile.bankName || '');
@@ -164,25 +167,20 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ navigation }) => {
     setIsProfileModalVisible(true);
   };
 
-  // Handle location selected from Goong Maps + Leaflet Modal
+  // Vị trí chọn trên bản đồ = địa chỉ để nhà vườn tới lấy / trả cây + toạ độ tính phí lấy cây.
+  // KHÔNG đụng "Địa chỉ thường trú" (thông tin cá nhân theo CCCD, không liên quan chỗ lấy cây).
   const handleSelectLocationFromMap = (loc: { address: string; lat: number; lng: number }) => {
     setGpsLat(String(loc.lat));
     setGpsLng(String(loc.lng));
     if (loc.address) {
-      setAddress(loc.address);
       setDefaultPickupAddress(loc.address);
     }
-    Alert.alert(
-      'Đã chọn vị trí',
-      `Địa chỉ: ${loc.address}\nTọa độ: ${loc.lat}, ${loc.lng}`
-    );
   };
 
-  // Quick action: Pin default TP.HCM GPS coordinates
-  const handlePinDefaultGps = () => {
-    setGpsLat('10.776889');
-    setGpsLng('106.700806');
-    Alert.alert('Ghim vị trí', 'Đã lấy tọa độ GPS trung tâm TP.HCM (10.776889, 106.700806).');
+  // Mở bản đồ: chạm vào ô địa chỉ → con trỏ vào sẵn ô tìm kiếm; bấm "Đổi vị trí" → mở bản đồ để chạm/kéo ghim.
+  const openLocationPicker = (focusSearch: boolean) => {
+    setMapAutoFocusSearch(focusSearch);
+    setIsGoongMapModalVisible(true);
   };
 
   // Save Modal 1: Personal Profile & Location Info
@@ -416,7 +414,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ navigation }) => {
                 <View style={styles.infoTextContainer}>
                   <Text style={styles.infoLabelText}>Địa chỉ lấy/nhận cây mặc định</Text>
                   <Text style={styles.infoValueText} numberOfLines={2}>
-                    {profile?.defaultPickupAddress || profile?.address || 'Chưa cập nhật địa chỉ mặc định'}
+                    {profile?.defaultPickupAddress || 'Chưa cập nhật địa chỉ lấy cây'}
                   </Text>
                 </View>
               </View>
@@ -578,64 +576,50 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ navigation }) => {
                 />
               </View>
 
-              <View style={styles.inputGroup}>
-                <Text style={styles.inputLabel}>Địa chỉ lấy/nhận cây mặc định:</Text>
-                <TextInput
-                  style={styles.textInput}
-                  placeholder="Địa chỉ giao nhận khi đặt gói dịch vụ"
-                  value={defaultPickupAddress}
-                  onChangeText={setDefaultPickupAddress}
-                />
-              </View>
-
+              {/* Địa chỉ để nhà vườn tới lấy / trả cây: chỉ chọn qua tìm kiếm hoặc bản đồ để địa chỉ và toạ độ
+                  luôn khớp nhau (toạ độ dùng tính phí lấy cây). Đã bỏ ô gõ tay Vĩ độ/Kinh độ và nút toạ độ giả
+                  "trung tâm TP.HCM" — khách không biết toạ độ, gõ sai là tính sai phí. */}
               <View style={styles.gpsSectionCard}>
                 <View style={styles.gpsHeaderRow}>
                   <Ionicons name="pin-outline" size={18} color="#6027D2" />
-                  <Text style={styles.gpsSectionTitle}>Ghim tọa độ GPS (Tính phí đi lại):</Text>
+                  <Text style={styles.gpsSectionTitle}>Địa chỉ lấy/nhận cây mặc định:</Text>
                 </View>
+                <Text style={{ fontSize: 11, color: '#6B7280', marginTop: 4, marginBottom: 8 }}>
+                  Nhà vườn tới địa chỉ này để lấy và trả cây; vị trí trên bản đồ dùng để tính phí lấy cây.
+                </Text>
 
                 <TouchableOpacity
-                  style={[styles.quickGpsButton, { backgroundColor: '#6027D2', marginTop: 8 }]}
                   activeOpacity={0.8}
-                  onPress={() => setIsGoongMapModalVisible(true)}
+                  onPress={() => openLocationPicker(true)}
+                  style={[styles.textInput, { flexDirection: 'row', alignItems: 'center' }]}
+                  accessibilityRole="button"
+                  accessibilityLabel="Tìm địa chỉ lấy cây"
                 >
-                  <Ionicons name="map-outline" size={18} color="#FFFFFF" />
-                  <Text style={[styles.quickGpsButtonText, { color: '#FFFFFF', fontWeight: '700' }]}>
-                    🗺️ Chọn & Ghim trên Bản đồ Goong Maps
+                  <Ionicons name="search" size={18} color="#6B7280" style={{ marginRight: 8 }} />
+                  <Text
+                    style={{ flex: 1, fontSize: 14, color: defaultPickupAddress ? '#1F2937' : '#9CA3AF' }}
+                    numberOfLines={2}
+                  >
+                    {defaultPickupAddress || 'Chạm để tìm địa chỉ hoặc chọn trên bản đồ'}
                   </Text>
                 </TouchableOpacity>
 
-                <TouchableOpacity
-                  style={[styles.quickGpsButton, { marginTop: 6 }]}
-                  activeOpacity={0.8}
-                  onPress={handlePinDefaultGps}
-                >
-                  <Ionicons name="locate" size={16} color="#6027D2" />
-                  <Text style={styles.quickGpsButtonText}>📍 Ghim vị trí mặc định (TP.HCM)</Text>
-                </TouchableOpacity>
-
-                <View style={styles.gpsInputsRow}>
-                  <View style={[styles.inputGroup, { flex: 1 }]}>
-                    <Text style={styles.inputSubLabel}>Vĩ độ (Lat):</Text>
-                    <TextInput
-                      style={styles.textInputSmall}
-                      placeholder="10.776889"
-                      keyboardType="numeric"
-                      value={gpsLat}
-                      onChangeText={setGpsLat}
-                    />
-                  </View>
-
-                  <View style={[styles.inputGroup, { flex: 1, marginLeft: 10 }]}>
-                    <Text style={styles.inputSubLabel}>Kinh độ (Lng):</Text>
-                    <TextInput
-                      style={styles.textInputSmall}
-                      placeholder="106.700806"
-                      keyboardType="numeric"
-                      value={gpsLng}
-                      onChangeText={setGpsLng}
-                    />
-                  </View>
+                <View style={[styles.gpsHeaderRow, { marginTop: 8, justifyContent: 'space-between' }]}>
+                  <Text style={{ fontSize: 12, color: gpsLat && gpsLng ? '#047857' : '#B45309', flex: 1 }}>
+                    {gpsLat && gpsLng
+                      ? `Đã ghim vị trí: ${Number(gpsLat).toFixed(5)}, ${Number(gpsLng).toFixed(5)}`
+                      : 'Chưa ghim vị trí trên bản đồ'}
+                  </Text>
+                  <TouchableOpacity
+                    style={[styles.quickGpsButton, { backgroundColor: '#6027D2', marginTop: 0, paddingHorizontal: 12 }]}
+                    activeOpacity={0.8}
+                    onPress={() => openLocationPicker(false)}
+                  >
+                    <Ionicons name="map-outline" size={16} color="#FFFFFF" />
+                    <Text style={[styles.quickGpsButtonText, { color: '#FFFFFF', fontWeight: '700' }]}>
+                      {gpsLat && gpsLng ? 'Đổi vị trí' : 'Chọn trên bản đồ'}
+                    </Text>
+                  </TouchableOpacity>
                 </View>
               </View>
 
@@ -718,6 +702,8 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ navigation }) => {
         onSelectLocation={handleSelectLocationFromMap}
         initialLat={gpsLat ? parseFloat(gpsLat) : 10.776889}
         initialLng={gpsLng ? parseFloat(gpsLng) : 106.700806}
+        initialAddress={defaultPickupAddress}
+        autoFocusSearch={mapAutoFocusSearch}
       />
 
     </SafeAreaView>

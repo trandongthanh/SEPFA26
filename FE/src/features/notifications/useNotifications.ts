@@ -1,16 +1,16 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { io, Socket } from 'socket.io-client';
+import type { Socket } from 'socket.io-client';
 import { notification as antdNotification } from 'antd';
 import { useAuthStore } from '@/lib/auth.store';
+import { openRealtimeSocket } from '@/lib/realtime-socket';
+import { isEmbeddedInApp } from '@/lib/embedded';
 import {
   NotificationItem,
   notificationsApi,
   QueryNotificationsParams,
 } from '@/lib/notifications.api';
-
-const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL || 'https://lancare-hub-api.onrender.com';
 
 export function useNotifications() {
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
@@ -20,7 +20,6 @@ export function useNotifications() {
   const [page, setPage] = useState<number>(1);
   const [limit] = useState<number>(15);
 
-  const accessToken = useAuthStore((s) => s.accessToken);
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
   const socketRef = useRef<Socket | null>(null);
 
@@ -108,7 +107,8 @@ export function useNotifications() {
 
   // Kết nối socket.io để nhận sự kiện real-time
   useEffect(() => {
-    if (!isAuthenticated || !accessToken) {
+    // Trong WebView của app: không mở socket bằng phiên đăng nhập của app (xem lib/embedded.ts).
+    if (!isAuthenticated || isEmbeddedInApp()) {
       if (socketRef.current) {
         socketRef.current.disconnect();
         socketRef.current = null;
@@ -116,14 +116,14 @@ export function useNotifications() {
       return;
     }
 
-    refreshUnreadCount();
-
-    const socket = io(`${API_BASE}/ws`, {
-      auth: { token: accessToken },
-      transports: ['websocket', 'polling'],
-      reconnectionAttempts: 5,
-    });
+    // Token mới nhất mỗi lần nối, tự xin token khi hết hạn, nối lại không giới hạn (lib/realtime-socket.ts).
+    const { socket, dispose } = openRealtimeSocket();
     socketRef.current = socket;
+
+    // Mỗi lần (nối lại) thành công thì đọc lại số chưa đọc: lúc mất kết nối có thể đã lỡ sự kiện.
+    socket.on('connect', () => {
+      refreshUnreadCount();
+    });
 
     socket.on('notification.new', (payload: { notification: NotificationItem; unreadCount: number }) => {
       setNotifications((prev) => [payload.notification, ...prev]);
@@ -162,10 +162,10 @@ export function useNotifications() {
     });
 
     return () => {
-      socket.disconnect();
+      dispose();
       socketRef.current = null;
     };
-  }, [isAuthenticated, accessToken, refreshUnreadCount]);
+  }, [isAuthenticated, refreshUnreadCount]);
 
   return {
     notifications,
