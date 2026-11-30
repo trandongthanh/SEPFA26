@@ -6,11 +6,24 @@ import {
   VideoCallMovedPayload,
   VideoCallEndedPayload,
 } from './videoCallService';
+import { NotificationItem } from './notificationService';
+
+export interface NotificationNewPayload {
+  notification: NotificationItem;
+  unreadCount: number;
+}
+
+export interface NotificationReadPayload {
+  notificationId?: string;
+  unreadCount: number;
+}
 
 type RingingListener = (data: VideoCallRingingPayload) => void;
 type AcceptedListener = (data: VideoCallAcceptedPayload) => void;
 type MovedListener = (data: VideoCallMovedPayload) => void;
 type EndedListener = (data: VideoCallEndedPayload) => void;
+type NotificationNewListener = (data: NotificationNewPayload) => void;
+type NotificationReadListener = (data: NotificationReadPayload) => void;
 
 class SocketService {
   private socket: Socket | null = null;
@@ -20,6 +33,8 @@ class SocketService {
   private acceptedListeners: Set<AcceptedListener> = new Set();
   private movedListeners: Set<MovedListener> = new Set();
   private endedListeners: Set<EndedListener> = new Set();
+  private notificationNewListeners: Set<NotificationNewListener> = new Set();
+  private notificationReadListeners: Set<NotificationReadListener> = new Set();
   private hasAttemptedRefreshForToken: boolean = false;
 
   /**
@@ -133,6 +148,40 @@ class SocketService {
       });
     });
 
+    // 5. Thông báo mới
+    s.on('notification.new', (data: NotificationNewPayload) => {
+      console.log('[SocketService] Event notification.new:', data);
+      this.notificationNewListeners.forEach((listener) => {
+        try {
+          listener(data);
+        } catch (e) {
+          console.error(e);
+        }
+      });
+    });
+
+    // 6. Đã đọc thông báo
+    s.on('notification.read', (data: NotificationReadPayload) => {
+      this.notificationReadListeners.forEach((listener) => {
+        try {
+          listener(data);
+        } catch (e) {
+          console.error(e);
+        }
+      });
+    });
+
+    // 7. Đã đọc tất cả
+    s.on('notification.read_all', (data: NotificationReadPayload) => {
+      this.notificationReadListeners.forEach((listener) => {
+        try {
+          listener(data);
+        } catch (e) {
+          console.error(e);
+        }
+      });
+    });
+
     s.on('disconnect', (reason: any) => {
       console.log('[SocketService] Disconnected:', reason);
     });
@@ -166,6 +215,16 @@ class SocketService {
   onEnded(listener: EndedListener): () => void {
     this.endedListeners.add(listener);
     return () => this.endedListeners.delete(listener);
+  }
+
+  onNotificationNew(listener: NotificationNewListener): () => void {
+    this.notificationNewListeners.add(listener);
+    return () => this.notificationNewListeners.delete(listener);
+  }
+
+  onNotificationRead(listener: NotificationReadListener): () => void {
+    this.notificationReadListeners.add(listener);
+    return () => this.notificationReadListeners.delete(listener);
   }
 }
 
