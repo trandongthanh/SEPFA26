@@ -9,11 +9,14 @@ const securityHeaders = [
     key: 'Content-Security-Policy',
     value: [
       "default-src 'self'",
-      // + Google Identity Services
-      "script-src 'self' 'unsafe-eval' 'unsafe-inline' https://accounts.google.com https://apis.google.com",
-      "script-src-elem 'self' 'unsafe-inline' https://accounts.google.com https://apis.google.com",
-      // + style của nút Google
-      "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com",
+      // + Google Identity Services, + Goong JS (bản đồ chọn vị trí nhà vườn, nạp từ jsDelivr)
+      "script-src 'self' 'unsafe-eval' 'unsafe-inline' https://accounts.google.com https://apis.google.com https://cdn.jsdelivr.net",
+      "script-src-elem 'self' 'unsafe-inline' https://accounts.google.com https://apis.google.com https://cdn.jsdelivr.net",
+      // + style của nút Google, + CSS của Goong JS
+      "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com https://cdn.jsdelivr.net",
+      // Goong JS (Mapbox GL) chạy worker vẽ bản đồ từ blob:
+      "worker-src 'self' blob:",
+      "child-src 'self' blob:",
       "img-src 'self' data: blob: https://res.cloudinary.com https:",
       "font-src 'self' https://fonts.gstatic.com data:",
       // + accounts.google.com (token/endpoint của GSI)

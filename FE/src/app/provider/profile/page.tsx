@@ -47,8 +47,11 @@ import {
   UpsertProfilePayload,
   providerApi,
 } from '@/lib/provider.api';
+import { reverseGeocode } from '@/lib/goong';
 import ProviderHeader from '../components/ProviderHeader';
 import ProviderSidebar from '../components/ProviderSidebar';
+import GardenAddressInput from '../components/GardenAddressInput';
+import GardenLocationMap from '../components/GardenLocationMap';
 
 export default function ProviderProfilePage() {
   const router = useRouter();
@@ -111,8 +114,10 @@ export default function ProviderProfilePage() {
         licenseInfo: data.licenseInfo || '',
         portfolioUrl: data.portfolioUrl || '',
         address: data.address || '',
-        gpsLat: data.gpsLat ? Number(data.gpsLat) : 10.762622,
-        gpsLng: data.gpsLng ? Number(data.gpsLng) : 106.660172,
+        // Chưa ghim thì để trống — trước đây điền sẵn toạ độ giả (10.762622, 106.660172) và bấm Lưu là lưu
+        // luôn, làm tính sai khoảng cách / phí lấy cây.
+        gpsLat: data.gpsLat ? Number(data.gpsLat) : undefined,
+        gpsLng: data.gpsLng ? Number(data.gpsLng) : undefined,
         experience: data.experience || '',
         specialties: data.specialties || '',
         serviceAreas: data.serviceAreas || '',
@@ -136,8 +141,6 @@ export default function ProviderProfilePage() {
         displayName: user?.fullName || '',
         phone: accountPhone,
         fullName: user?.fullName || '',
-        gpsLat: 10.762622,
-        gpsLng: 106.660172,
         address: '',
       });
     } finally {
@@ -159,21 +162,37 @@ export default function ProviderProfilePage() {
     }
     message.loading({ content: 'Đang lấy tọa độ GPS...', key: 'geo' });
     navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        form.setFieldsValue({
-          gpsLat: Number(pos.coords.latitude.toFixed(6)),
-          gpsLng: Number(pos.coords.longitude.toFixed(6)),
-        });
-        message.success({ content: 'Đã cập nhật tọa độ GPS chính xác!', key: 'geo' });
+      async (pos) => {
+        const lat = Number(pos.coords.latitude.toFixed(6));
+        const lng = Number(pos.coords.longitude.toFixed(6));
+        // Dời ghim tới vị trí máy + tự điền địa chỉ, giống khi chạm vào bản đồ (địa chỉ và toạ độ luôn khớp).
+        form.setFieldsValue({ gpsLat: lat, gpsLng: lng });
+        const address = await reverseGeocode(lat, lng);
+        if (address) form.setFieldsValue({ address });
+        message.success({ content: 'Đã ghim vị trí hiện tại lên bản đồ.', key: 'geo' });
       },
       () => {
         message.warning({
-          content: 'Không thể truy cập vị trí thiết bị. Vui lòng cấp quyền hoặc nhập tay.',
+          content: 'Không thể truy cập vị trí thiết bị. Vui lòng cấp quyền hoặc chọn trên bản đồ.',
           key: 'geo',
         });
       },
       { timeout: 10000 }
     );
+  };
+
+  // Vị trí đang ghim (2 field ẩn gpsLat/gpsLng vẫn được gửi lên khi Lưu như trước).
+  const pinnedLat = Form.useWatch('gpsLat', form) as number | undefined;
+  const pinnedLng = Form.useWatch('gpsLng', form) as number | undefined;
+  const hasPin = pinnedLat != null && pinnedLng != null && `${pinnedLat}` !== '' && `${pinnedLng}` !== '';
+
+  // Chọn gợi ý / chạm / kéo ghim → cập nhật toạ độ (và địa chỉ nếu đã đổi ra được).
+  const handlePickLocation = (pick: { lat: number; lng: number; address?: string }) => {
+    form.setFieldsValue({
+      gpsLat: pick.lat,
+      gpsLng: pick.lng,
+      ...(pick.address ? { address: pick.address } : {}),
+    });
   };
 
   // Upload ảnh giấy phép kinh doanh / chứng chỉ lên Cloudinary qua BE
@@ -660,12 +679,16 @@ export default function ProviderProfilePage() {
                           { required: true, whitespace: true, message: 'Vui lòng nhập địa chỉ nhà vườn' },
                           { max: 255, message: 'Tối đa 255 ký tự' },
                         ]}
-                        extra={<span className="text-[11px] text-[#6E6A8A]">Địa chỉ này được ghi vào hợp đồng.</span>}
+                        extra={
+                          <span className="text-[11px] text-[#6E6A8A]">
+                            Gõ để tìm và chọn gợi ý, hoặc chạm vào bản đồ bên dưới. Địa chỉ này được ghi vào hợp đồng.
+                          </span>
+                        }
                       >
-                        <Input
-                          size="large"
+                        <GardenAddressInput
                           placeholder="Ví dụ: 456 Xa Lộ Hà Nội, P. Linh Trung, TP. Thủ Đức, TP.HCM"
-                          className="!rounded-xl"
+                          near={hasPin ? { lat: Number(pinnedLat), lng: Number(pinnedLng) } : null}
+                          onSelectPlace={handlePickLocation}
                         />
                       </Form.Item>
                     </Col>
@@ -684,37 +707,25 @@ export default function ProviderProfilePage() {
                     </Col>
                   </Row>
 
-                  <Row gutter={16}>
-                    <Col xs={12}>
-                      <Form.Item
-                        name="gpsLat"
-                        label={<span className="font-semibold text-xs text-[#4B4764]">Vĩ độ (GPS Latitude)</span>}
-                      >
-                        <Input
-                          size="large"
-                          type="number"
-                          step="any"
-                          placeholder="10.849889"
-                          className="!rounded-xl"
-                        />
-                      </Form.Item>
-                    </Col>
+                  {/* Toạ độ chỉ lấy từ bản đồ / gợi ý / Lấy GPS tự động — đã ẩn 2 ô gõ tay Vĩ độ/Kinh độ.
+                      2 field ẩn vẫn nằm trong form nên Lưu gửi gpsLat/gpsLng lên BE như trước. */}
+                  <Form.Item name="gpsLat" hidden>
+                    <Input />
+                  </Form.Item>
+                  <Form.Item name="gpsLng" hidden>
+                    <Input />
+                  </Form.Item>
 
-                    <Col xs={12}>
-                      <Form.Item
-                        name="gpsLng"
-                        label={<span className="font-semibold text-xs text-[#4B4764]">Kinh độ (GPS Longitude)</span>}
-                      >
-                        <Input
-                          size="large"
-                          type="number"
-                          step="any"
-                          placeholder="106.771806"
-                          className="!rounded-xl"
-                        />
-                      </Form.Item>
-                    </Col>
-                  </Row>
+                  <GardenLocationMap
+                    lat={hasPin ? Number(pinnedLat) : null}
+                    lng={hasPin ? Number(pinnedLng) : null}
+                    onPick={handlePickLocation}
+                  />
+                  <p className={`mt-2 text-xs font-medium ${hasPin ? 'text-[#047857]' : 'text-[#B45309]'}`}>
+                    {hasPin
+                      ? `Đã ghim vị trí: ${Number(pinnedLat).toFixed(5)}, ${Number(pinnedLng).toFixed(5)} · Chạm vào bản đồ hoặc kéo ghim tím để đổi vị trí.`
+                      : 'Chưa ghim vị trí nhà vườn — khách chưa đặt được gói của vườn cho tới khi ghim. Chạm vào bản đồ hoặc bấm "Lấy GPS tự động".'}
+                  </p>
                 </div>
 
                 {/* KHỐI 3: GIẤY PHÉP KINH DOANH / CHỨNG CHỈ (TUỲ CHỌN) — không thu CCCD hay ảnh chân dung */}
