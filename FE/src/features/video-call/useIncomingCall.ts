@@ -4,6 +4,7 @@ import { useEffect, useState, useRef, useCallback } from 'react';
 import type { Socket } from 'socket.io-client';
 import { useAuthStore } from '@/lib/auth.store';
 import { openRealtimeSocket } from '@/lib/realtime-socket';
+import { isEmbeddedInApp } from '@/lib/embedded';
 import {
   VIDEO_CALL_ENDED_EVENT,
   VIDEO_CALL_MOVED_EVENT,
@@ -83,7 +84,8 @@ export function useIncomingCall() {
   }, [stopRingtone]);
 
   useEffect(() => {
-    if (!isAuthenticated) {
+    // Trong WebView của app: app đã có chuông riêng, và web không được dùng phiên đăng nhập của app.
+    if (!isAuthenticated || isEmbeddedInApp()) {
       if (socketRef.current) {
         socketRef.current.disconnect();
         socketRef.current = null;

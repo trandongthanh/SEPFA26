@@ -9,6 +9,11 @@ interface UseVideoCallOptions {
   session: VideoCallSessionResponseDto | null;
   /** Callback khi cuộc gọi kết thúc (đối phương cúp / bị hệ thống đóng) */
   onCallEnded?: () => void;
+  /**
+   * Trang đang chạy trong WebView của app mobile. App tự báo BE kết thúc bằng phiên đăng nhập của app
+   * (VideoCallScreen handleEndCall), nên web KHÔNG gọi POST /end — web trong WebView không đăng nhập.
+   */
+  embedded?: boolean;
 }
 
 interface UseVideoCallReturn {
@@ -39,6 +44,7 @@ interface UseVideoCallReturn {
 export function useVideoCall({
   session,
   onCallEnded,
+  embedded = false,
 }: UseVideoCallOptions): UseVideoCallReturn {
   const [client, setClient] = useState<StreamVideoClient | null>(null);
   const [call, setCall] = useState<Call | null>(null);
@@ -53,8 +59,9 @@ export function useVideoCall({
   // trước đây vào phòng 2 lần, sinh 2 phiên GetStream, phiên thừa không bao giờ được dọn).
   const joiningRef = useRef(false);
   const onCallEndedRef = useRef(onCallEnded);
-  // Bản mới nhất của mã cuộc gọi — cleanup lúc rời trang chỉ chạy 1 lần nên đọc qua ref.
+  // Bản mới nhất của mã cuộc gọi / chế độ app — cleanup lúc rời trang chỉ chạy 1 lần nên đọc qua ref.
   const callIdRef = useRef<string | null>(session?.call?.id ?? null);
+  const embeddedRef = useRef(embedded);
 
   useEffect(() => {
     onCallEndedRef.current = onCallEnded;
@@ -62,7 +69,8 @@ export function useVideoCall({
 
   useEffect(() => {
     callIdRef.current = session?.call?.id ?? null;
-  }, [session]);
+    embeddedRef.current = embedded;
+  }, [session, embedded]);
 
   const joinCall = useCallback(async () => {
     if (!session) {
@@ -210,15 +218,15 @@ export function useVideoCall({
     if (hasLeftRef.current) return;
     hasLeftRef.current = true;
 
-    // Báo BE kết thúc cuộc gọi: POST /video-calls/:id/end
-    if (session?.call.id) {
+    // Báo BE kết thúc cuộc gọi: POST /video-calls/:id/end (trong app mobile thì app tự báo)
+    if (session?.call.id && !embedded) {
       videoCallApi.endCall(session.call.id).catch(() => {
         /* ignore — fire-and-forget */
       });
     }
 
     await teardown();
-  }, [session?.call.id, teardown]);
+  }, [session?.call.id, embedded, teardown]);
 
   const disconnect = useCallback(async () => {
     if (hasLeftRef.current) return false;
@@ -246,7 +254,7 @@ export function useVideoCall({
         if (!hasLeftRef.current) {
           hasLeftRef.current = true;
           const callId = callIdRef.current;
-          if (callId) {
+          if (callId && !embeddedRef.current) {
             videoCallApi.endCall(callId).catch(() => {
               /* ignore — fire-and-forget */
             });

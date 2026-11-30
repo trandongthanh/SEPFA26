@@ -5,6 +5,7 @@ import type { Socket } from 'socket.io-client';
 import { notification as antdNotification } from 'antd';
 import { useAuthStore } from '@/lib/auth.store';
 import { openRealtimeSocket } from '@/lib/realtime-socket';
+import { isEmbeddedInApp } from '@/lib/embedded';
 import {
   NotificationItem,
   notificationsApi,
@@ -106,7 +107,8 @@ export function useNotifications() {
 
   // Kết nối socket.io để nhận sự kiện real-time
   useEffect(() => {
-    if (!isAuthenticated) {
+    // Trong WebView của app: không mở socket bằng phiên đăng nhập của app (xem lib/embedded.ts).
+    if (!isAuthenticated || isEmbeddedInApp()) {
       if (socketRef.current) {
         socketRef.current.disconnect();
         socketRef.current = null;

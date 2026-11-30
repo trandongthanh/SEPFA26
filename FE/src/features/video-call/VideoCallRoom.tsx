@@ -23,6 +23,7 @@ import {
   type VideoCallMovedPayload,
 } from '@/lib/video-call.api';
 import { useAuthStore } from '@/lib/auth.store';
+import { isEmbeddedInApp } from '@/lib/embedded';
 
 /** Xóa session + mốc giờ bắt đầu của cuộc gọi khỏi sessionStorage */
 function clearCallStorage(callId: string) {
@@ -125,11 +126,7 @@ export default function VideoCallRoom({ callType, callId }: VideoCallRoomProps) 
   const [movedAway, setMovedAway] = useState(false);
 
   // Nhận diện xem có đang chạy trong Mobile WebView hay không
-  const isMobile = useMemo(() => {
-    if (typeof window === 'undefined') return false;
-    const sp = new URLSearchParams(window.location.search);
-    return sp.get('isMobile') === 'true' || sp.get('embedded') === 'true' || sp.has('isMobile');
-  }, []);
+  const isMobile = useMemo(() => isEmbeddedInApp(), []);
 
   const routerRef = useRef(router);
   useEffect(() => {
@@ -155,7 +152,7 @@ export default function VideoCallRoom({ callType, callId }: VideoCallRoomProps) 
     joinCall,
     leaveCall,
     disconnect,
-  } = useVideoCall({ session, onCallEnded });
+  } = useVideoCall({ session, onCallEnded, embedded: isMobile });
 
   // Expose các action điều khiển cho Mobile WebView (App native bấm nút là Web chạy ngay)
   useEffect(() => {
@@ -301,12 +298,8 @@ export default function VideoCallRoom({ callType, callId }: VideoCallRoomProps) 
       };
     }
 
-    // 3. Kiểm tra xem có token đính kèm trong query (?token=...) không
-    const searchParams = new URLSearchParams(window.location.search);
-    const urlToken = searchParams.get('token');
-    if (urlToken && !isAuthenticated) {
-      useAuthStore.getState().setTokens({ accessToken: urlToken, refreshToken: '' });
-    }
+    // 3. (Đã bỏ) Không nhận access token qua URL (?token=…): token trên URL lọt vào log máy chủ và lịch sử
+    //    trình duyệt. App mobile truyền phiên gọi qua #session / sessionStorage là đủ để vào phòng.
 
     // 4. Đọc lại session một lần nữa
     const foundSession = resolveInitialSession(callId);
@@ -323,7 +316,7 @@ export default function VideoCallRoom({ callType, callId }: VideoCallRoomProps) 
     }
 
     // 5. Nếu là Mobile app nhưng chưa thấy session, đợi một nhịp cho WebView nạp script thay vì văng ra login
-    if (isMobile && !isAuthenticated && !urlToken) {
+    if (isMobile && !isAuthenticated) {
       const timer = setTimeout(() => {
         if (!cancelled && !session) {
           const reCheck = resolveInitialSession(callId);
@@ -343,7 +336,7 @@ export default function VideoCallRoom({ callType, callId }: VideoCallRoomProps) 
     }
 
     // 6. Không có session cache và cũng chưa đăng nhập web → dừng, báo cần đăng nhập
-    if (!isAuthenticated && !urlToken) {
+    if (!isAuthenticated) {
       setLoading(false);
       return () => {
         cancelled = true;
@@ -352,7 +345,7 @@ export default function VideoCallRoom({ callType, callId }: VideoCallRoomProps) 
       };
     }
 
-    // 7. Đã có auth (hoặc urlToken) → gọi joinCall API lấy session
+    // 7. Đã đăng nhập web → gọi joinCall API lấy session
     (async () => {
       try {
         const joinSession = await videoCallApi.joinCall(callId);
