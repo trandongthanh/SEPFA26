@@ -11,6 +11,7 @@ import {
   TextInput,
   TouchableOpacity,
   View,
+  useWindowDimensions,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -133,6 +134,8 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
   const [careReports, setCareReports] = useState<CareReportItem[]>([]);
   const [refreshing, setRefreshing] = useState<boolean>(false);
   const [activeTab, setActiveTab] = useState<'overview' | 'care' | 'addons' | 'support'>('overview');
+  // Máy hẹp (< 360px): chữ tab nhỏ lại 1 cỡ và lề hẹp hơn để 4 tab vẫn đủ chữ trên 1 hàng.
+  const compactTabs = useWindowDimensions().width < 360;
   const [previewImageUrl, setPreviewImageUrl] = useState<string | null>(null);
 
   // Addons state (Dịch vụ thêm ngoài gói)
@@ -1164,23 +1167,33 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
           ).map((tab) => {
             const active = activeTab === tab.key;
             return (
+              // Tab rộng theo chữ (flexGrow + flexBasis auto) thay vì chia đều 4 phần: "Dịch vụ thêm" dài hơn
+              // nên được nhiều chỗ hơn, không bị gãy 2 dòng. Số đếm nằm cùng hàng với chữ, không treo ra ngoài
+              // đè sang tab bên cạnh như trước.
               <TouchableOpacity
                 key={tab.key}
                 onPress={() => setActiveTab(tab.key)}
                 style={{
-                  flex: 1,
+                  flexGrow: 1,
+                  flexShrink: 1,
+                  flexBasis: 'auto',
+                  minWidth: 0,
                   paddingVertical: 9,
+                  paddingHorizontal: compactTabs ? 3 : 6,
                   borderRadius: 9,
                   backgroundColor: active ? '#FFFFFF' : 'transparent',
                   alignItems: 'center',
                   justifyContent: 'center',
-                  position: 'relative',
                 }}
               >
-                <View style={{ position: 'relative', alignItems: 'center', justifyContent: 'center' }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: compactTabs ? 3 : 4, maxWidth: '100%' }}>
                   <Text
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                    minimumFontScale={0.85}
                     style={{
-                      fontSize: 12,
+                      flexShrink: 1,
+                      fontSize: compactTabs ? 11 : 12,
                       fontWeight: active ? '700' : '600',
                       color: active ? '#6027D2' : '#4A5568',
                     }}
@@ -1190,18 +1203,13 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
                   {Boolean(tab.badge && tab.badge > 0) && (
                     <View
                       style={{
-                        position: 'absolute',
-                        top: -7,
-                        right: -13,
                         minWidth: 16,
                         height: 16,
                         borderRadius: 8,
                         backgroundColor: '#E53E3E',
                         alignItems: 'center',
                         justifyContent: 'center',
-                        paddingHorizontal: 3,
-                        borderWidth: 1.5,
-                        borderColor: active ? '#FFFFFF' : '#EDF2F7',
+                        paddingHorizontal: 4,
                       }}
                     >
                       <Text
