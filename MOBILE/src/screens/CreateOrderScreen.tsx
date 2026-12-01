@@ -490,14 +490,21 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
 
                 {plant.isValueDeclared && (
                   <View style={styles.declaredInputBox}>
-                    <View style={styles.declaredHeaderRow}>
-                      <Text style={styles.inputSubLabel}>Giá trị khai báo (VNĐ) *</Text>
-                      {(pkgMin !== null || pkgMax !== null) && (
+                    {/* Nhãn và hạn mức luôn 2 dòng riêng: ép chung 1 hàng thì máy hẹp / chữ hệ thống to bị cắt mất đuôi hạn mức. */}
+                    <Text style={styles.inputSubLabel}>Giá trị khai báo (VNĐ) *</Text>
+                    {(pkgMin !== null || pkgMax !== null) && (
+                      <View style={styles.declaredLimitRow}>
+                        <Ionicons name="information-circle" size={13} color="#8A85A3" style={styles.declaredLimitIcon} />
                         <Text style={styles.declaredLimitText}>
-                          Hạn mức: {pkgMin ? Number(pkgMin).toLocaleString('vi-VN') + 'đ' : '0đ'} - {pkgMax ? Number(pkgMax).toLocaleString('vi-VN') + 'đ' : 'Không giới hạn'}
+                          Hạn mức của gói:{' '}
+                          <Text style={styles.declaredLimitValue}>
+                            {/* \u00A0 = dấu cách không ngắt quanh chữ "đến": máy hẹp thì cả khoảng xuống dòng cùng nhau,
+                                không bẻ đôi giữa hai số (dấu "–" vẫn cho ngắt dòng ngay sau nó nên không dùng). */}
+                            {pkgMin ? Number(pkgMin).toLocaleString('vi-VN') + 'đ' : '0đ'}{'\u00A0đến\u00A0'}{pkgMax ? Number(pkgMax).toLocaleString('vi-VN') + 'đ' : 'Không giới hạn'}
+                          </Text>
                         </Text>
-                      )}
-                    </View>
+                      </View>
+                    )}
                     <TextInput
                       style={styles.textInput}
                       placeholder="VD: 2000000"
@@ -521,7 +528,7 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
                           <View style={styles.declaredErrorNotice}>
                             <Ionicons name="alert-circle" size={15} color="#DC2626" />
                             <Text style={styles.declaredErrorText}>
-                              Giá trị nhỏ hơn mức tối thiểu của gói ({pkgMin?.toLocaleString('vi-VN')} đ). Nếu cây có giá trị thông thường, bạn hãy bỏ tích chọn khai báo để đặt đơn.
+                              Giá trị nhỏ hơn mức tối thiểu của gói ({pkgMin?.toLocaleString('vi-VN')}{'\u00A0'}đ). Nếu cây có giá trị thông thường, bạn hãy bỏ tích chọn khai báo để đặt đơn.
                             </Text>
                           </View>
                         );
@@ -532,7 +539,7 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
                           <View style={styles.declaredErrorNotice}>
                             <Ionicons name="alert-circle" size={15} color="#DC2626" />
                             <Text style={styles.declaredErrorText}>
-                              Giá trị vượt mức tối đa của gói ({pkgMax?.toLocaleString('vi-VN')} đ). Vui lòng chọn gói cao cấp hơn hoặc điều chỉnh mức khai báo.
+                              Giá trị vượt mức tối đa của gói ({pkgMax?.toLocaleString('vi-VN')}{'\u00A0'}đ). Vui lòng chọn gói cao cấp hơn hoặc điều chỉnh mức khai báo.
                             </Text>
                           </View>
                         );
@@ -545,12 +552,12 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
                           <View style={styles.declaredDepositNotice}>
                             <View style={styles.declaredDepositBadge}>
                               <Ionicons name="shield-checkmark" size={14} color="#7C3AED" />
-                              <Text style={styles.declaredDepositBadgeText}>
-                                Tiền bảo đảm khai giá (10%): +{dep.toLocaleString('vi-VN')} đ
-                              </Text>
+                              <Text style={styles.declaredDepositBadgeText}>Tiền bảo đảm khai giá (10%)</Text>
                             </View>
+                            {/* Số tiền có dòng riêng: khách cần thấy nhất, không để dính cuối câu dài. */}
+                            <Text style={styles.declaredDepositAmount}>+{dep.toLocaleString('vi-VN')}{'\u00A0'}đ</Text>
                             <Text style={styles.declaredDepositSubText}>
-                              Giá trị vượt 2 lần giá gói ({threshold.toLocaleString('vi-VN')} đ). Tiền bảo đảm được tạm giữ an toàn và hoàn trả 100% cho bạn khi hoàn tất đơn.
+                              Giá trị vượt 2 lần giá gói ({threshold.toLocaleString('vi-VN')}{'\u00A0'}đ). Tiền bảo đảm được tạm giữ an toàn và hoàn trả 100% cho bạn khi hoàn tất đơn.
                             </Text>
                           </View>
                         );
@@ -1069,19 +1076,33 @@ const styles = StyleSheet.create({
     gap: 6,
     overflow: 'hidden',
   },
-  declaredHeaderRow: {
+  declaredLimitRow: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    columnGap: 8,
-    rowGap: 2,
+    alignItems: 'flex-start',
+    gap: 5,
+    marginTop: -2,
+  },
+  declaredLimitIcon: {
+    marginTop: 1,
   },
   declaredLimitText: {
+    flex: 1,
+    minWidth: 0,
     fontSize: 11,
+    lineHeight: 15,
     color: '#6E6A8A',
     fontWeight: '500',
-    flexShrink: 1,
+  },
+  declaredLimitValue: {
+    color: '#4A4560',
+    fontWeight: '700',
+  },
+  declaredDepositAmount: {
+    fontSize: 15,
+    fontWeight: '800',
+    color: '#6027D2',
+    marginTop: 2,
+    marginLeft: 19,
   },
   inputSubLabel: {
     fontSize: 12,
