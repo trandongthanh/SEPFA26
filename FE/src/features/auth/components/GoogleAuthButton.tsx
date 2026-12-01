@@ -216,7 +216,9 @@ export const GoogleAuthButton: React.FC<GoogleAuthButtonProps> = ({ mode, before
         cancel_on_tap_outside: true,
       });
 
-      // Render official Google button
+      // Render official Google button (co giãn theo chiều rộng container để không tràn trên điện thoại)
+      const containerWidth = buttonContainerRef.current.clientWidth;
+      const buttonWidth = Math.max(220, Math.min(320, Math.floor(containerWidth || 280)));
       buttonContainerRef.current.innerHTML = '';
       window.google.accounts.id.renderButton(buttonContainerRef.current, {
         type: 'standard',
@@ -225,7 +227,7 @@ export const GoogleAuthButton: React.FC<GoogleAuthButtonProps> = ({ mode, before
         text: mode === 'register' ? 'signup_with' : 'signin_with',
         shape: 'pill',
         logo_alignment: 'left',
-        width: 320,
+        width: buttonWidth,
         locale: 'vi',
       });
     } catch (err) {

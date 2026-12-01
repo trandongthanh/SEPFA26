@@ -75,7 +75,7 @@ export interface GoogleAuthResponse extends AuthTokensResponse {
 
 export const api = axios.create({
   baseURL: process.env.NEXT_PUBLIC_API_BASE_URL ?? 'https://lancare-hub-api.onrender.com',
-  timeout: 15_000,
+  timeout: 30_000,
   headers: { 'Content-Type': 'application/json' },
 });
 

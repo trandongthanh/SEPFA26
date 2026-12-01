@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
-  Dimensions,
   FlatList,
   Image,
   RefreshControl,
@@ -9,6 +8,7 @@ import {
   Text,
   TextInput,
   TouchableOpacity,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -20,9 +20,6 @@ import { ProviderItem, ProviderType } from '../types/provider';
 import { storage } from '../utils/storage';
 import { useNotification } from '../context/NotificationContext';
 import { orderService } from '../services/orderService';
-
-const { width: SCREEN_WIDTH } = Dimensions.get('window');
-const BANNER_WIDTH = SCREEN_WIDTH - 32;
 
 const HERO_BANNERS = [
   {
@@ -56,6 +53,9 @@ interface HomeScreenProps {
 }
 
 export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
+  const { width: screenWidth } = useWindowDimensions();
+  const bannerWidth = Math.max(280, screenWidth - 32);
+
   // Customer State
   const [customerName, setCustomerName] = useState<string>('Khách hàng');
   const [customerAddress, setCustomerAddress] = useState<string | null>(null);
@@ -126,7 +126,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
 
   const handleBannerScroll = (event: any) => {
     const contentOffsetX = event.nativeEvent.contentOffset.x;
-    const currentIndex = Math.round(contentOffsetX / BANNER_WIDTH);
+    const currentIndex = Math.round(contentOffsetX / bannerWidth);
     if (currentIndex >= 0 && currentIndex < HERO_BANNERS.length) {
       setActiveBannerIndex(currentIndex);
     }
@@ -134,7 +134,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
 
   const renderHeroBannerItem = ({ item }: { item: (typeof HERO_BANNERS)[0] }) => (
     <TouchableOpacity
-      style={styles.bannerCard}
+      style={[styles.bannerCard, { width: bannerWidth }]}
       activeOpacity={0.9}
       onPress={() => handleBannerPress(item.id)}
     >
@@ -418,13 +418,13 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
                 horizontal
                 pagingEnabled
                 showsHorizontalScrollIndicator={false}
-                snapToInterval={BANNER_WIDTH}
+                snapToInterval={bannerWidth}
                 decelerationRate="fast"
                 onScroll={handleBannerScroll}
                 scrollEventThrottle={16}
                 getItemLayout={(_, index) => ({
-                  length: BANNER_WIDTH,
-                  offset: BANNER_WIDTH * index,
+                  length: bannerWidth,
+                  offset: bannerWidth * index,
                   index,
                 })}
               />
@@ -672,6 +672,8 @@ const styles = StyleSheet.create({
   },
   userTextContainer: {
     flex: 1,
+    minWidth: 0,
+    marginRight: 8,
   },
   welcomeSubtext: {
     fontSize: 12,
@@ -715,7 +717,6 @@ const styles = StyleSheet.create({
     position: 'relative',
   },
   bannerCard: {
-    width: BANNER_WIDTH,
     height: 180,
     borderRadius: 20,
     backgroundColor: '#F7F3FF',
@@ -937,8 +938,10 @@ const styles = StyleSheet.create({
   },
   cardHeaderBanner: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: 6,
     backgroundColor: '#F6F4FC',
     paddingHorizontal: 14,
     paddingVertical: 10,

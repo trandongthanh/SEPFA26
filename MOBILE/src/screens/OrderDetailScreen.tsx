@@ -3565,6 +3565,9 @@ const styles = StyleSheet.create({
     fontSize: 17,
     fontWeight: '700',
     color: '#1A202C',
+    flex: 1,
+    textAlign: 'center',
+    marginHorizontal: 8,
   },
   scrollView: {
     flex: 1,
@@ -3582,8 +3585,11 @@ const styles = StyleSheet.create({
     marginBottom: 16,
   },
   statusBannerText: {
+    flex: 1,
+    flexShrink: 1,
     fontSize: 14,
     fontWeight: '700',
+    lineHeight: 20,
   },
   callCard: {
     backgroundColor: '#FAF5FF',
@@ -3672,16 +3678,22 @@ const styles = StyleSheet.create({
   infoRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
+    alignItems: 'flex-start',
+    gap: 12,
     marginVertical: 4,
   },
   infoLabel: {
     fontSize: 13,
     color: '#718096',
+    flexShrink: 0,
+    maxWidth: '48%',
   },
   infoValue: {
     fontSize: 13,
     fontWeight: '600',
     color: '#2D3748',
+    flex: 1,
+    textAlign: 'right',
   },
   iconInfoRow: {
     flexDirection: 'row',
@@ -3740,11 +3752,14 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 8,
     paddingVertical: 10,
     borderBottomWidth: 1,
     borderBottomColor: '#EDF2F7',
   },
   historyLeft: {
+    flex: 1,
+    minWidth: 0,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
@@ -3777,11 +3792,15 @@ const styles = StyleSheet.create({
     color: '#718096',
   },
   totalLabel: {
+    flex: 1,
+    marginRight: 8,
     fontSize: 14,
     fontWeight: '700',
     color: '#1A202C',
   },
   totalValue: {
+    flexShrink: 0,
+    textAlign: 'right',
     fontSize: 16,
     fontWeight: '800',
     color: '#6027D2',
@@ -3876,6 +3895,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 8,
     backgroundColor: '#FFFFFF',
     marginHorizontal: 16,
     marginBottom: 16,
@@ -3886,6 +3906,7 @@ const styles = StyleSheet.create({
     borderColor: '#E2E8F0',
   },
   viewContractRowText: {
+    flex: 1,
     fontSize: 13,
     fontWeight: '600',
     color: '#6027D2',

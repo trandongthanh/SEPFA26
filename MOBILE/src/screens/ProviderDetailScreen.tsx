@@ -348,6 +348,8 @@ const styles = StyleSheet.create({
   },
   badgesRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
     alignItems: 'center',
     gap: 8,
     marginBottom: 12,
@@ -461,7 +463,8 @@ const styles = StyleSheet.create({
   packageCardHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    alignItems: 'center',
+    alignItems: 'flex-start',
+    gap: 8,
     marginBottom: 8,
   },
   packageName: {
@@ -475,6 +478,8 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: '700',
     color: '#6027D2',
+    flexShrink: 0,
+    textAlign: 'right',
   },
   packageDescription: {
     fontSize: 13,
