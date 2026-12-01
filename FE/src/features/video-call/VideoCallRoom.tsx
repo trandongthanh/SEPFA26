@@ -363,6 +363,8 @@ export default function VideoCallRoom({ callType, callId }: VideoCallRoomProps) 
   const handleLeave = async () => {
     clearCallStorage(callId);
     await leaveCall();
+    // Trong app: app tự đóng màn gọi; web điều hướng ở đây sẽ hiện trang đăng nhập web trong WebView.
+    if (isMobile) return;
     if (typeof window !== 'undefined' && window.history.length > 1) {
       router.back();
     } else {
