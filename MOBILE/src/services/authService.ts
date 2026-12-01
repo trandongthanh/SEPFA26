@@ -183,3 +183,28 @@ export const logoutFromServer = async (refreshToken: string | null): Promise<voi
     // Bỏ qua — phiên sẽ tự hết hạn phía server.
   }
 };
+
+/**
+ * Đổi mật khẩu tài khoản đang đăng nhập (PATCH /accounts/me/password).
+ * BE thu hồi toàn bộ phiên đăng nhập trên mọi thiết bị sau khi đổi thành công.
+ */
+export const changePassword = async (
+  currentPassword: string,
+  newPassword: string
+): Promise<void> => {
+  try {
+    await apiClient.patch('/accounts/me/password', {
+      currentPassword,
+      newPassword,
+    });
+  } catch (error: unknown) {
+    if (axios.isAxiosError(error) && error.response) {
+      const data = error.response.data as any;
+      const rawMsg = Array.isArray(data?.message) ? data.message.join('\n') : data?.message;
+      throw new Error(rawMsg || 'Không đổi được mật khẩu. Vui lòng thử lại.');
+    } else if (error instanceof Error) {
+      throw error;
+    }
+    throw new Error('Không thể kết nối đến máy chủ. Vui lòng kiểm tra kết nối mạng.');
+  }
+};

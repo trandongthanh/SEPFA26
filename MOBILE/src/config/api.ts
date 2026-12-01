@@ -173,6 +173,8 @@ const ERROR_CODE_MAP: Record<string, string> = {
   EKYC_OCR_FAILED: 'Không thể đọc thông tin trên thẻ CCCD. Vui lòng chụp lại rõ nét và đủ ánh sáng.',
   EKYC_OCR_NOT_COMPLETED: 'Vui lòng thực hiện bước quét mặt trước thẻ CCCD trước.',
   EKYC_FACE_MATCH_API_ERROR: 'Hệ thống nhận diện khuôn mặt đang bận. Vui lòng thử lại hoặc gửi duyệt thủ công.',
+  EKYC_AI_SERVICE_UNAVAILABLE: 'Hệ thống nhận diện tự động đang tạm bảo trì. Bạn vui lòng thử lại sau hoặc gửi ảnh xác minh tại mục Hồ sơ cá nhân nhé!',
+  EKYC_AI_SERVICE_TIMEOUT: 'Hệ thống nhận diện đang xử lý lâu hơn bình thường. Bạn vui lòng thử lại sau giây lát nhé!',
   EKYC_NOT_FOUND: 'Chưa tìm thấy thông tin phiên xác thực.',
   EKYC_IMAGE_NOT_FOUND: 'Không tìm thấy hình ảnh giấy tờ.',
   IMAGE_FILE_REQUIRED: 'Vui lòng chọn hình ảnh để tải lên.',
@@ -229,9 +231,18 @@ export function toFriendlyUserMessage(raw: unknown): string {
     return 'Ảnh chân dung chưa rõ nét hoặc chưa chụp trực tiếp. Vui lòng tự chụp lại khuôn mặt thật tại nơi đủ ánh sáng.';
   }
 
-  // Ẩn các câu thông báo kỹ thuật / dev (localhost, python main.py, AI Service, Cloudinary, SQL, Axios...)
+  if (/AI Service OCR quá thời gian|quá thời gian xử lý/i.test(text)) {
+    return 'Hệ thống nhận diện đang xử lý lâu hơn bình thường. Bạn vui lòng thử lại sau giây lát nhé!';
+  }
+  if (/AI Service OCR không nhận diện được ảnh|EKYC_OCR_FAILED/i.test(text)) {
+    return 'Không nhận diện được ảnh mặt trước thẻ CCCD hợp lệ. Vui lòng chụp rõ nét mặt trước thẻ CCCD.';
+  }
+
+  // Ẩn các câu thông báo kỹ thuật / dev (localhost, python main.py, AI Service không khả dụng, HTTP 5xx...)
   if (
-    /localhost|127\.0\.0\.1|python\s+main\.py|AI Service|AI_SERVICE_URL|ECONNREFUSED|fetch failed/i.test(text)
+    /localhost|127\.0\.0\.1|python\s+main\.py|AI_SERVICE_URL|AI Service không khả dụng|AI Service (?:OCR|FaceMatch) lỗi HTTP 5\d\d|ECONNREFUSED|fetch failed/i.test(
+      text
+    )
   ) {
     return 'Hệ thống nhận diện tự động đang tạm bảo trì. Bạn vui lòng thử lại sau hoặc gửi ảnh xác minh tại mục Hồ sơ cá nhân nhé!';
   }

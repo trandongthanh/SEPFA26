@@ -5,7 +5,13 @@ import type { ReactNode } from 'react';
 
 // Khung chung cho các trang xác thực phụ (quên / đặt lại mật khẩu):
 // cột trái ảnh hoa lan giống trang đăng nhập, cột phải là nội dung.
-export default function AuthShell({ children }: { children: ReactNode }) {
+export default function AuthShell({
+  children,
+  subtitle = 'Link đặt lại mật khẩu chỉ dùng được một lần và hết hạn sau 30 phút.',
+}: {
+  children: ReactNode;
+  subtitle?: string;
+}) {
   return (
     <main className="min-h-screen w-full flex items-center justify-center p-4 sm:p-6 md:p-8 bg-[#F6F4FC]">
       <div className="w-full max-w-[940px] bg-white rounded-[26px] shadow-[0_20px_60px_rgba(96,39,210,0.1)] overflow-hidden grid grid-cols-1 md:grid-cols-2 border border-[#ECE7FA]">
@@ -29,7 +35,7 @@ export default function AuthShell({ children }: { children: ReactNode }) {
           <div className="relative z-10">
             <h3 className="text-[18px] font-bold text-white tracking-wide">Bảo vệ tài khoản của bạn</h3>
             <p className="text-[12px] text-white/90 leading-relaxed max-w-[340px] mt-1">
-              Link đặt lại mật khẩu chỉ dùng được một lần và hết hạn sau 30 phút.
+              {subtitle}
             </p>
           </div>
         </div>
