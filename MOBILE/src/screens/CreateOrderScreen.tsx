@@ -390,7 +390,7 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
         <TouchableOpacity style={styles.backButton} onPress={() => navigation.goBack()}>
           <Ionicons name="arrow-back" size={24} color="#1A202C" />
         </TouchableOpacity>
-        <Text style={styles.headerTitle}>Đặt dịch vụ chăm sóc</Text>
+        <Text style={styles.headerTitle} numberOfLines={1}>Đặt dịch vụ chăm sóc</Text>
         <View style={{ width: 40 }} />
       </View>
 
@@ -490,10 +490,10 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
 
                 {plant.isValueDeclared && (
                   <View style={styles.declaredInputBox}>
-                    <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <View style={styles.declaredHeaderRow}>
                       <Text style={styles.inputSubLabel}>Giá trị khai báo (VNĐ) *</Text>
                       {(pkgMin !== null || pkgMax !== null) && (
-                        <Text style={{ fontSize: 10.5, color: '#6E6A8A', fontWeight: '500' }}>
+                        <Text style={styles.declaredLimitText}>
                           Hạn mức: {pkgMin ? Number(pkgMin).toLocaleString('vi-VN') + 'đ' : '0đ'} - {pkgMax ? Number(pkgMax).toLocaleString('vi-VN') + 'đ' : 'Không giới hạn'}
                         </Text>
                       )}
@@ -612,7 +612,7 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
               {quoteLoading ? (
                 <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 6 }}>
                   <ActivityIndicator size="small" color="#6027D2" />
-                  <Text style={{ fontSize: 11, color: '#6E6A8A', marginLeft: 6 }}>
+                  <Text style={{ fontSize: 11, color: '#6E6A8A', marginLeft: 6, flex: 1 }}>
                     Đang tính cước phí đường bộ theo Google Routes...
                   </Text>
                 </View>
@@ -735,6 +735,9 @@ const styles = StyleSheet.create({
     fontSize: 17,
     fontWeight: '700',
     color: '#1A202C',
+    flex: 1,
+    textAlign: 'center',
+    marginHorizontal: 8,
   },
   scrollView: {
     flex: 1,
@@ -789,7 +792,9 @@ const styles = StyleSheet.create({
   },
   packageMetaRow: {
     flexDirection: 'row',
-    gap: 16,
+    flexWrap: 'wrap',
+    columnGap: 16,
+    rowGap: 6,
     paddingTop: 10,
     borderTopWidth: 1,
     borderTopColor: '#F7FAFC',
@@ -981,8 +986,9 @@ const styles = StyleSheet.create({
     borderTopColor: '#E2E8F0',
   },
   totalPriceContainer: {
+    flex: 1,
+    minWidth: 0,
     justifyContent: 'center',
-    flexShrink: 1,
     marginRight: 12,
   },
   totalLabel: {
@@ -1011,19 +1017,23 @@ const styles = StyleSheet.create({
   },
   distanceBadge: {
     flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
+    alignItems: 'flex-start',
+    gap: 5,
     backgroundColor: '#F3E8FF',
     paddingHorizontal: 8,
-    paddingVertical: 4,
+    paddingVertical: 5,
     borderRadius: 8,
     alignSelf: 'flex-start',
+    maxWidth: '100%',
     marginTop: 6,
   },
   distanceBadgeText: {
+    flex: 1,
+    flexShrink: 1,
     fontSize: 11,
     color: '#4A5568',
     fontWeight: '500',
+    lineHeight: 16,
   },
   distanceHighlight: {
     fontWeight: '800',
@@ -1043,6 +1053,8 @@ const styles = StyleSheet.create({
     marginBottom: 4,
   },
   declaredToggleText: {
+    flex: 1,
+    flexShrink: 1,
     fontSize: 13,
     fontWeight: '600',
     color: '#2D3748',
@@ -1055,11 +1067,27 @@ const styles = StyleSheet.create({
     padding: 10,
     marginTop: 6,
     gap: 6,
+    overflow: 'hidden',
+  },
+  declaredHeaderRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    columnGap: 8,
+    rowGap: 2,
+  },
+  declaredLimitText: {
+    fontSize: 11,
+    color: '#6E6A8A',
+    fontWeight: '500',
+    flexShrink: 1,
   },
   inputSubLabel: {
     fontSize: 12,
     fontWeight: '600',
     color: '#6027D2',
+    flexShrink: 1,
   },
   declaredDepositNotice: {
     backgroundColor: '#FFFFFF',
@@ -1068,16 +1096,20 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     padding: 8,
     marginTop: 4,
+    overflow: 'hidden',
   },
   declaredDepositBadge: {
     flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
+    alignItems: 'flex-start',
+    gap: 5,
   },
   declaredDepositBadgeText: {
+    flex: 1,
+    flexShrink: 1,
     fontSize: 12,
     fontWeight: '700',
     color: '#7C3AED',
+    lineHeight: 17,
   },
   declaredDepositSubText: {
     fontSize: 11,

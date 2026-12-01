@@ -266,9 +266,9 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({ navigation, route })
         )}
 
         <View style={styles.cardFooter}>
-          <View>
+          <View style={styles.priceBox}>
             <Text style={styles.priceLabel}>Tổng tiền:</Text>
-            <Text style={styles.priceValue}>
+            <Text style={styles.priceValue} numberOfLines={1}>
               {Number(item.provisionalTotal || 0).toLocaleString('vi-VN')} VNĐ
             </Text>
           </View>
@@ -455,8 +455,10 @@ const styles = StyleSheet.create({
   },
   cardHeader: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: 8,
     paddingBottom: 10,
     borderBottomWidth: 1,
     borderBottomColor: '#F7FAFC',
@@ -465,20 +467,26 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
+    flexShrink: 1,
+    minWidth: 0,
   },
   orderCode: {
     fontSize: 13,
     fontWeight: '700',
     color: '#2D3748',
+    flexShrink: 1,
   },
   statusBadge: {
     paddingHorizontal: 8,
     paddingVertical: 4,
     borderRadius: 8,
+    maxWidth: '100%',
+    flexShrink: 1,
   },
   statusBadgeText: {
     fontSize: 11,
     fontWeight: '700',
+    flexShrink: 1,
   },
   cardBody: {
     paddingVertical: 10,
@@ -495,7 +503,9 @@ const styles = StyleSheet.create({
   },
   metaRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'space-between',
+    gap: 6,
     marginTop: 8,
   },
   metaText: {
@@ -506,9 +516,14 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: 10,
     paddingTop: 10,
     borderTopWidth: 1,
     borderTopColor: '#F7FAFC',
+  },
+  priceBox: {
+    flex: 1,
+    minWidth: 0,
   },
   priceLabel: {
     fontSize: 12,

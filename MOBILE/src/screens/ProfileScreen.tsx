@@ -10,6 +10,7 @@ import {
   Text,
   TextInput,
   TouchableOpacity,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -63,6 +64,9 @@ interface ProfileScreenProps {
 }
 
 export const ProfileScreen: React.FC<ProfileScreenProps> = ({ navigation }) => {
+  const { width: screenWidth } = useWindowDimensions();
+  const isCompactLayout = screenWidth < 600;
+
   const [profile, setProfile] = useState<CustomerProfileResponse | null>(null);
   const [userName, setUserName] = useState<string>('Khách hàng');
   const [userEmail, setUserEmail] = useState<string>('');
@@ -432,20 +436,20 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ navigation }) => {
               <Text style={styles.avatarText}>{userName.substring(0, 2).toUpperCase()}</Text>
             </View>
             <View style={styles.topProfileInfo}>
-              <Text style={styles.userName}>{userName}</Text>
-              <Text style={styles.userEmail}>{userEmail}</Text>
+              <Text style={styles.userName} numberOfLines={1}>{userName}</Text>
+              <Text style={styles.userEmail} numberOfLines={1}>{userEmail}</Text>
             </View>
             <View style={[styles.statusBadge, { backgroundColor: verifyMeta.bg }]}>
               <Ionicons name={verifyMeta.icon} size={14} color={verifyMeta.fg} />
-              <Text style={[styles.statusBadgeText, { color: verifyMeta.fg }]}>{verifyMeta.label}</Text>
+              <Text style={[styles.statusBadgeText, { color: verifyMeta.fg }]} numberOfLines={1}>{verifyMeta.label}</Text>
             </View>
           </View>
 
-          {/* Row containing Card 1 & Card 2 (Top Grid) */}
-          <View style={styles.topCardsRow}>
+          {/* Row containing Card 1 & Card 2 (tự xếp dọc trên điện thoại, 2 cột trên máy tính bảng) */}
+          <View style={[styles.topCardsRow, isCompactLayout && styles.topCardsColumn]}>
             {/* Card 1: Thông tin cá nhân & Giao nhận */}
             <TouchableOpacity
-              style={styles.cardContainerHalf}
+              style={[styles.cardContainerHalf, isCompactLayout && styles.cardContainerStacked]}
               activeOpacity={0.9}
               onPress={handleOpenProfileModal}
             >
@@ -540,7 +544,11 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ navigation }) => {
 
             {/* Card 2: Xác thực danh tính (eKYC) */}
             <TouchableOpacity
-              style={[styles.cardContainerHalf, { justifyContent: 'space-between' }]}
+              style={[
+                styles.cardContainerHalf,
+                isCompactLayout && styles.cardContainerStacked,
+                { justifyContent: 'space-between' },
+              ]}
               activeOpacity={0.9}
               disabled={isVerified}
               onPress={() => navigation.navigate('Ekyc')}
@@ -1035,6 +1043,8 @@ const styles = StyleSheet.create({
   },
   topProfileInfo: {
     flex: 1,
+    minWidth: 0,
+    marginRight: 8,
   },
   userName: {
     fontSize: 15,
@@ -1053,6 +1063,8 @@ const styles = StyleSheet.create({
     paddingVertical: 4,
     borderRadius: 10,
     gap: 4,
+    flexShrink: 0,
+    maxWidth: '45%',
   },
   approvedBadge: {
     backgroundColor: '#E8F5E9',
@@ -1089,13 +1101,21 @@ const styles = StyleSheet.create({
     gap: 10,
     marginBottom: 12,
   },
+  topCardsColumn: {
+    flexDirection: 'column',
+  },
   cardContainerHalf: {
     flex: 1,
+    minWidth: 0,
     backgroundColor: '#FFFFFF',
     borderRadius: 14,
     padding: 12,
     borderWidth: 1,
     borderColor: '#E2E8F0',
+  },
+  cardContainerStacked: {
+    flex: 0,
+    width: '100%',
   },
 
   // Card Header Common
