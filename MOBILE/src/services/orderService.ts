@@ -96,6 +96,12 @@ export interface OrderItem {
   handover?: {
     status: string;
     customerConfirmDueAt?: string;
+    // Lần thẩm định mới nhất của từng cây lúc vườn NHẬN cây (kèm ảnh vườn tự chụp).
+    assessments?: Array<{
+      plantId: string;
+      note?: string | null;
+      photos?: Array<{ photoUrl: string; caption?: string | null }>;
+    }>;
   } | null;
   handoverStatus?: string | null;
   returnHandover?: {

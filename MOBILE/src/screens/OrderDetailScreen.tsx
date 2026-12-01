@@ -710,6 +710,13 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
     bg: '#EDF2F7',
   };
 
+  // Cây vườn từ chối lúc nhận (handoverDecision = REJECT) không được chăm, không tính tiền.
+  const keptPlants = (order.plants || []).filter((p) => p.handoverDecision !== 'REJECT');
+  const rejectedPlants = (order.plants || []).filter((p) => p.handoverDecision === 'REJECT');
+  // Ảnh vườn chụp lúc nhận từng cây (bản thẩm định mới nhất) — để khách đối chiếu với ảnh mình chụp.
+  const handoverPhotosOf = (plantId: string) =>
+    order.handover?.assessments?.find((a) => a.plantId === plantId)?.photos ?? [];
+
   const isAwaitingDeposit =
     order.status === 'HANDOVER_AWAITING_CONFIRM' &&
     (order.handoverStatus === 'AWAITING_DEPOSIT' || order.handover?.status === 'AWAITING_DEPOSIT');
@@ -864,6 +871,15 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
                   </Text>
                   <Text style={styles.actionBannerSub}>
                     Nhà vườn đã hoàn tất thẩm định hiện trạng cây tại vườn. Vui lòng xác nhận để kích hoạt chu kỳ chăm sóc.
+                  </Text>
+                  {rejectedPlants.length > 0 && (
+                    <Text style={{ fontSize: 12, color: '#B45309', marginTop: 4, fontWeight: '600' }}>
+                      Nhà vườn nhận {keptPlants.length}/{(order.plants || []).length} cây — từ chối:{' '}
+                      {rejectedPlants.map((p) => p.name).join(', ')} (không tính tiền).
+                    </Text>
+                  )}
+                  <Text style={{ fontSize: 11, color: '#6B7280', marginTop: 4 }}>
+                    Xem ảnh nhà vườn chụp khi nhận từng cây ở tab Báo cáo → Danh sách cây lan.
                   </Text>
                 </View>
               </View>
@@ -1338,10 +1354,20 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
           <>
         {/* Plants List */}
         <View style={styles.card}>
-          <Text style={styles.cardTitle}>Danh sách cây lan ({order.plantCount || 0})</Text>
+          <Text style={styles.cardTitle}>Danh sách cây lan ({keptPlants.length || order.plantCount || 0})</Text>
 
-          {order.plants && order.plants.length > 0 ? (
-            order.plants.map((plant, index) => (
+          {/* Cây nhà vườn từ chối lúc nhận: ở lại với khách, không tính tiền → không nằm trong danh sách chăm. */}
+          {rejectedPlants.length > 0 && (
+            <View style={styles.rejectedPlantsBox}>
+              <Text style={styles.rejectedPlantsText}>
+                Nhà vườn đã từ chối nhận: {rejectedPlants.map((p) => p.name).join(', ')} — cây ở lại với bạn, không tính
+                tiền.
+              </Text>
+            </View>
+          )}
+
+          {keptPlants.length > 0 ? (
+            keptPlants.map((plant, index) => (
               <View key={plant.id} style={styles.plantItem}>
                 <Text style={styles.plantName}>
                   #{index + 1}. {plant.name}
@@ -1350,7 +1376,10 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
                   <Text style={styles.plantSpecies}>Giống: {plant.speciesName}</Text>
                 ) : null}
 
-                {/* Photos */}
+                {/* Photos: ảnh khách chụp lúc gửi + ảnh nhà vườn chụp lúc nhận (2 bộ riêng, không đè nhau) */}
+                {plant.initialPhotos && plant.initialPhotos.length > 0 && handoverPhotosOf(plant.id).length > 0 ? (
+                  <Text style={styles.photoGroupLabel}>Ảnh bạn chụp lúc gửi</Text>
+                ) : null}
                 {plant.initialPhotos && plant.initialPhotos.length > 0 ? (
                   <ScrollView
                     horizontal
@@ -1370,6 +1399,22 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
                 ) : (
                   <Text style={styles.noPhotoText}>Chưa có ảnh hiện trạng</Text>
                 )}
+                {handoverPhotosOf(plant.id).length > 0 ? (
+                  <>
+                    <Text style={styles.photoGroupLabel}>Ảnh nhà vườn chụp khi nhận cây</Text>
+                    <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.photosScroll}>
+                      {handoverPhotosOf(plant.id).map((p, pIdx) => (
+                        <TouchableOpacity
+                          key={`${p.photoUrl}-${pIdx}`}
+                          activeOpacity={0.85}
+                          onPress={() => setPreviewImageUrl(p.photoUrl)}
+                        >
+                          <Image source={{ uri: p.photoUrl }} style={styles.photoThumb} />
+                        </TouchableOpacity>
+                      ))}
+                    </ScrollView>
+                  </>
+                ) : null}
               </View>
             ))
           ) : (
@@ -3719,6 +3764,25 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     padding: 10,
     marginBottom: 10,
+  },
+  rejectedPlantsBox: {
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: 10,
+    padding: 10,
+    marginBottom: 10,
+  },
+  rejectedPlantsText: {
+    fontSize: 12,
+    color: '#64748B',
+    lineHeight: 17,
+  },
+  photoGroupLabel: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: '#6B7280',
+    marginTop: 6,
   },
   plantName: {
     fontSize: 14,
