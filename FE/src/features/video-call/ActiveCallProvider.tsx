@@ -83,13 +83,25 @@ export default function ActiveCallProvider({ children }: { children: React.React
     const current = sessionRef.current;
     if (current) clearCallStorage(current.call.id);
     setSession(null);
+    if (embedded) {
+      // Trong WebView của app: KHÔNG tự điều hướng (về '/' là rơi vào trang đăng nhập web, còn màn gọi
+      // của app vẫn đếm giờ). Báo app đóng màn gọi — app tự quay về màn trước.
+      try {
+        (window as any).ReactNativeWebView?.postMessage(
+          JSON.stringify({ type: 'CALL_ENDED', callId: current?.call.id ?? null }),
+        );
+      } catch {
+        // ignore
+      }
+      return;
+    }
     if (isCallPage(pathnameRef.current)) {
       if (window.history.length > 1) router.back();
       else router.push('/');
     } else {
       message.info('Cuộc gọi video đã kết thúc.');
     }
-  }, [router, message]);
+  }, [router, message, embedded]);
 
   const { client, call, isJoining, isJoined, error, joinCall, leaveCall, disconnect } = useVideoCall({
     session,

@@ -941,8 +941,8 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ navigation }) => {
         visible={isGoongMapModalVisible}
         onClose={() => setIsGoongMapModalVisible(false)}
         onSelectLocation={handleSelectLocationFromMap}
-        initialLat={gpsLat ? parseFloat(gpsLat) : 10.776889}
-        initialLng={gpsLng ? parseFloat(gpsLng) : 106.700806}
+        initialLat={gpsLat ? parseFloat(gpsLat) : null}
+        initialLng={gpsLng ? parseFloat(gpsLng) : null}
         initialAddress={defaultPickupAddress}
         autoFocusSearch={mapAutoFocusSearch}
       />
