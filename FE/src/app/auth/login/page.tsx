@@ -11,7 +11,7 @@ import {
   ArrowRightOutlined,
   UserAddOutlined,
 } from '@ant-design/icons';
-import { authApi, type LoginPayload } from '@/lib/api';
+import { authApi, getApiErrorCode, type LoginPayload } from '@/lib/api';
 import { useAuthStore } from '@/lib/auth.store';
 import { GoogleAuthButton } from '@/features/auth/components/GoogleAuthButton';
 
@@ -53,6 +53,13 @@ export default function LoginPage() {
         password: values.password,
       });
 
+      if (res.account?.role === 'CUSTOMER') {
+        message.error(
+          'Tài khoản Khách hàng sử dụng ứng dụng di động LanCare Hub. Cổng web chỉ dành cho Nhà vườn (Provider) và Quản trị viên (Admin).'
+        );
+        return;
+      }
+
       setAuth(res.account, {
         accessToken: res.accessToken,
         refreshToken: res.refreshToken,
@@ -78,20 +85,21 @@ export default function LoginPage() {
       }
     } catch (err: unknown) {
       const axiosErr = err as { response?: { data?: { message?: string }; status?: number } };
-      const rawMsg = axiosErr.response?.data?.message;
-      let errorMsg = rawMsg;
+      const rawCode = getApiErrorCode(err);
+      const friendlyMsg = axiosErr.response?.data?.message;
+      let errorMsg = friendlyMsg;
 
-      if (rawMsg === 'INVALID_CREDENTIALS') {
+      if (rawCode === 'INVALID_CREDENTIALS') {
         errorMsg = 'Email hoặc mật khẩu không chính xác.';
-      } else if (rawMsg === 'ACCOUNT_SUSPENDED') {
+      } else if (rawCode === 'ACCOUNT_SUSPENDED') {
         errorMsg = 'Tài khoản của bạn đã bị khóa. Vui lòng liên hệ quản trị viên.';
-      } else if (rawMsg === 'ACCOUNT_INACTIVE') {
+      } else if (rawCode === 'ACCOUNT_INACTIVE') {
         errorMsg = 'Tài khoản chưa được kích hoạt hoặc đang chờ duyệt.';
       } else if (!errorMsg) {
         errorMsg =
           axiosErr.response?.status === 401
             ? 'Email hoặc mật khẩu không chính xác.'
-            : 'Đăng nhập thất bại, vui lòng thử lại sau.';
+            : 'Đăng nhập thất bại, vui lòng kiểm tra kết nối mạng và thử lại.';
       }
 
       message.error(errorMsg);
@@ -104,8 +112,8 @@ export default function LoginPage() {
     <main className="min-h-screen w-full flex items-center justify-center p-4 sm:p-6 md:p-8 bg-[#F6F4FC]">
       <div className="w-full max-w-[940px] bg-white rounded-[26px] shadow-[0_20px_60px_rgba(96,39,210,0.1)] overflow-hidden grid grid-cols-1 md:grid-cols-2 border border-[#ECE7FA]">
 
-        {/* ===== CỘT TRÁI: ẢNH HOA LAN (1:1 VUÔNG VỨC, NẰM TRỌN VẸN 100%) ===== */}
-        <div className="relative min-h-[380px] md:min-h-[500px] flex flex-col justify-between p-6 md:p-7 text-white overflow-hidden select-none">
+        {/* ===== CỘT TRÁI: ẢNH HOA LAN (CO GIÃN GỌN TRÊN ĐIỆN THOẠI, FULL CỘT TRÊN DESKTOP) ===== */}
+        <div className="relative min-h-[200px] sm:min-h-[250px] md:min-h-[500px] flex flex-col justify-between p-4 sm:p-6 md:p-7 text-white overflow-hidden select-none">
           
           {/* Ảnh gốc 1024x1024 tràn viền tự nhiên */}
           <Image

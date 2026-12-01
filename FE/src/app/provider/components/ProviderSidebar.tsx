@@ -21,9 +21,10 @@ import ChangePasswordModal from '@/features/auth/components/ChangePasswordModal'
 
 interface ProviderSidebarProps {
   profile: ProviderProfileResponse | null;
+  variant?: 'fixed' | 'drawer';
 }
 
-export default function ProviderSidebar({ profile }: ProviderSidebarProps) {
+export default function ProviderSidebar({ profile, variant = 'fixed' }: ProviderSidebarProps) {
   const router = useRouter();
   const pathname = usePathname();
 
@@ -74,7 +75,11 @@ export default function ProviderSidebar({ profile }: ProviderSidebarProps) {
 
   return (
     <aside
-      className="w-72 h-screen border-r border-[#ECE7FA] flex flex-col justify-between p-4 flex-shrink-0 relative overflow-y-auto bg-cover bg-bottom bg-no-repeat bg-white z-20"
+      className={
+        variant === 'drawer'
+          ? 'w-full h-full flex flex-col justify-between p-4 relative overflow-y-auto bg-cover bg-bottom bg-no-repeat bg-white'
+          : 'w-72 h-screen border-r border-[#ECE7FA] hidden lg:flex flex-col justify-between p-4 flex-shrink-0 relative overflow-y-auto bg-cover bg-bottom bg-no-repeat bg-white z-20'
+      }
       style={{ backgroundImage: "url('/image_sidebar1.png')" }}
     >
       <div>
