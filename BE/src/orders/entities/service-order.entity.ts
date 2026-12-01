@@ -125,6 +125,17 @@ export class ServiceOrder extends BaseEntity {
   @Column({ type: 'numeric', precision: 9, scale: 6, name: 'pickup_gps_lng' })
   pickupGpsLng!: string;
 
+  // Km đường bộ đã dùng tính pickupFeeSnapshot, ghi lúc tạo đơn. Đơn tạo trước 01/12/2026 = null
+  // (không suy ngược được km từ phí).
+  @Column({
+    type: 'numeric',
+    precision: 7,
+    scale: 2,
+    name: 'pickup_distance_km',
+    nullable: true,
+  })
+  pickupDistanceKm!: string | null;
+
   @Column({ type: 'text', name: 'customer_note', nullable: true })
   customerNote!: string | null;
 

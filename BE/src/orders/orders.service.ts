@@ -7,6 +7,7 @@ import {
   NotFoundException,
   Optional,
   ServiceUnavailableException,
+  UnprocessableEntityException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -76,7 +77,12 @@ import {
 import { OrderCancelService } from './order-cancel.service';
 import { OrderStateService } from './order-state.service';
 import { assertTransition, type OrderStatus } from './order-status';
-import { computeShippingFee, pickTier } from './shipping-fee';
+import {
+  computeShippingFee,
+  maxPickupKm,
+  pickTier,
+  validateShippingTiers,
+} from './shipping-fee';
 
 // Postgres unique_violation — bắt để retry orderCode trùng.
 const PG_UNIQUE_VIOLATION = '23505';
@@ -146,21 +152,13 @@ export class OrdersService {
     return this.shippingRateRepo.find({ order: { minKm: 'ASC' } });
   }
 
-  async replaceShippingRates(rates: ShippingRateInputDto[]): Promise<ShippingRate[]> {
+  async replaceShippingRates(
+    rates: ShippingRateInputDto[],
+  ): Promise<ShippingRate[]> {
+    // Luật kiểm (400) nằm ở hàm thuần validateShippingTiers — tính trên các bậc đang bật;
+    // bậc bật cuối được có maxKm = trần khoảng cách nhận đơn.
+    validateShippingTiers(rates);
     const sorted = [...rates].sort((a, b) => a.minKm - b.minKm);
-    for (let index = 0; index < sorted.length; index++) {
-      const rate = sorted[index];
-      const next = sorted[index + 1];
-      if (rate.maxKm !== null && rate.maxKm !== undefined && rate.maxKm <= rate.minKm) {
-        throw new BadRequestException('SHIPPING_RATE_RANGE_INVALID');
-      }
-      if (next && rate.maxKm !== next.minKm) {
-        throw new BadRequestException('SHIPPING_RATE_RANGES_MUST_BE_CONTIGUOUS');
-      }
-      if (!next && rate.maxKm !== null && rate.maxKm !== undefined) {
-        throw new BadRequestException('LAST_SHIPPING_RATE_MUST_NOT_HAVE_MAX_KM');
-      }
-    }
     return this.dataSource.transaction(async (manager) => {
       // Đây là thao tác thay toàn bộ cấu hình do Admin gửi lên. TypeORM 0.3+
       // không cho phép delete({}); QueryBuilder biểu đạt rõ chủ đích xoá tất cả.
@@ -170,10 +168,16 @@ export class OrdersService {
         sorted.map((rate) =>
           manager.create(ShippingRate, {
             minKm: String(rate.minKm),
-            maxKm: rate.maxKm === null || rate.maxKm === undefined ? null : String(rate.maxKm),
+            maxKm:
+              rate.maxKm === null || rate.maxKm === undefined
+                ? null
+                : String(rate.maxKm),
             baseFee: String(rate.baseFee),
             perKmFee: String(rate.perKmFee),
-            billingUnitKm: rate.billingUnitKm === null || rate.billingUnitKm === undefined ? null : String(rate.billingUnitKm),
+            billingUnitKm:
+              rate.billingUnitKm === null || rate.billingUnitKm === undefined
+                ? null
+                : String(rate.billingUnitKm),
             isActive: rate.isActive ?? true,
           }),
         ),
@@ -219,22 +223,26 @@ export class OrdersService {
     return pkg;
   }
 
-  /** Phí lấy cây (đồng) theo bảng bậc đang bật — một lần cho cả đơn, không nhân số cây. */
+  /**
+   * Phí lấy cây (đồng) theo bảng bậc đang bật — một lần cho cả đơn, không nhân số cây.
+   * Bảng rỗng → 503 ở mọi môi trường (không còn phí 0). Bậc bật cuối có maxKm → đó là trần:
+   * km ≥ trần → 422 PICKUP_TOO_FAR.
+   */
   private async computePickupFeeForKm(km: number): Promise<number> {
     const tiers = await this.shippingRateRepo.find({
       where: { isActive: true },
       order: { minKm: 'ASC' },
     });
     if (tiers.length === 0) {
-      // Chưa cấu hình bảng phí (dev/staging): không chặn khách, phí = 0 + cảnh báo.
-      // Production phải seed bảng phí (npm run seed:shipping-rates).
-      console.warn(
-        'No active shipping rates configured — defaulting pickup fee to 0.',
-      );
-      return 0;
+      throw new ServiceUnavailableException('SHIPPING_RATE_NOT_CONFIGURED');
+    }
+    const limitKm = maxPickupKm(tiers);
+    if (limitKm !== null && km >= limitKm) {
+      throw new UnprocessableEntityException('PICKUP_TOO_FAR');
     }
     const tier = pickTier(tiers, km);
     if (!tier) {
+      // Bảng đã qua validateShippingTiers thì không rơi vào đây (dữ liệu DB lệch luật).
       throw new ServiceUnavailableException('SHIPPING_RATE_NOT_CONFIGURED');
     }
     return computeShippingFee(tier, km);
@@ -247,7 +255,8 @@ export class OrdersService {
    * Client không gửi số tiền nào — server tính hết rồi snapshot vào đơn.
    */
   async createOrder(accountId: string, dto: CreateOrderDto) {
-    // 1. Hồ sơ khách + GPS (không có tọa độ thì không tính được phí ship).
+    // 1. Hồ sơ khách (đã duyệt + có SĐT + có tài khoản nhận hoàn).
+    // Toạ độ lấy cây đến từ body đơn (pickupGpsLat/Lng), không lấy từ hồ sơ.
     const customer = await this.customerRepo.findOne({ where: { accountId }, relations: { account: true } });
     if (!customer) {
       throw new NotFoundException('CUSTOMER_PROFILE_NOT_FOUND');
@@ -318,6 +327,8 @@ export class OrdersService {
             pickupAddress: dto.pickupAddress?.trim() || null,
             pickupGpsLat: String(dto.pickupGpsLat),
             pickupGpsLng: String(dto.pickupGpsLng),
+            // Đúng số km vừa dùng để tính pickupFeeSnapshot (đã làm tròn 2 số lẻ ở DistanceService).
+            pickupDistanceKm: km.toFixed(2),
             customerNote: dto.customerNote ?? null,
             plants: dto.plants.map((plant) => {
               // Khai giá mà quên set cờ → server tự hiểu là có khai.

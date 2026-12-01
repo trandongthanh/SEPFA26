@@ -20,6 +20,8 @@ const KM = Math.round(haversineKm(HOME, GARDEN) * ROAD_FACTOR * 100) / 100;
 /**
  * Xem trước phí lấy cây + phí lấy cây 1 lần cho cả đơn (chốt 14/11/2026), trên Postgres thật.
  * Bảng phí: [0, 5) km = 100.000đ; ≥ 5 km = 100.000đ + 10.000đ mỗi km vượt 5.
+ * Bảng không có bậc bật → 503 SHIPPING_RATE_NOT_CONFIGURED; bậc bật cuối có maxKm = trần
+ * → km ≥ trần là 422 PICKUP_TOO_FAR. Kèm luật kiểm bảng giá ở PUT /admin/shipping-rates.
  */
 describe('Phí lấy cây — xem trước + 1 lần cho cả đơn (e2e)', () => {
   let ctx: AuthTestApp;
@@ -71,6 +73,22 @@ describe('Phí lấy cây — xem trước + 1 lần cho cả đơn (e2e)', () =
     pickupGpsLng: HOME.lng,
   });
 
+  // Bậc bật cuối có trần 5 km (< KM) → nhà khách quá xa.
+  const seedCappedRates = () =>
+    sql(
+      `INSERT INTO shipping_rates (min_km, max_km, base_fee, per_km_fee, is_active)
+       VALUES (0, 2, 10000, 0, true), (2, 5, 30000, 0, true), (5, NULL, 100000, 0, false)`,
+    );
+
+  // Km lưu ở service_orders.pickup_distance_km (numeric(7,2) → pg trả chuỗi 2 số lẻ).
+  const storedDistance = async (orderId: string) => {
+    const [order] = await sql(
+      'SELECT pickup_distance_km FROM service_orders WHERE id = $1',
+      [orderId],
+    );
+    return order.pickup_distance_km as string | null;
+  };
+
   // Phí đúng công thức bậc 2: 100.000 + (km − 5) × 10.000, làm tròn về đồng.
   const expectedFee = () => String(Math.round(100000 + (KM - 5) * 10000));
 
@@ -109,6 +127,10 @@ describe('Phí lấy cây — xem trước + 1 lần cho cả đơn (e2e)', () =
     expect(order.pickup_fee_snapshot).toBe(
       (quoted.body as { pickupFee: string }).pickupFee,
     );
+    // Km lưu vào đơn = đúng km đã dùng tính phí (cũng là km API xem trước trả về).
+    expect(await storedDistance((created.body as { id: string }).id)).toBe(
+      KM.toFixed(2),
+    );
   });
 
   // Luật 21/11: khách phải khai tài khoản nhận tiền hoàn trước khi đặt đơn.
@@ -131,7 +153,10 @@ describe('Phí lấy cây — xem trước + 1 lần cho cả đơn (e2e)', () =
         bankHolder: 'NGUYEN VAN MINH',
       })
       .expect(200);
-    await createOrder(customer, provider).expect(201);
+    const created = await createOrder(customer, provider).expect(201);
+    expect(await storedDistance((created.body as { id: string }).id)).toBe(
+      KM.toFixed(2),
+    );
   });
 
   it('POST /orders khi khách chưa được duyệt → 403 PROFILE_NOT_APPROVED', async () => {
@@ -143,16 +168,69 @@ describe('Phí lấy cây — xem trước + 1 lần cho cả đơn (e2e)', () =
     expect(res.body.message).toBe('PROFILE_NOT_APPROVED');
   });
 
-  it('bảng phí rỗng → phí 0 (không chặn khách)', async () => {
+  it('bảng phí rỗng / chỉ có bậc tắt → 503 SHIPPING_RATE_NOT_CONFIGURED (xem trước + tạo đơn), không tạo đơn', async () => {
     const customer = await seed.customer();
     const provider = await providerWithGps();
+    await verifyCustomer(customer);
+
+    await quote(customer.auth, homeQuery(provider.packageId)).expect(
+      503,
+      /SHIPPING_RATE_NOT_CONFIGURED/,
+    );
+    await createOrder(customer, provider).expect(
+      503,
+      /SHIPPING_RATE_NOT_CONFIGURED/,
+    );
+
+    await sql(
+      `INSERT INTO shipping_rates (min_km, max_km, base_fee, per_km_fee, is_active)
+       VALUES (0, NULL, 10000, 0, false)`,
+    );
+    await quote(customer.auth, homeQuery(provider.packageId)).expect(
+      503,
+      /SHIPPING_RATE_NOT_CONFIGURED/,
+    );
+    await createOrder(customer, provider).expect(
+      503,
+      /SHIPPING_RATE_NOT_CONFIGURED/,
+    );
+    expect(await sql('SELECT id FROM service_orders')).toHaveLength(0);
+  });
+
+  it('bậc bật cuối có trần 5 km, nhà khách xa hơn → 422 PICKUP_TOO_FAR (xem trước + tạo đơn), không tạo đơn', async () => {
+    const customer = await seed.customer();
+    const provider = await providerWithGps();
+    await verifyCustomer(customer);
+    await seedCappedRates();
+
+    expect(KM).toBeGreaterThanOrEqual(5);
+    await quote(customer.auth, homeQuery(provider.packageId)).expect(
+      422,
+      /PICKUP_TOO_FAR/,
+    );
+    await createOrder(customer, provider).expect(422, /PICKUP_TOO_FAR/);
+    expect(await sql('SELECT id FROM service_orders')).toHaveLength(0);
+  });
+
+  it('trần lớn hơn km → vẫn tính phí bình thường, lưu đúng km', async () => {
+    const customer = await seed.customer();
+    const provider = await providerWithGps();
+    await verifyCustomer(customer);
+    await sql(
+      `INSERT INTO shipping_rates (min_km, max_km, base_fee, per_km_fee, is_active)
+       VALUES (0, 5, 10000, 0, true), (5, 200, 30000, 0, true)`,
+    );
 
     const res = await quote(
       customer.auth,
       homeQuery(provider.packageId),
     ).expect(200);
+    expect(res.body).toEqual({ distanceKm: KM, pickupFee: '30000' });
 
-    expect(res.body).toEqual({ distanceKm: KM, pickupFee: '0' });
+    const created = await createOrder(customer, provider).expect(201);
+    expect(await storedDistance((created.body as { id: string }).id)).toBe(
+      KM.toFixed(2),
+    );
   });
 
   it('404: gói không tồn tại / vườn chưa duyệt / gói ngừng bán', async () => {
@@ -216,6 +294,90 @@ describe('Phí lấy cây — xem trước + 1 lần cho cả đơn (e2e)', () =
       .query(homeQuery(provider.packageId))
       .expect(401);
     await quote(provider.auth, homeQuery(provider.packageId)).expect(403);
+  });
+
+  describe('PUT /admin/shipping-rates — luật kiểm bảng giá', () => {
+    const ADMIN_RATES = `${API}/admin/shipping-rates`;
+
+    type RateBody = {
+      minKm: number;
+      maxKm?: number | null;
+      baseFee: number;
+      perKmFee: number;
+      billingUnitKm?: number | null;
+      isActive?: boolean;
+    };
+    const tier = (
+      minKm: number,
+      maxKm: number | null,
+      extra: Partial<RateBody> = {},
+    ): RateBody => ({ minKm, maxKm, baseFee: 10000, perKmFee: 0, ...extra });
+
+    const put = (auth: OrderActor['auth'], rates: RateBody[]) =>
+      request(http).put(ADMIN_RATES).set(auth).send({ rates });
+
+    it.each<[string, RateBody[]]>([
+      [
+        'SHIPPING_RATE_NO_ACTIVE_TIER',
+        [tier(0, 5, { isActive: false }), tier(5, null, { isActive: false })],
+      ],
+      ['SHIPPING_RATE_MUST_START_AT_ZERO', [tier(1, null)]],
+      [
+        'SHIPPING_RATE_RANGES_MUST_BE_CONTIGUOUS',
+        [tier(0, 1), tier(1, 5, { isActive: false }), tier(5, null)],
+      ],
+      [
+        'SHIPPING_RATE_RANGES_MUST_BE_CONTIGUOUS',
+        [tier(0, null), tier(5, null)],
+      ],
+      ['SHIPPING_RATE_RANGE_INVALID', [tier(0, 5), tier(5, 5)]],
+    ])('400 %s, bảng cũ giữ nguyên', async (codeName, rates) => {
+      const admin = await seed.admin();
+      await seedRates();
+
+      const res = await put(admin.auth, rates).expect(400);
+      expect(res.body.message).toBe(codeName);
+      expect(await sql('SELECT id FROM shipping_rates')).toHaveLength(2);
+    });
+
+    it('400 khi km vượt cột numeric(6,2) (> 9999.99)', async () => {
+      const admin = await seed.admin();
+
+      await put(admin.auth, [tier(0, 10000)]).expect(400);
+    });
+
+    it('200: bậc cuối có maxKm (trần) được nhận, bậc tắt bỏ qua khi kiểm; GET trả lại đúng', async () => {
+      const admin = await seed.admin();
+      await seedRates();
+
+      await put(admin.auth, [
+        tier(5, 30, { baseFee: 30000 }),
+        tier(0, 5),
+        tier(3, 40, { baseFee: 99999, isActive: false }),
+      ]).expect(200);
+
+      const res = await request(http)
+        .get(ADMIN_RATES)
+        .set(admin.auth)
+        .expect(200);
+      const rows = res.body as Array<Record<string, unknown>>;
+      expect(
+        rows.map((row) => [row.minKm, row.maxKm, row.baseFee, row.isActive]),
+      ).toEqual([
+        ['0.00', '5.00', '10000', true],
+        ['3.00', '40.00', '99999', false],
+        ['5.00', '30.00', '30000', true],
+      ]);
+    });
+
+    it('403 khi không phải ADMIN (khách, vườn)', async () => {
+      const customer = await seed.customer();
+      const provider = await seed.provider();
+
+      await put(customer.auth, [tier(0, null)]).expect(403);
+      await put(provider.auth, [tier(0, null)]).expect(403);
+      await request(http).get(ADMIN_RATES).set(customer.auth).expect(403);
+    });
   });
 
   function createOrder(customer: OrderActor, provider: OrderProvider) {

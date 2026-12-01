@@ -62,6 +62,16 @@ export class OrdersController {
     description:
       'REFUND_BANK_ACCOUNT_REQUIRED (khách chưa khai đủ tên ngân hàng, số tài khoản, chủ tài khoản)',
   })
+  @ApiResponse({
+    status: 422,
+    description:
+      'PICKUP_ROUTE_NOT_FOUND | PICKUP_TOO_FAR (km ≥ maxKm của bậc bật cuối)',
+  })
+  @ApiResponse({
+    status: 503,
+    description:
+      'DISTANCE_SERVICE_UNAVAILABLE | PROVIDER_GPS_MISSING | SHIPPING_RATE_NOT_CONFIGURED (chưa có bậc giá bật)',
+  })
   createOrder(
     @CurrentUser() user: CurrentUserData,
     @Body() dto: CreateOrderDto,
@@ -430,12 +440,16 @@ export class OrdersController {
   })
   @ApiResponse({ status: 400, description: 'Query sai (UUID, toạ độ)' })
   @ApiResponse({ status: 404, description: 'SERVICE_PACKAGE_NOT_FOUND' })
-  @ApiResponse({ status: 422, description: 'PICKUP_ROUTE_NOT_FOUND' })
+  @ApiResponse({
+    status: 422,
+    description:
+      'PICKUP_ROUTE_NOT_FOUND | PICKUP_TOO_FAR (km ≥ maxKm của bậc bật cuối)',
+  })
   @ApiResponse({ status: 429, description: 'Quá 20 lần/phút' })
   @ApiResponse({
     status: 503,
     description:
-      'DISTANCE_SERVICE_UNAVAILABLE | PROVIDER_GPS_MISSING | SHIPPING_RATE_NOT_CONFIGURED',
+      'DISTANCE_SERVICE_UNAVAILABLE | PROVIDER_GPS_MISSING | SHIPPING_RATE_NOT_CONFIGURED (chưa có bậc giá bật)',
   })
   quotePickupFee(@Query() query: QueryPickupFeeQuoteDto) {
     return this.ordersService.quotePickupFee(query);
