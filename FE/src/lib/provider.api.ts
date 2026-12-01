@@ -58,6 +58,7 @@ export interface UpsertProfilePayload {
   bankName?: string;
   bankAccount?: string;
   bankHolder?: string;
+  bankBin?: string;
 }
 
 // Body POST /orders/:id/handover/cancel (BE: orders/dto/cancel-handover.dto.ts).

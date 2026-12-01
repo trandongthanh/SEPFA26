@@ -42,18 +42,18 @@ const toTiers = (rates: ShippingRate[]): Tier[] =>
       billingUnitKm: r.billingUnitKm === null || Number(r.billingUnitKm) === 0 ? null : Number(r.billingUnitKm),
     }));
 
-// Ép bảng về dạng hợp lệ về cấu trúc: bậc sau nối bậc trước, bậc cuối không giới hạn.
+// Ép bảng về dạng hợp lệ về cấu trúc: bậc sau nối bậc trước; bậc cuối có thể có maxKm (trần khoảng cách) hoặc null (không giới hạn).
 const normalize = (tiers: Tier[]): Tier[] =>
   tiers.map((tier, index) => ({
     ...tier,
     minKm: index === 0 ? tier.minKm : (tiers[index - 1].maxKm ?? tier.minKm),
-    maxKm: index === tiers.length - 1 ? null : tier.maxKm,
   }));
 
 const ERROR_MESSAGES: Record<string, string> = {
-  SHIPPING_RATE_RANGE_INVALID: '"Đến km" của mỗi bậc phải lớn hơn "Từ km".',
+  SHIPPING_RATE_NO_ACTIVE_TIER: 'Bảng phí phải có ít nhất một bậc đang bật.',
+  SHIPPING_RATE_MUST_START_AT_ZERO: 'Bậc đầu tiên phải bắt đầu từ 0 km.',
+  SHIPPING_RATE_RANGE_INVALID: '"Đến km" của mỗi bậc phải lớn hơn "Từ km" (tối đa 9999.99 km).',
   SHIPPING_RATE_RANGES_MUST_BE_CONTIGUOUS: 'Các bậc phải nối liền nhau, không được hở hoặc chồng lên nhau.',
-  LAST_SHIPPING_RATE_MUST_NOT_HAVE_MAX_KM: 'Bậc cuối cùng không được có "Đến km".',
 };
 
 // Giống pickTier + computeShippingFee của BE (BE/src/orders/shipping-fee.ts).
@@ -119,10 +119,16 @@ export default function AdminShippingRatesPage() {
   const errors = useMemo(() => {
     const list: string[] = [];
     if (tiers.length === 0) list.push('Bảng phí phải có ít nhất một bậc.');
+    if (tiers.length > 0 && tiers[0].minKm !== 0) {
+      list.push('Bậc đầu tiên phải bắt đầu từ 0 km.');
+    }
     tiers.forEach((tier, index) => {
       const isLast = index === tiers.length - 1;
       if (!isLast && (tier.maxKm === null || tier.maxKm <= tier.minKm)) {
         list.push(`Bậc ${index + 1}: "Đến km" phải lớn hơn "Từ km" (${tier.minKm} km).`);
+      }
+      if (isLast && tier.maxKm !== null && tier.maxKm <= tier.minKm) {
+        list.push(`Bậc cuối: "Trần km" phải lớn hơn "Từ km" (${tier.minKm} km), hoặc để trống nếu không giới hạn.`);
       }
     });
     return list;
@@ -130,7 +136,9 @@ export default function AdminShippingRatesPage() {
 
   const invalidRow = (index: number) => {
     const tier = tiers[index];
-    return index < tiers.length - 1 && (tier.maxKm === null || tier.maxKm <= tier.minKm);
+    const isLast = index === tiers.length - 1;
+    if (!isLast) return tier.maxKm === null || tier.maxKm <= tier.minKm;
+    return tier.maxKm !== null && tier.maxKm <= tier.minKm;
   };
 
   const update = (index: number, patch: Partial<Tier>) => {
@@ -275,8 +283,8 @@ export default function AdminShippingRatesPage() {
                     {tiers.length === 0 && (
                       <tr className="border-t border-[#ECE7FA]">
                         <td colSpan={6} className="px-4 py-10 text-center text-sm text-[#6E6A8A]">
-                          Chưa có bảng phí nào, nên hiện mọi đơn đều đang được tính phí lấy cây <b>0 đ</b>.
-                          Bấm <b>Thêm bậc</b> để tạo bậc đầu tiên (từ 0 km, không giới hạn).
+                          Chưa có bảng phí nào. Hệ thống sẽ <b>chặn đặt đơn</b> (<code>SHIPPING_RATE_NOT_CONFIGURED</code>) cho đến khi có ít nhất 1 bậc đang bật từ 0 km.
+                          Bấm <b>Thêm bậc</b> để tạo bậc đầu tiên.
                         </td>
                       </tr>
                     )}
@@ -298,19 +306,24 @@ export default function AdminShippingRatesPage() {
                             />
                           </td>
                           <td className="px-3 py-2.5">
-                            {isLast ? (
-                              <span className="text-xs italic text-[#8B86A4] leading-8">Không giới hạn</span>
-                            ) : (
-                              <InputNumber
-                                value={tier.maxKm ?? undefined}
-                                min={0}
-                                step={0.5}
-                                precision={2}
-                                status={invalidRow(index) ? 'error' : undefined}
-                                onChange={(v) => update(index, { maxKm: v === null ? null : Number(v) })}
-                                suffix="km"
-                                className="!w-full"
-                              />
+                            <InputNumber
+                              value={tier.maxKm ?? undefined}
+                              min={0}
+                              max={9999.99}
+                              step={0.5}
+                              precision={2}
+                              placeholder={isLast ? 'Không giới hạn' : undefined}
+                              status={invalidRow(index) ? 'error' : undefined}
+                              onChange={(v) => update(index, { maxKm: v === null ? null : Number(v) })}
+                              suffix="km"
+                              className="!w-full"
+                            />
+                            {isLast && (
+                              <div className="text-[11px] text-[#8B86A4] mt-1">
+                                {tier.maxKm !== null
+                                  ? `Chặn nhận đơn từ ${tier.maxKm} km trở lên`
+                                  : 'Để trống = không giới hạn km'}
+                              </div>
                             )}
                           </td>
                           <td className="px-3 py-2.5">
@@ -411,6 +424,8 @@ export default function AdminShippingRatesPage() {
                 ? `Bậc ${preview.tier.minKm}–${preview.tier.maxKm ?? '∞'} km: ${vnd(preview.tier.baseFee)} + ${
                     preview.unit ? `⌈${preview.exceeded.toFixed(2)} km ÷ ${preview.unit}⌉` : `${preview.exceeded.toFixed(2)} km`
                   } × ${vnd(preview.tier.perKmFee)}`
+                : tiers.length > 0 && tiers[tiers.length - 1].maxKm !== null && calcKm >= tiers[tiers.length - 1].maxKm!
+                ? `Vượt quá trần nhận đơn (≥ ${tiers[tiers.length - 1].maxKm} km) — khách sẽ bị chặn đặt đơn (PICKUP_TOO_FAR).`
                 : 'Khoảng cách này không thuộc bậc nào trong bảng.'}
             </p>
           </div>

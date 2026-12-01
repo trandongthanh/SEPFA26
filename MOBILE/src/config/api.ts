@@ -145,6 +145,8 @@ const ERROR_CODE_MAP: Record<string, string> = {
   PROVIDER_GPS_MISSING: 'Nhà vườn này chưa cập nhật vị trí nhận cây. Vui lòng chọn nhà vườn khác.',
   DISTANCE_SERVICE_UNAVAILABLE: 'Hệ thống tính khoảng cách đang tạm bận. Vui lòng thử lại sau giây lát.',
   OSRM_NOT_CONFIGURED: 'Hệ thống định tuyến đang bảo trì. Vui lòng thử lại sau.',
+  SHIPPING_RATE_NOT_CONFIGURED: 'Hệ thống chưa cấu hình bảng phí lấy cây. Vui lòng thử lại sau hoặc liên hệ hỗ trợ.',
+  PICKUP_TOO_FAR: 'Địa chỉ lấy cây vượt quá phạm vi khoảng cách hỗ trợ. Vui lòng chọn địa chỉ gần hơn hoặc nhà vườn khác.',
   PICKUP_TIME_IN_PAST: 'Thời gian hẹn lấy cây phải lớn hơn thời điểm hiện tại.',
   PLANT_COUNT_EXCEEDS_PACKAGE: 'Số lượng chậu cây vượt quá giới hạn tối đa của gói dịch vụ.',
   MISSING_INITIAL_PHOTO: 'Vui lòng chụp ít nhất 1 ảnh hiện trạng ban đầu cho mỗi chậu cây.',

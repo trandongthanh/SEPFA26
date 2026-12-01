@@ -96,12 +96,14 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
   // Pickup fee quote from BE Google Routes API
   const [pickupQuote, setPickupQuote] = useState<{ distanceKm: number; pickupFee: string } | null>(null);
   const [quoteLoading, setQuoteLoading] = useState<boolean>(false);
+  const [quoteError, setQuoteError] = useState<string | null>(null);
 
   useEffect(() => {
     let isCancelled = false;
     const fetchQuote = async () => {
       if (!pkg.id || pickupLat == null || pickupLng == null) return;
       setQuoteLoading(true);
+      setQuoteError(null);
       try {
         const quote = await orderService.quotePickupFee({
           servicePackageId: pkg.id,
@@ -110,9 +112,22 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
         });
         if (!isCancelled) {
           setPickupQuote(quote);
+          setQuoteError(null);
         }
-      } catch (err) {
+      } catch (err: any) {
         console.warn('Could not quote pickup fee:', err);
+        if (!isCancelled) {
+          setPickupQuote(null);
+          const status = err?.response?.status;
+          const msg = err?.response?.data?.message;
+          if (status === 422 || status === 503) {
+            setQuoteError(
+              Array.isArray(msg)
+                ? msg.join('\n')
+                : msg || 'Không thể nhận đơn tại địa chỉ này. Vui lòng chọn địa chỉ gần hơn.'
+            );
+          }
+        }
       } finally {
         if (!isCancelled) {
           setQuoteLoading(false);
@@ -622,6 +637,11 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
                   <Text style={{ fontSize: 11, color: '#6E6A8A', marginLeft: 6, flex: 1 }}>
                     Đang tính cước phí đường bộ theo Google Routes...
                   </Text>
+                </View>
+              ) : quoteError ? (
+                <View style={styles.declaredErrorNotice}>
+                  <Ionicons name="alert-circle" size={15} color="#DC2626" />
+                  <Text style={styles.declaredErrorText}>{quoteError}</Text>
                 </View>
               ) : pickupQuote ? (
                 <View style={styles.distanceBadge}>
