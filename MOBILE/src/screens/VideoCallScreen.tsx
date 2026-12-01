@@ -47,6 +47,24 @@ export const VideoCallScreen: React.FC<VideoCallScreenProps> = ({
   const [isMuted, setIsMuted] = useState<boolean>(false);
   const [isVideoOff, setIsVideoOff] = useState<boolean>(false);
   const webViewRef = useRef<WebView>(null);
+  // Cuộc gọi đã kết thúc (bất kể nguồn báo nào tới trước) → dừng đồng hồ, chỉ rời màn 1 lần.
+  const [callEnded, setCallEnded] = useState<boolean>(false);
+  const endedRef = useRef<boolean>(false);
+
+  /**
+   * Đối phương cúp / hệ thống đóng cuộc gọi. Có 3 nguồn báo, nguồn nào tới trước thì xử lý:
+   * socket `video_call.ended`, trang gọi trong WebView báo CALL_ENDED (GetStream call.ended), và hỏi lại BE.
+   * Trước đây chỉ nghe socket: socket lỡ sự kiện thì đồng hồ vẫn chạy, còn trang web trong WebView
+   * tự chuyển về '/' → khách thấy trang đăng nhập web ngay trong màn gọi.
+   */
+  const handleRemoteEnded = useCallback(() => {
+    if (endedRef.current) return;
+    endedRef.current = true;
+    setCallEnded(true);
+    Alert.alert('Cuộc gọi kết thúc', 'Cuộc gọi video đã kết thúc.', [
+      { text: 'Đóng', onPress: () => navigation.goBack() },
+    ]);
+  }, [navigation]);
 
   // 1. Fetch / Join call session if not passed in params.
   // KHÔNG đưa token đăng nhập của app sang trang web trong WebView: web chỉ cần phiên gọi (#session).
@@ -100,25 +118,23 @@ export const VideoCallScreen: React.FC<VideoCallScreenProps> = ({
 
   // 2. Call Duration Timer
   useEffect(() => {
-    if (loading || errorMsg) return;
+    if (loading || errorMsg || callEnded) return;
     const interval = setInterval(() => {
       setDurationSeconds((prev) => prev + 1);
     }, 1000);
     return () => clearInterval(interval);
-  }, [loading, errorMsg]);
+  }, [loading, errorMsg, callEnded]);
 
   // 3. Socket event listeners for this call (ended, moved)
   useEffect(() => {
     const unsubEnded = socketService.onEnded((data) => {
-      if (data.callId === callId) {
-        Alert.alert('Cuộc gọi kết thúc', 'Bên đối phương đã kết thúc cuộc gọi.', [
-          { text: 'Đóng', onPress: () => navigation.goBack() },
-        ]);
-      }
+      if (data.callId === callId) handleRemoteEnded();
     });
 
     const unsubMoved = socketService.onMoved((data) => {
-      if (data.callId === callId) {
+      if (data.callId === callId && !endedRef.current) {
+        endedRef.current = true;
+        setCallEnded(true);
         Alert.alert('Chuyển thiết bị', 'Cuộc gọi đã được chuyển sang thiết bị khác của bạn.', [
           { text: 'Đóng', onPress: () => navigation.goBack() },
         ]);
@@ -129,10 +145,28 @@ export const VideoCallScreen: React.FC<VideoCallScreenProps> = ({
       unsubEnded();
       unsubMoved();
     };
-  }, [callId, navigation]);
+  }, [callId, navigation, handleRemoteEnded]);
+
+  // 3b. Dự phòng khi socket lỡ sự kiện: 10 giây hỏi BE một lần cuộc gọi của đơn còn sống không.
+  useEffect(() => {
+    const oid = orderId || session?.call?.orderId;
+    if (!oid || loading || errorMsg || callEnded) return;
+    const timer = setInterval(async () => {
+      try {
+        const res = await videoCallService.getActive(oid);
+        if (!res.call || res.call.id !== callId) handleRemoteEnded();
+      } catch {
+        // Lỗi mạng tạm thời: bỏ qua, lần sau hỏi lại.
+      }
+    }, 10000);
+    return () => clearInterval(timer);
+  }, [orderId, session, callId, loading, errorMsg, callEnded, handleRemoteEnded]);
 
   // 4. Handle End Call
   const handleEndCall = async () => {
+    // Mình chủ động cúp: đánh dấu trước để các nguồn báo "đã kết thúc" sau đó không bật thêm hộp thoại.
+    endedRef.current = true;
+    setCallEnded(true);
     try {
       webViewRef.current?.injectJavaScript(`
         if (typeof window !== 'undefined' && window.lancareEndCall) {
@@ -278,11 +312,29 @@ export const VideoCallScreen: React.FC<VideoCallScreenProps> = ({
           androidLayerType="hardware"
           userAgent="Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Mobile Safari/537.36"
           originWhitelist={['*']}
+          // Trang gọi chỉ được ở /calls/...: trang web tự chuyển đi chỗ khác ('/', '/auth/login') nghĩa là
+          // cuộc gọi đã kết thúc phía web → chặn lại (không hiện trang đăng nhập web) và đóng màn gọi.
+          onShouldStartLoadWithRequest={(req) => {
+            if (req.isTopFrame === false) return true;
+            const url = req.url || '';
+            if (!url.startsWith(FE_WEB_URL) || url.startsWith(`${FE_WEB_URL}/calls/`)) return true;
+            handleRemoteEnded();
+            return false;
+          }}
+          // Next.js chuyển trang phía client (pushState) không qua onShouldStartLoadWithRequest → bắt ở đây.
+          onNavigationStateChange={(nav) => {
+            const url = nav.url || '';
+            if (url.startsWith(FE_WEB_URL) && !url.startsWith(`${FE_WEB_URL}/calls/`)) {
+              handleRemoteEnded();
+            }
+          }}
           onMessage={(event) => {
             try {
               const data = JSON.parse(event.nativeEvent.data);
               console.log('[WebView Msg]', data);
-              if (data.type === 'LOCAL_MEDIA_STATE') {
+              if (data.type === 'CALL_ENDED') {
+                handleRemoteEnded();
+              } else if (data.type === 'LOCAL_MEDIA_STATE') {
                 setIsVideoOff(!data.isCamOn);
                 setIsMuted(!data.isMicOn);
               } else if (data.type === 'NO_MEDIA_DEVICES') {
