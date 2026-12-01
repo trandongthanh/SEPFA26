@@ -269,9 +269,14 @@ export default function AdminDisbursementsPage() {
       render: (_, record) =>
         record.bank ? (
           <div className="text-xs leading-snug">
-            <div className="font-semibold text-[#1E1B2E] flex items-center gap-1">
+            <div className="font-semibold text-[#1E1B2E] flex items-center gap-1 flex-wrap">
               <BankOutlined className="text-[#6027D2]" />
               <span>{record.bank.bankName}</span>
+              {record.qrImageUrl && (
+                <Tag color="purple" className="!m-0 !text-[10px] !leading-tight !px-1.5">
+                  VietQR
+                </Tag>
+              )}
             </div>
             <div className="font-mono text-[#4B4764]">{record.bank.bankAccount}</div>
             <div className="text-[11px] text-[#6E6A8A] uppercase">
@@ -538,15 +543,31 @@ export default function AdminDisbursementsPage() {
                 </span>
               </div>
               {selectedItem.bank && (
-                <div className="flex justify-between">
-                  <span className="text-[#6E6A8A]">Tài khoản nhận:</span>
-                  <span className="font-semibold text-[#1E1B2E]">
+                <div className="flex justify-between gap-2">
+                  <span className="text-[#6E6A8A] shrink-0">Tài khoản nhận:</span>
+                  <span className="font-semibold text-[#1E1B2E] text-right">
                     {selectedItem.bank.bankName} · {selectedItem.bank.bankAccount} (
                     {selectedItem.bank.bankHolder})
                   </span>
                 </div>
               )}
             </div>
+
+            {selectedItem.qrImageUrl && (
+              <div className="p-3.5 rounded-xl bg-white border border-[#DDD6FE] flex flex-col items-center text-center gap-2">
+                <div className="text-xs font-semibold text-[#6027D2]">
+                  Quét mã VietQR để chuyển khoản nhanh
+                </div>
+                <img
+                  src={selectedItem.qrImageUrl}
+                  alt="Mã VietQR chuyển khoản lệnh chi"
+                  className="w-56 max-w-full rounded-lg border border-gray-100"
+                />
+                <div className="text-[11px] text-[#6E6A8A]">
+                  Đã điền sẵn số tài khoản, số tiền và nội dung chuyển khoản. Sau khi chuyển xong, nhập mã giao dịch bên dưới.
+                </div>
+              </div>
+            )}
 
             <Form form={form} layout="vertical">
               <Form.Item

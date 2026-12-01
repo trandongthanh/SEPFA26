@@ -297,6 +297,8 @@ export interface DisbursementItem {
     bankHolder: string;
     bankBin: string | null;
   } | null;
+  // Ảnh VietQR để admin quét chuyển khoản (chỉ có khi PENDING và có bankBin).
+  qrImageUrl?: string | null;
   transferCode: string | null;
   paidAt: string | null;
   note: string | null;

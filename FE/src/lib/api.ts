@@ -209,6 +209,10 @@ const FE_ERROR_CODE_MAP: Record<string, string> = {
   CLOUDINARY_NOT_CONFIGURED: 'Dịch vụ lưu trữ hình ảnh đang bảo trì. Vui lòng thử lại sau.',
   EKYC_AI_SERVICE_UNAVAILABLE: 'Dịch vụ nhận diện tự động đang tạm bảo trì. Vui lòng thử lại sau.',
   EKYC_AI_SERVICE_TIMEOUT: 'Hệ thống nhận diện đang xử lý lâu hơn bình thường. Vui lòng thử lại sau giây lát.',
+  SHIPPING_RATE_NOT_CONFIGURED: 'Hệ thống chưa cấu hình bảng phí lấy cây. Vui lòng thử lại sau hoặc liên hệ quản trị viên.',
+  PICKUP_TOO_FAR: 'Địa chỉ lấy cây vượt quá phạm vi khoảng cách hỗ trợ.',
+  SHIPPING_RATE_NO_ACTIVE_TIER: 'Bảng phí phải có ít nhất một bậc đang bật.',
+  SHIPPING_RATE_MUST_START_AT_ZERO: 'Bậc đầu tiên đang bật phải bắt đầu từ 0 km.',
 };
 
 function sanitizeFeErrorMessage(raw: unknown): string {

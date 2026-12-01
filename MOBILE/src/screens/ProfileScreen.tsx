@@ -16,6 +16,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { LocationPickerModal } from '../components/LocationPickerModal';
+import { BankPickerModal } from '../components/BankPickerModal';
 import { customerService } from '../services/customerService';
 import { CustomerProfileResponse, UpdateCustomerProfilePayload, VerificationStatus } from '../types/customer';
 import { storage } from '../utils/storage';
@@ -95,8 +96,10 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ navigation }) => {
   const [gpsLat, setGpsLat] = useState<string>('');
   const [gpsLng, setGpsLng] = useState<string>('');
   const [bankName, setBankName] = useState<string>('');
+  const [bankBin, setBankBin] = useState<string>('');
   const [bankAccount, setBankAccount] = useState<string>('');
   const [bankHolder, setBankHolder] = useState<string>('');
+  const [isBankPickerVisible, setIsBankPickerVisible] = useState<boolean>(false);
 
   const [sessionExpired, setSessionExpired] = useState<boolean>(false);
   const [refreshing, setRefreshing] = useState<boolean>(false);
@@ -138,6 +141,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ navigation }) => {
       setGpsLat(res.gpsLat ? String(res.gpsLat) : '');
       setGpsLng(res.gpsLng ? String(res.gpsLng) : '');
       setBankName(res.bankName || '');
+      setBankBin(res.bankBin || '');
       setBankAccount(res.bankAccount || '');
       setBankHolder(res.bankHolder || '');
     } catch (err: any) {
@@ -175,6 +179,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ navigation }) => {
       setGpsLat(profile.gpsLat ? String(profile.gpsLat) : '');
       setGpsLng(profile.gpsLng ? String(profile.gpsLng) : '');
       setBankName(profile.bankName || '');
+      setBankBin(profile.bankBin || '');
       setBankAccount(profile.bankAccount || '');
       setBankHolder(profile.bankHolder || '');
     }
@@ -220,6 +225,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ navigation }) => {
       if (bankName.trim()) payload.bankName = bankName.trim();
       if (bankAccount.trim()) payload.bankAccount = bankAccount.trim();
       if (bankHolder.trim()) payload.bankHolder = bankHolder.trim().toUpperCase();
+      if (bankBin.trim()) payload.bankBin = bankBin.trim();
 
       const updatedProfile = await customerService.updateMyProfile(payload);
       setProfile(updatedProfile);
@@ -750,12 +756,19 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ navigation }) => {
 
                 <View style={styles.inputGroup}>
                   <Text style={styles.inputSubLabel}>Tên ngân hàng:</Text>
-                  <TextInput
-                    style={styles.textInput}
-                    placeholder="Ví dụ: Vietcombank, MB Bank, Techcombank..."
-                    value={bankName}
-                    onChangeText={setBankName}
-                  />
+                  <TouchableOpacity
+                    activeOpacity={0.8}
+                    onPress={() => setIsBankPickerVisible(true)}
+                    style={[styles.textInput, { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }]}
+                  >
+                    <Text
+                      style={{ flex: 1, fontSize: 14, color: bankName ? '#1F2937' : '#9CA3AF' }}
+                      numberOfLines={1}
+                    >
+                      {bankName ? `${bankName}${bankBin ? ` (${bankBin})` : ''}` : 'Chạm để chọn ngân hàng (VietQR)...'}
+                    </Text>
+                    <Ionicons name="chevron-down" size={18} color="#6B7280" />
+                  </TouchableOpacity>
                 </View>
 
                 <View style={styles.inputGroup}>
@@ -935,6 +948,17 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ navigation }) => {
           </View>
         </View>
       </Modal>
+
+      {/* Bank Picker Modal (GET /banks — VietQR) */}
+      <BankPickerModal
+        visible={isBankPickerVisible}
+        selectedBin={bankBin}
+        onClose={() => setIsBankPickerVisible(false)}
+        onSelect={(bank) => {
+          setBankName(bank.shortName);
+          setBankBin(bank.bin);
+        }}
+      />
 
       {/* Goong Maps Interactive Picker Modal */}
       <LocationPickerModal

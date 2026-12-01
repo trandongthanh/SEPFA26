@@ -19,6 +19,7 @@ export interface CustomerProfileResponse {
   bankName?: string | null;
   bankAccount?: string | null;
   bankHolder?: string | null;
+  bankBin?: string | null;
 }
 
 // Đúng các field UpsertCustomerProfileDto nhận — gửi field lạ BE trả 400 (forbidNonWhitelisted).
