@@ -13,6 +13,7 @@ import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import { randomUUID, timingSafeEqual } from 'crypto';
 import { DataSource, EntityManager, Repository } from 'typeorm';
+import { buildVietQrUrl } from '../common/bank-info';
 import { CustomerProfile } from '../customers/entities/customer-profile.entity';
 import { formatVnd } from '../notifications/notification.constants';
 import { NotificationsService } from '../notifications/notifications.service';
@@ -195,10 +196,13 @@ export class PaymentsService {
     const bin = this.config.get<string>('BANK_BIN')!;
     const accountNumber = this.config.get<string>('BANK_ACCOUNT_NUMBER')!;
     const accountName = this.config.get<string>('BANK_ACCOUNT_NAME')!;
-    const qrImageUrl =
-      `https://img.vietqr.io/image/${bin}-${accountNumber}-compact2.png` +
-      `?amount=${amount}&addInfo=${transferContent}` +
-      `&accountName=${encodeURIComponent(accountName)}`;
+    const qrImageUrl = buildVietQrUrl({
+      bin,
+      account: accountNumber,
+      amount,
+      addInfo: transferContent,
+      accountName,
+    });
 
     return {
       qrImageUrl,

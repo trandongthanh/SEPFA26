@@ -539,9 +539,19 @@ describe('Payout: settlement trong chi tiết đơn + admin trả tiền vườn
       bankBin: '970436',
     };
     // Danh sách gợi ý theo hồ sơ khách hiện tại dù lệnh chi chưa có bản chụp.
+    const withBank = (await listDisbursements(admin.auth).expect(200)).body
+      .data as Record<string, any>[];
+    expect(withBank[0].bank).toEqual(customerBank);
+    // Hồ sơ có BIN → admin có ảnh VietQR đúng TK khách, số tiền, nội dung "<mã đơn> HOAN TIEN".
+    expect(withBank[0].qrImageUrl).toBe(
+      'https://img.vietqr.io/image/970436-9876543210-compact2.png' +
+        `?amount=212000&addInfo=${encodeURIComponent(`${c.order.orderCode} HOAN TIEN`)}` +
+        '&accountName=NGUYEN%20VAN%20MINH',
+    );
+    // Lệnh của vườn: tài khoản không có BIN → không vẽ QR.
     expect(
-      (await listDisbursements(admin.auth).expect(200)).body.data[0].bank,
-    ).toEqual(customerBank);
+      withBank.find((item) => item.type === 'PAYOUT')!.qrImageUrl,
+    ).toBeNull();
 
     const paid = await markPaid(refund.id, admin.auth, {
       transferCode: 'FT-KH-1',
@@ -552,6 +562,7 @@ describe('Payout: settlement trong chi tiết đơn + admin trả tiền vườn
       status: 'PAID',
       transferCode: 'FT-KH-1',
       bank: customerBank,
+      qrImageUrl: null,
     });
     const [saved] = (await ctx.dataSource.query(
       `SELECT bank_name, bank_account, bank_holder, bank_bin FROM disbursements WHERE id = $1`,
@@ -608,6 +619,16 @@ describe('Payout: settlement trong chi tiết đơn + admin trả tiền vườn
     await profile('put', { bankAccount: '1'.repeat(51) }).expect(400);
     await profile('put', { bankHolder: 123 }).expect(400);
     await profile('put', { bankBin: '97042' }).expect(400);
+    // BIN đủ 6 số nhưng không thuộc danh sách GET /banks → 400, hồ sơ không đổi.
+    const unknownBin = await profile('put', {
+      bankName: 'Ngân hàng lạ',
+      bankAccount: '5555555555',
+      bankHolder: 'NGUYEN VAN MINH',
+      bankBin: '999999',
+    }).expect(400);
+    expect(unknownBin.body.message).toContain(
+      'bankBin không thuộc danh sách ngân hàng',
+    );
 
     const forAdmin = await request(http)
       .get(`${API}/customers/admin/${customer.profileId}`)

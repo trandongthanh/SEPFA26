@@ -20,7 +20,8 @@ import { CareReportsModule } from './care-reports/care-reports.module';
 import { UploadsModule } from './uploads/uploads.module';
 import { EkycModule } from './ekyc/ekyc.module';
 import { NotificationsModule } from './notifications/notifications.module';
-
+import { BanksModule } from './banks/banks.module';
+// thêm vào cuối mảng imports:
 @Module({
   imports: [
     ConfigModule.forRoot({
@@ -56,6 +57,7 @@ import { NotificationsModule } from './notifications/notifications.module';
     CareReportsModule,
     UploadsModule,
     EkycModule,
+    BanksModule,
   ],
   providers: [
     // Thứ tự guard = thứ tự khai báo: rate limit chạy TRƯỚC xác thực.

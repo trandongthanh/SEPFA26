@@ -1,6 +1,7 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
 import {
+  IsIn,
   IsNumber,
   IsOptional,
   IsString,
@@ -10,6 +11,7 @@ import {
   Min,
   MinLength,
 } from 'class-validator';
+import { BANK_BINS } from '../../common/banks';
 import { VN_PHONE_REGEX } from '../../common/identity';
 import { toTrimmed } from '../../common/transforms';
 
@@ -97,10 +99,17 @@ export class UpsertCustomerProfileDto {
   bankHolder?: string;
 
   // Mã BIN 6 số (không bắt buộc), chỉ gửi kèm bộ 3 trường trên; bộ 3 gửi không kèm BIN thì BIN về null.
-  @ApiPropertyOptional({ example: '970422' })
+  @ApiPropertyOptional({
+    example: '970422',
+    description:
+      'Mã BIN 6 số, phải thuộc danh sách GET /banks (trường bin); rỗng = không có BIN.',
+  })
   @IsOptional()
   @Transform(toTrimmed)
   @IsString()
   @Matches(/^(\d{6})?$/, { message: 'bankBin phải gồm 6 chữ số' })
+  @IsIn(['', ...BANK_BINS], {
+    message: 'bankBin không thuộc danh sách ngân hàng',
+  })
   bankBin?: string;
 }

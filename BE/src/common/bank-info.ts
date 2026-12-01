@@ -61,3 +61,24 @@ export function applyBankPatch(target: BankFields, patch: BankPatch): void {
   target.bankHolder = patch.bankHolder!;
   target.bankBin = patch.bankBin || null;
 }
+
+export interface VietQrInput {
+  bin: string;
+  account: string;
+  amount: string;
+  addInfo: string;
+  accountName: string;
+}
+
+/**
+ * URL ảnh VietQR (mẫu compact2) — hàm thuần, không gọi mạng; app quét là ra sẵn số tiền + nội dung.
+ * addInfo và accountName encode (dấu cách, tiếng Việt); nội dung chỉ gồm chữ/số thì giữ nguyên.
+ */
+export function buildVietQrUrl(input: VietQrInput): string {
+  const { bin, account, amount, addInfo, accountName } = input;
+  return (
+    `https://img.vietqr.io/image/${bin}-${account}-compact2.png` +
+    `?amount=${amount}&addInfo=${encodeURIComponent(addInfo)}` +
+    `&accountName=${encodeURIComponent(accountName)}`
+  );
+}

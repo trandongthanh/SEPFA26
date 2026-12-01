@@ -47,6 +47,8 @@ export class AdminDisbursementsController {
   @ApiOperation({
     summary:
       'Admin xem danh sách lệnh chi (tiền phải chuyển cho vườn hoặc hoàn cho khách, xem field recipient), lệnh tới hạn sớm nhất lên đầu',
+    description:
+      'Mỗi lệnh có qrImageUrl: ảnh VietQR (số tiền + nội dung "<mã đơn> <NHÃN>" hoặc "LANCARE <NHÃN>") để admin quét chuyển khoản. Null khi lệnh đã PAID, chưa có tài khoản nhận hoặc thiếu bankBin.',
   })
   @ApiResponse({
     status: 400,
@@ -101,6 +103,8 @@ export class AdminDisbursementsController {
   @ApiOperation({
     summary:
       'Admin xác nhận đã chuyển khoản cho vườn hoặc cho khách (bấm "Đã chuyển")',
+    description:
+      'Trả lệnh chi cùng hình dạng với danh sách; lệnh đã PAID nên qrImageUrl = null.',
   })
   @ApiResponse({
     status: 400,

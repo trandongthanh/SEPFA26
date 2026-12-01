@@ -35,7 +35,7 @@ export class CustomersController {
   @ApiResponse({
     status: 400,
     description:
-      'BANK_INFO_INCOMPLETE (gửi thiếu 1 trong 3 trường ngân hàng hoặc bankBin một mình) | BANK_INFO_CANNOT_BE_CLEARED (gửi rỗng/null để xoá)',
+      'BANK_INFO_INCOMPLETE (gửi thiếu 1 trong 3 trường ngân hàng hoặc bankBin một mình) | BANK_INFO_CANNOT_BE_CLEARED (gửi rỗng/null để xoá) | bankBin không thuộc danh sách GET /banks',
   })
   updateMyProfile(
     @CurrentUser() user: CurrentUserData,
