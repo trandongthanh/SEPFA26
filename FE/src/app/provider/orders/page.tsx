@@ -1058,13 +1058,13 @@ function OrdersPageContent() {
   if (!mounted || !isAuthenticated) return null;
 
   return (
-    <div className="flex h-screen w-screen overflow-hidden bg-[#F6F4FC] font-sans">
+    <div className="flex h-[100dvh] w-full overflow-hidden bg-[#F6F4FC] font-sans">
       <ProviderSidebar profile={profile} />
 
-      <div className="flex-1 h-screen flex flex-col min-w-0 overflow-hidden">
+      <div className="flex-1 h-full flex flex-col min-w-0 overflow-hidden">
         <ProviderHeader profile={profile} />
 
-        <main className="flex-1 p-6 overflow-y-auto">
+        <main className="flex-1 p-3.5 sm:p-6 overflow-y-auto overflow-x-hidden">
           {/* Header */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
             <div>
