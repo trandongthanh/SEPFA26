@@ -6,7 +6,7 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, Repository } from 'typeorm';
-import { pickBank } from '../common/bank-info';
+import { buildVietQrUrl, pickBank, type BankInfo } from '../common/bank-info';
 import { CustomerProfile } from '../customers/entities/customer-profile.entity';
 import { formatVnd } from '../notifications/notification.constants';
 import { NotificationsService } from '../notifications/notifications.service';
@@ -14,6 +14,72 @@ import { ProviderProfile } from '../providers/entities/provider-profile.entity';
 import { MarkDisbursementPaidDto } from './dto/mark-disbursement-paid.dto';
 import { QueryDisbursementDto } from './dto/query-disbursement.dto';
 import { Disbursement } from './entities/disbursement.entity';
+
+// Nhãn nội dung chuyển khoản theo loại lệnh chi — không dấu, viết hoa (app ngân hàng hay cắt dấu).
+export const DISBURSEMENT_QR_LABELS: Record<Disbursement['type'], string> = {
+  REFUND: 'HOAN TIEN',
+  UNMATCHED_REFUND: 'HOAN TIEN',
+  OVERPAY_RETURN: 'TRA TIEN DU',
+  COMPENSATION: 'DEN BU',
+  PAYOUT: 'TIEN CONG',
+  SECURITY_RETURN: 'TRA BAO DAM',
+  DECLARED_RETURN: 'TRA BAO DAM KHAI GIA',
+  DECLARED_FORFEIT: 'BAO DAM KHAI GIA',
+};
+
+/** Nội dung chuyển khoản: "<mã đơn> <NHÃN>"; lệnh không gắn đơn thì "LANCARE <NHÃN>". */
+export function disbursementAddInfo(
+  type: Disbursement['type'],
+  orderCode: string | null,
+): string {
+  return `${orderCode ?? 'LANCARE'} ${DISBURSEMENT_QR_LABELS[type]}`;
+}
+
+/**
+ * BIN dùng để vẽ QR cho tài khoản `bank` mà view đang trả.
+ * - bank có BIN → dùng luôn.
+ * - bank là BẢN CHỤP của lệnh mà thiếu BIN → mượn BIN hồ sơ CHỈ KHI hồ sơ cùng số tài khoản
+ *   (người nhận đã đổi sang ngân hàng khác thì BIN mới ghép với số tài khoản cũ là chuyển nhầm).
+ * - bank lấy từ hồ sơ mà thiếu BIN, hoặc không mượn được → null (không vẽ QR).
+ */
+export function resolveQrBin(
+  bank: BankInfo | null,
+  fromSnapshot: boolean,
+  profile: { bankAccount: string | null; bankBin: string | null } | null,
+): string | null {
+  if (!bank) return null;
+  if (bank.bankBin) return bank.bankBin;
+  if (
+    fromSnapshot &&
+    profile?.bankBin &&
+    profile.bankAccount === bank.bankAccount
+  ) {
+    return profile.bankBin;
+  }
+  return null;
+}
+
+/** URL ảnh VietQR cho admin quét — chỉ lệnh PENDING; PAID hoặc không xác định được BIN → null. */
+export function disbursementQrUrl(input: {
+  status: Disbursement['status'];
+  type: Disbursement['type'];
+  amount: string;
+  orderCode: string | null;
+  bank: BankInfo | null;
+  fromSnapshot: boolean;
+  profile: { bankAccount: string | null; bankBin: string | null } | null;
+}): string | null {
+  if (input.status !== 'PENDING' || !input.bank) return null;
+  const bin = resolveQrBin(input.bank, input.fromSnapshot, input.profile);
+  if (!bin) return null;
+  return buildVietQrUrl({
+    bin,
+    account: input.bank.bankAccount,
+    amount: input.amount,
+    addInfo: disbursementAddInfo(input.type, input.orderCode),
+    accountName: input.bank.bankHolder,
+  });
+}
 
 /**
  * Lệnh chi cho admin: xem danh sách và bấm "Đã chuyển" sau khi chuyển khoản tay.
@@ -163,11 +229,14 @@ export class DisbursementsService {
     const toProvider = row.providerId !== null;
     // Hồ sơ hiện tại của người nhận — gợi ý tài khoản khi lệnh chi chưa có bản chụp.
     const profile = toCustomer ? row.customer : row.provider;
+    const snapshot = pickBank(row);
+    const bank = snapshot ?? (profile ? pickBank(profile) : null);
+    const orderCode = row.serviceOrder?.orderCode ?? null;
     return {
       id: row.id,
       // Null với UNMATCHED_REFUND của tiền không khớp đơn nào.
       orderId: row.serviceOrderId,
-      orderCode: row.serviceOrder?.orderCode ?? null,
+      orderCode,
       // OTHER = không gắn khách/vườn (UNMATCHED_REFUND, admin nhập tài khoản đích).
       recipient: toCustomer
         ? ('CUSTOMER' as const)
@@ -188,7 +257,17 @@ export class DisbursementsService {
       eligibleAt: row.eligibleAt,
       isEligible: row.eligibleAt.getTime() <= now.getTime(),
       status: row.status,
-      bank: pickBank(row) ?? (profile ? pickBank(profile) : null),
+      bank,
+      // Ảnh VietQR để admin quét chuyển khoản (đúng tài khoản `bank` ở trên); PAID/thiếu BIN → null.
+      qrImageUrl: disbursementQrUrl({
+        status: row.status,
+        type: row.type,
+        amount: row.amount,
+        orderCode,
+        bank,
+        fromSnapshot: snapshot !== null,
+        profile: profile ?? null,
+      }),
       transferCode: row.transferCode,
       paidAt: row.paidAt,
       note: row.note,

@@ -1,5 +1,9 @@
 import type { DataSource, Repository } from 'typeorm';
-import { DisbursementsService } from './disbursements.service';
+import {
+  DisbursementsService,
+  disbursementAddInfo,
+  resolveQrBin,
+} from './disbursements.service';
 import type { Disbursement } from './entities/disbursement.entity';
 
 /** Ảnh biên lai lúc admin bấm "Đã chuyển": ghi vào lệnh chi và trả trong view. */
@@ -76,5 +80,167 @@ describe('DisbursementsService.markPaid — ảnh biên lai', () => {
       expect.objectContaining({ status: 'PAID', receiptUrl: null }),
     );
     expect(view.receiptUrl).toBeNull();
+  });
+});
+
+/** qrImageUrl trong view admin: ảnh VietQR đúng tài khoản `bank` mà view đang trả. */
+describe('DisbursementsService.list — qrImageUrl', () => {
+  let rows: Record<string, unknown>[];
+  // Query builder giả: mọi hàm nối chuỗi trả lại chính nó, getManyAndCount trả `rows`.
+  const qb: Record<string, jest.Mock> = {};
+  for (const name of [
+    'leftJoinAndSelect',
+    'orderBy',
+    'addOrderBy',
+    'skip',
+    'take',
+    'where',
+  ]) {
+    qb[name] = jest.fn().mockReturnValue(qb);
+  }
+  qb.getManyAndCount = jest.fn(() => Promise.resolve([rows, rows.length]));
+  const disbursementRepo = {
+    createQueryBuilder: jest.fn().mockReturnValue(qb),
+  };
+  const service = new DisbursementsService(
+    disbursementRepo as unknown as Repository<Disbursement>,
+    {} as DataSource,
+  );
+
+  // Lệnh hoàn tiền của khách cho đơn LCH2611ABC123, bản chụp đủ TK + BIN.
+  const base = (): Record<string, unknown> => ({
+    id: 'disb-1',
+    serviceOrderId: 'order-1',
+    serviceOrder: { orderCode: 'LCH2611ABC123' },
+    customerId: 'cust-1',
+    providerId: null,
+    customer: {
+      account: { fullName: 'Nguyễn Thị Lan' },
+      bankName: 'MBBank',
+      bankAccount: '0901234567',
+      bankHolder: 'NGUYEN THI LAN',
+      bankBin: '970422',
+    },
+    provider: null,
+    sourceTransactionId: null,
+    type: 'REFUND',
+    amount: '530000',
+    eligibleAt: new Date('2026-11-25T07:05:00.000Z'),
+    status: 'PENDING',
+    bankName: 'MBBank',
+    bankAccount: '0901234567',
+    bankHolder: 'NGUYEN THI LAN',
+    bankBin: '970422',
+    transferCode: null,
+    paidAt: null,
+    note: null,
+    receiptUrl: null,
+  });
+
+  const viewOf = async (row: Record<string, unknown>) => {
+    rows = [row];
+    const result = await service.list({});
+    return result.data[0];
+  };
+
+  it('bản chụp có BIN → QR theo bản chụp, nội dung "<mã đơn> HOAN TIEN"', async () => {
+    const view = await viewOf(base());
+    expect(view.qrImageUrl).toBe(
+      'https://img.vietqr.io/image/970422-0901234567-compact2.png' +
+        '?amount=530000&addInfo=LCH2611ABC123%20HOAN%20TIEN' +
+        '&accountName=NGUYEN%20THI%20LAN',
+    );
+  });
+
+  it('bản chụp thiếu BIN + hồ sơ cùng số TK → mượn BIN hồ sơ', async () => {
+    const view = await viewOf({ ...base(), bankBin: null });
+    expect(view.qrImageUrl).toContain('/image/970422-0901234567-compact2.png');
+  });
+
+  it('bản chụp thiếu BIN + hồ sơ đã đổi số TK → null (không ghép BIN mới với TK cũ)', async () => {
+    const row = base();
+    row.bankBin = null;
+    row.customer = {
+      ...(row.customer as object),
+      bankName: 'Vietcombank',
+      bankAccount: '1012345678',
+      bankBin: '970436',
+    };
+    const view = await viewOf(row);
+    expect(view.bank).toMatchObject({ bankAccount: '0901234567' });
+    expect(view.qrImageUrl).toBeNull();
+  });
+
+  it('chưa có bản chụp → QR theo hồ sơ; hồ sơ thiếu BIN → null', async () => {
+    const noSnapshot: Record<string, unknown> = {
+      ...base(),
+      bankName: null,
+      bankAccount: null,
+      bankHolder: null,
+      bankBin: null,
+    };
+    const withBin = await viewOf(noSnapshot);
+    expect(withBin.qrImageUrl).toContain('/image/970422-0901234567-');
+
+    const view = await viewOf({
+      ...noSnapshot,
+      customer: { ...(noSnapshot.customer as object), bankBin: null },
+    });
+    expect(view.bank).toMatchObject({ bankAccount: '0901234567' });
+    expect(view.qrImageUrl).toBeNull();
+  });
+
+  it('lệnh PAID → null', async () => {
+    const view = await viewOf({ ...base(), status: 'PAID' });
+    expect(view.qrImageUrl).toBeNull();
+  });
+
+  it('lệnh không gắn đơn (UNMATCHED_REFUND) → "LANCARE HOAN TIEN"', async () => {
+    const view = await viewOf({
+      ...base(),
+      type: 'UNMATCHED_REFUND',
+      serviceOrderId: null,
+      serviceOrder: null,
+    });
+    expect(view.qrImageUrl).toContain('addInfo=LANCARE%20HOAN%20TIEN&');
+  });
+});
+
+describe('disbursementAddInfo — nhãn theo loại lệnh chi', () => {
+  it.each([
+    ['PAYOUT', 'LCH2611ABC123 TIEN CONG'],
+    ['OVERPAY_RETURN', 'LCH2611ABC123 TRA TIEN DU'],
+    ['COMPENSATION', 'LCH2611ABC123 DEN BU'],
+    ['SECURITY_RETURN', 'LCH2611ABC123 TRA BAO DAM'],
+    ['DECLARED_RETURN', 'LCH2611ABC123 TRA BAO DAM KHAI GIA'],
+    ['DECLARED_FORFEIT', 'LCH2611ABC123 BAO DAM KHAI GIA'],
+  ] as const)('%s → %s', (type, expected) => {
+    expect(disbursementAddInfo(type, 'LCH2611ABC123')).toBe(expected);
+  });
+
+  it('không gắn đơn → tiền tố LANCARE', () => {
+    expect(disbursementAddInfo('REFUND', null)).toBe('LANCARE HOAN TIEN');
+  });
+});
+
+describe('resolveQrBin', () => {
+  const bank = {
+    bankName: 'MBBank',
+    bankAccount: '0901234567',
+    bankHolder: 'NGUYEN THI LAN',
+    bankBin: null,
+  };
+
+  it('tài khoản lấy từ hồ sơ (không phải bản chụp) thiếu BIN → không mượn', () => {
+    expect(
+      resolveQrBin(bank, false, {
+        bankAccount: '0901234567',
+        bankBin: '970422',
+      }),
+    ).toBeNull();
+  });
+
+  it('không có tài khoản → null', () => {
+    expect(resolveQrBin(null, true, null)).toBeNull();
   });
 });

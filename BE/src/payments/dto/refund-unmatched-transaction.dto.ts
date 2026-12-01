@@ -1,12 +1,14 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
 import {
+  IsIn,
   IsOptional,
   IsString,
   IsUUID,
   Matches,
   MaxLength,
 } from 'class-validator';
+import { BANK_BINS } from '../../common/banks';
 import { toTrimmed } from '../../common/transforms';
 
 /**
@@ -47,11 +49,18 @@ export class RefundUnmatchedTransactionDto {
   @MaxLength(100)
   bankHolder?: string;
 
-  @ApiPropertyOptional({ example: '970422' })
+  @ApiPropertyOptional({
+    example: '970422',
+    description:
+      'Mã BIN 6 số, phải thuộc danh sách GET /banks (trường bin); rỗng = không có BIN.',
+  })
   @IsOptional()
   @Transform(toTrimmed)
   @IsString()
   @Matches(/^(\d{6})?$/, { message: 'bankBin phải gồm 6 chữ số' })
+  @IsIn(['', ...BANK_BINS], {
+    message: 'bankBin không thuộc danh sách ngân hàng',
+  })
   bankBin?: string;
 
   @ApiPropertyOptional({

@@ -1,6 +1,7 @@
 import { BadRequestException } from '@nestjs/common';
 import {
   applyBankPatch,
+  buildVietQrUrl,
   hasBankInfo,
   pickBank,
   type BankFields,
@@ -93,5 +94,37 @@ describe('applyBankPatch — cho sửa, cấm xoá', () => {
     const target = saved();
     expectCode(() => applyBankPatch(target, patch), 'BANK_INFO_INCOMPLETE');
     expect(target).toEqual(saved());
+  });
+});
+
+describe('buildVietQrUrl', () => {
+  it('nội dung chỉ chữ/số → URL giữ nguyên như cũ (QR tiền đơn)', () => {
+    expect(
+      buildVietQrUrl({
+        bin: '970422',
+        account: '0123456789',
+        amount: '484000',
+        addInfo: 'LCH2611ABC123',
+        accountName: 'LANCARE HUB',
+      }),
+    ).toBe(
+      'https://img.vietqr.io/image/970422-0123456789-compact2.png' +
+        '?amount=484000&addInfo=LCH2611ABC123&accountName=LANCARE%20HUB',
+    );
+  });
+
+  it('encode dấu cách và tiếng Việt ở addInfo + accountName', () => {
+    const url = buildVietQrUrl({
+      bin: '970436',
+      account: '0901234567',
+      amount: '530000',
+      addInfo: 'LANCARE HOAN TIEN',
+      accountName: 'Nguyễn Thị Lan',
+    });
+    expect(url).toBe(
+      'https://img.vietqr.io/image/970436-0901234567-compact2.png' +
+        '?amount=530000&addInfo=LANCARE%20HOAN%20TIEN' +
+        '&accountName=Nguy%E1%BB%85n%20Th%E1%BB%8B%20Lan',
+    );
   });
 });
