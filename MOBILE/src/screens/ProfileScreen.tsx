@@ -20,7 +20,7 @@ import { CustomerProfileResponse, UpdateCustomerProfilePayload, VerificationStat
 import { storage } from '../utils/storage';
 import { GoogleSignin } from '../utils/googleAuth';
 import { socketService } from '../services/socketService';
-import { logoutFromServer } from '../services/authService';
+import { changePassword, logoutFromServer } from '../services/authService';
 import { navigationRef } from '../navigation/navigationRef';
 
 // Nhãn trạng thái xác thực — khớp CUSTOMER_STATUS bên trang admin.
@@ -73,6 +73,16 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ navigation }) => {
   const [isGoongMapModalVisible, setIsGoongMapModalVisible] = useState<boolean>(false);
   const [mapAutoFocusSearch, setMapAutoFocusSearch] = useState<boolean>(false);
   const [saving, setSaving] = useState<boolean>(false);
+
+  // Change Password Modal States
+  const [isPasswordModalVisible, setIsPasswordModalVisible] = useState<boolean>(false);
+  const [currentPassword, setCurrentPassword] = useState<string>('');
+  const [newPassword, setNewPassword] = useState<string>('');
+  const [confirmPassword, setConfirmPassword] = useState<string>('');
+  const [showCurrentPwd, setShowCurrentPwd] = useState<boolean>(false);
+  const [showNewPwd, setShowNewPwd] = useState<boolean>(false);
+  const [showConfirmPwd, setShowConfirmPwd] = useState<boolean>(false);
+  const [changingPassword, setChangingPassword] = useState<boolean>(false);
 
   // Form Fields State
   const [phone, setPhone] = useState<string>('');
@@ -275,6 +285,79 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ navigation }) => {
         },
       },
     ]);
+  };
+
+  const handleOpenPasswordModal = () => {
+    setCurrentPassword('');
+    setNewPassword('');
+    setConfirmPassword('');
+    setShowCurrentPwd(false);
+    setShowNewPwd(false);
+    setShowConfirmPwd(false);
+    setIsPasswordModalVisible(true);
+  };
+
+  const handleChangePassword = async () => {
+    if (!currentPassword.trim()) {
+      Alert.alert('Thiếu thông tin', 'Vui lòng nhập mật khẩu hiện tại (hoặc mật khẩu được gửi qua email).');
+      return;
+    }
+    if (newPassword.length < 8 || newPassword.length > 64) {
+      Alert.alert('Mật khẩu chưa hợp lệ', 'Mật khẩu mới cần từ 8 đến 64 ký tự.');
+      return;
+    }
+    if (newPassword === currentPassword) {
+      Alert.alert('Mật khẩu chưa hợp lệ', 'Mật khẩu mới phải khác mật khẩu hiện tại.');
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      Alert.alert('Mật khẩu chưa khớp', 'Nhập lại mật khẩu mới chưa trùng khớp.');
+      return;
+    }
+
+    setChangingPassword(true);
+    try {
+      await changePassword(currentPassword, newPassword);
+      setIsPasswordModalVisible(false);
+
+      socketService.disconnect();
+      try {
+        if (GoogleSignin) {
+          await GoogleSignin.signOut();
+        }
+      } catch (_) {}
+      await storage.clearAll();
+      setProfile(null);
+      setUserName('Khách hàng');
+      setUserEmail('');
+
+      Alert.alert(
+        'Đổi mật khẩu thành công',
+        'Mật khẩu của bạn đã được cập nhật và mọi thiết bị đã bị đăng xuất. Vui lòng đăng nhập lại bằng mật khẩu mới.',
+        [
+          {
+            text: 'Đăng nhập lại',
+            onPress: () => {
+              try {
+                if (navigationRef.isReady()) {
+                  navigationRef.reset({ index: 0, routes: [{ name: 'Login' }] });
+                } else if (navigation?.getParent?.()) {
+                  navigation.getParent().reset({ index: 0, routes: [{ name: 'Login' }] });
+                } else if (navigation?.reset) {
+                  navigation.reset({ index: 0, routes: [{ name: 'Login' }] });
+                }
+              } catch (navErr) {
+                console.warn('Password change navigation error:', navErr);
+              }
+            },
+          },
+        ]
+      );
+    } catch (err: any) {
+      Alert.alert('Không đổi được mật khẩu', err?.message || 'Vui lòng kiểm tra lại mật khẩu hiện tại và thử lại.');
+    } finally {
+      setChangingPassword(false);
+    }
   };
 
   const hasGpsPinned = Boolean(profile?.gpsLat && profile?.gpsLng);
@@ -535,6 +618,28 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ navigation }) => {
               Lấy tự động từ eKYC. LanCare không lưu số CCCD hay ảnh giấy tờ.
             </Text>
           </View>
+
+          {/* Card 4: Bảo mật tài khoản (Đổi mật khẩu) */}
+          <TouchableOpacity
+            style={[styles.cardContainerFull, { marginTop: 12 }]}
+            activeOpacity={0.85}
+            onPress={handleOpenPasswordModal}
+          >
+            <View style={styles.cardHeaderRow}>
+              <View style={styles.cardHeaderLeft}>
+                <View style={styles.headerIconCircle}>
+                  <Ionicons name="lock-closed-outline" size={16} color="#6027D2" />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.cardTitleText}>Đổi mật khẩu</Text>
+                  <Text style={styles.securitySubtext}>
+                    Đổi mật khẩu đăng nhập (hoặc mật khẩu tự tạo gửi qua email khi đăng ký Google)
+                  </Text>
+                </View>
+              </View>
+              <Ionicons name="chevron-forward" size={18} color="#A0AEC0" />
+            </View>
+          </TouchableOpacity>
         </ScrollView>
       )}
 
@@ -694,6 +799,134 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ navigation }) => {
         </View>
       </Modal>
 
+
+      {/* Modal 2: Change Password */}
+      <Modal
+        visible={isPasswordModalVisible}
+        animationType="slide"
+        transparent={true}
+        onRequestClose={() => !changingPassword && setIsPasswordModalVisible(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalContent}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>Đổi mật khẩu</Text>
+              <TouchableOpacity
+                disabled={changingPassword}
+                onPress={() => setIsPasswordModalVisible(false)}
+              >
+                <Ionicons name="close-circle" size={24} color="#A0AEC0" />
+              </TouchableOpacity>
+            </View>
+
+            <ScrollView showsVerticalScrollIndicator={false} style={styles.modalFormScroll}>
+              <View style={styles.passwordNoticeBox}>
+                <Ionicons name="warning-outline" size={18} color="#B45309" style={{ marginTop: 1 }} />
+                <Text style={styles.passwordNoticeText}>
+                  Sau khi đổi mật khẩu, bạn sẽ bị đăng xuất khỏi mọi thiết bị và cần đăng nhập lại bằng mật khẩu mới.
+                </Text>
+              </View>
+
+              <View style={styles.inputGroup}>
+                <Text style={styles.inputLabel}>Mật khẩu hiện tại:</Text>
+                <View style={styles.passwordInputWrap}>
+                  <TextInput
+                    style={styles.passwordInputField}
+                    placeholder="Mật khẩu hiện tại hoặc mật khẩu gửi qua email"
+                    secureTextEntry={!showCurrentPwd}
+                    autoCapitalize="none"
+                    value={currentPassword}
+                    onChangeText={setCurrentPassword}
+                  />
+                  <TouchableOpacity
+                    style={styles.passwordEyeBtn}
+                    onPress={() => setShowCurrentPwd((v) => !v)}
+                  >
+                    <Ionicons
+                      name={showCurrentPwd ? 'eye-off-outline' : 'eye-outline'}
+                      size={20}
+                      color="#64748B"
+                    />
+                  </TouchableOpacity>
+                </View>
+              </View>
+
+              <View style={styles.inputGroup}>
+                <Text style={styles.inputLabel}>Mật khẩu mới (8 – 64 ký tự):</Text>
+                <View style={styles.passwordInputWrap}>
+                  <TextInput
+                    style={styles.passwordInputField}
+                    placeholder="Nhập mật khẩu mới"
+                    secureTextEntry={!showNewPwd}
+                    autoCapitalize="none"
+                    maxLength={64}
+                    value={newPassword}
+                    onChangeText={setNewPassword}
+                  />
+                  <TouchableOpacity
+                    style={styles.passwordEyeBtn}
+                    onPress={() => setShowNewPwd((v) => !v)}
+                  >
+                    <Ionicons
+                      name={showNewPwd ? 'eye-off-outline' : 'eye-outline'}
+                      size={20}
+                      color="#64748B"
+                    />
+                  </TouchableOpacity>
+                </View>
+              </View>
+
+              <View style={styles.inputGroup}>
+                <Text style={styles.inputLabel}>Nhập lại mật khẩu mới:</Text>
+                <View style={styles.passwordInputWrap}>
+                  <TextInput
+                    style={styles.passwordInputField}
+                    placeholder="Nhập lại để xác nhận"
+                    secureTextEntry={!showConfirmPwd}
+                    autoCapitalize="none"
+                    maxLength={64}
+                    value={confirmPassword}
+                    onChangeText={setConfirmPassword}
+                  />
+                  <TouchableOpacity
+                    style={styles.passwordEyeBtn}
+                    onPress={() => setShowConfirmPwd((v) => !v)}
+                  >
+                    <Ionicons
+                      name={showConfirmPwd ? 'eye-off-outline' : 'eye-outline'}
+                      size={20}
+                      color="#64748B"
+                    />
+                  </TouchableOpacity>
+                </View>
+              </View>
+            </ScrollView>
+
+            <View style={styles.modalFooter}>
+              <TouchableOpacity
+                style={styles.cancelModalButton}
+                disabled={changingPassword}
+                onPress={() => setIsPasswordModalVisible(false)}
+              >
+                <Text style={styles.cancelModalButtonText}>Hủy</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={styles.saveModalButton}
+                activeOpacity={0.8}
+                onPress={handleChangePassword}
+                disabled={changingPassword}
+              >
+                {changingPassword ? (
+                  <ActivityIndicator color="#FFFFFF" size="small" />
+                ) : (
+                  <Text style={styles.saveModalButtonText}>Đổi mật khẩu</Text>
+                )}
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
 
       {/* Goong Maps Interactive Picker Modal */}
       <LocationPickerModal
@@ -1333,6 +1566,47 @@ const styles = StyleSheet.create({
     width: '100%',
     height: 320,
     borderRadius: 8,
+  },
+  securitySubtext: {
+    fontSize: 11.5,
+    color: '#64748B',
+    marginTop: 2,
+  },
+  passwordNoticeBox: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+    backgroundColor: '#FFFBEB',
+    borderWidth: 1,
+    borderColor: '#FDE68A',
+    borderRadius: 12,
+    padding: 12,
+    marginBottom: 14,
+  },
+  passwordNoticeText: {
+    flex: 1,
+    fontSize: 12,
+    color: '#92400E',
+    lineHeight: 17,
+  },
+  passwordInputWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: 10,
+    backgroundColor: '#F8FAFC',
+  },
+  passwordInputField: {
+    flex: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 11,
+    fontSize: 14,
+    color: '#1E293B',
+  },
+  passwordEyeBtn: {
+    paddingHorizontal: 12,
+    paddingVertical: 10,
   },
 });
 

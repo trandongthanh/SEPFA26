@@ -67,8 +67,10 @@ export const GoogleSignInButton: React.FC<GoogleSignInButtonProps> = ({
         await storage.setUser(data.account);
 
         Alert.alert(
-          'Đăng ký thành công',
-          'Chào mừng bạn đến với LanCare Hub! Mật khẩu dự phòng đã được gửi đến email của bạn.',
+          data.isNewAccount ? 'Đăng ký thành công' : 'Đăng nhập thành công',
+          data.isNewAccount
+            ? 'Chào mừng bạn đến với LanCare Hub! Mật khẩu dự phòng đã được gửi đến email của bạn. Bạn có thể đổi mật khẩu tại mục Hồ sơ cá nhân hoặc qua link trong email.'
+            : 'Chào mừng bạn quay trở lại LanCare Hub!',
           [
             {
               text: 'Bắt đầu ngay',
@@ -114,8 +116,10 @@ export const GoogleSignInButton: React.FC<GoogleSignInButtonProps> = ({
                     await storage.setUser(regData.account);
 
                     Alert.alert(
-                      'Đăng ký thành công',
-                      'Tài khoản Khách hàng của bạn đã được khởi tạo thành công!',
+                      regData.isNewAccount !== false ? 'Đăng ký thành công' : 'Đăng nhập thành công',
+                      regData.isNewAccount !== false
+                        ? 'Tài khoản Khách hàng của bạn đã được khởi tạo thành công! Mật khẩu dự phòng đã được gửi đến email của bạn. Bạn có thể đổi mật khẩu tại mục Hồ sơ cá nhân hoặc qua link trong email.'
+                        : 'Chào mừng bạn quay trở lại LanCare Hub!',
                       [
                         {
                           text: 'Tiếp tục',

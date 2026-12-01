@@ -207,6 +207,8 @@ const FE_ERROR_CODE_MAP: Record<string, string> = {
   IMAGE_FILE_INVALID: 'Định dạng ảnh không hợp lệ (chỉ hỗ trợ JPG, PNG, WEBP).',
   IMAGE_FILE_TOO_LARGE: 'Kích thước ảnh vượt quá giới hạn 5MB.',
   CLOUDINARY_NOT_CONFIGURED: 'Dịch vụ lưu trữ hình ảnh đang bảo trì. Vui lòng thử lại sau.',
+  EKYC_AI_SERVICE_UNAVAILABLE: 'Dịch vụ nhận diện tự động đang tạm bảo trì. Vui lòng thử lại sau.',
+  EKYC_AI_SERVICE_TIMEOUT: 'Hệ thống nhận diện đang xử lý lâu hơn bình thường. Vui lòng thử lại sau giây lát.',
 };
 
 function sanitizeFeErrorMessage(raw: unknown): string {
@@ -252,7 +254,18 @@ function sanitizeFeErrorMessage(raw: unknown): string {
     return 'Ảnh chân dung chưa rõ nét hoặc chưa chụp trực tiếp. Vui lòng tự chụp lại khuôn mặt thật tại nơi đủ ánh sáng.';
   }
 
-  if (/localhost|127\.0\.0\.1|python\s+main\.py|AI Service|AI_SERVICE_URL|ECONNREFUSED|fetch failed/i.test(text)) {
+  if (/AI Service OCR quá thời gian|quá thời gian xử lý/i.test(text)) {
+    return 'Hệ thống nhận diện đang xử lý lâu hơn bình thường. Vui lòng thử lại sau giây lát.';
+  }
+  if (/AI Service OCR không nhận diện được ảnh|EKYC_OCR_FAILED/i.test(text)) {
+    return 'Không nhận diện được ảnh mặt trước thẻ CCCD hợp lệ. Vui lòng chụp rõ nét mặt trước thẻ CCCD.';
+  }
+
+  if (
+    /localhost|127\.0\.0\.1|python\s+main\.py|AI_SERVICE_URL|AI Service không khả dụng|AI Service (?:OCR|FaceMatch) lỗi HTTP 5\d\d|ECONNREFUSED|fetch failed/i.test(
+      text
+    )
+  ) {
     return 'Dịch vụ xử lý tự động đang tạm bảo trì. Vui lòng thử lại sau.';
   }
   if (/Request failed with status code|Network Error|timeout of|Internal server error|Bad Gateway|Service Unavailable/i.test(text)) {
@@ -439,6 +452,32 @@ export const authApi = {
   // Thành công: MỌI phiên (kể cả thiết bị hiện tại) bị đăng xuất → FE phải về trang đăng nhập.
   changePassword: async (currentPassword: string, newPassword: string) => {
     await api.patch('/api/v1/accounts/me/password', { currentPassword, newPassword });
+  },
+
+  // Đổi mật khẩu bằng email + mật khẩu hiện tại (không cần phiên đăng nhập sẵn trên FE).
+  // Phục vụ trang /account/change-password từ link email đăng ký Google (hỗ trợ cả CUSTOMER lẫn PROVIDER/ADMIN).
+  changePasswordWithCredentials: async (
+    email: string,
+    currentPassword: string,
+    newPassword: string
+  ): Promise<{ role?: string }> => {
+    const loginRes = await api.post<AuthTokensResponse>('/api/v1/auth/login', {
+      email: email.trim(),
+      password: currentPassword,
+    });
+    const baseURL = api.defaults.baseURL ?? 'https://lancare-hub-api.onrender.com';
+    await axios.patch(
+      `${baseURL}/api/v1/accounts/me/password`,
+      { currentPassword, newPassword },
+      {
+        timeout: 15_000,
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${loginRes.data.accessToken}`,
+        },
+      }
+    );
+    return { role: loginRes.data.account?.role };
   },
 };
 

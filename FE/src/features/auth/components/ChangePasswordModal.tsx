@@ -92,7 +92,7 @@ export default function ChangePasswordModal({ open, onClose }: { open: boolean; 
             id="change-current-password"
             autoComplete="current-password"
             prefix={<LockOutlined className="text-[#A098C2] mr-1" />}
-            placeholder="Mật khẩu đang dùng (hoặc mật khẩu tạm admin gửi)"
+            placeholder="Mật khẩu đang dùng (hoặc mật khẩu gửi qua email)"
           />
         </Form.Item>
         <Form.Item
