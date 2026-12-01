@@ -1,12 +1,14 @@
 import {
   computeShippingFee,
   haversineKm,
+  maxPickupKm,
   pickTier,
   ROAD_FACTOR,
   ShippingTier,
+  validateShippingTiers,
 } from './shipping-fee';
 
-// Bộ bậc giá giống seed thật: 3 bậc nối liền mạch tại ranh giới.
+// Bộ bậc giá mẫu để thử toán (không phải bảng seed hiện tại): 3 bậc, bậc 2→3 khớp phí tại 15 km.
 const TIERS: ShippingTier[] = [
   { minKm: '0.00', maxKm: '5.00', baseFee: '20000', perKmFee: '0' },
   { minKm: '5.00', maxKm: '15.00', baseFee: '20000', perKmFee: '3000' },
@@ -32,6 +34,16 @@ describe('pickTier', () => {
     expect(pickTier([], 3)).toBeUndefined();
     expect(pickTier(TIERS, -1)).toBeUndefined();
   });
+
+  it('bậc cuối có maxKm (trần) → km ≥ trần trả undefined', () => {
+    const capped: ShippingTier[] = [
+      { minKm: '0', maxKm: '5', baseFee: '10000', perKmFee: '0' },
+      { minKm: '5', maxKm: '20', baseFee: '30000', perKmFee: '0' },
+    ];
+    expect(pickTier(capped, 19.99)).toBe(capped[1]);
+    expect(pickTier(capped, 20)).toBeUndefined();
+    expect(pickTier(capped, 25)).toBeUndefined();
+  });
 });
 
 describe('computeShippingFee', () => {
@@ -43,7 +55,7 @@ describe('computeShippingFee', () => {
     expect(computeShippingFee(TIERS[1], 12)).toBe(41000);
   });
 
-  it('liền mạch tại ranh 15 km: bậc 2 và bậc 3 cho cùng 50.000đ (phí không giật cục)', () => {
+  it('bộ mẫu này khớp phí tại ranh 15 km: bậc 2 và bậc 3 cùng ra 50.000đ', () => {
     expect(computeShippingFee(TIERS[1], 15)).toBe(50000);
     expect(computeShippingFee(TIERS[2], 15)).toBe(50000);
   });
@@ -55,12 +67,18 @@ describe('computeShippingFee', () => {
   });
 });
 
-describe('quy tắc phí lấy cây theo cấu hình LanCare', () => {
+describe('bảng giá cũ trước đợt giảm 10 lần (100k / 300k / 1tr / +500k mỗi 5 km)', () => {
   const pricing: ShippingTier[] = [
     { minKm: '0', maxKm: '1', baseFee: '100000', perKmFee: '0' },
     { minKm: '1', maxKm: '5', baseFee: '300000', perKmFee: '0' },
     { minKm: '5', maxKm: '10', baseFee: '1000000', perKmFee: '0' },
-    { minKm: '10', maxKm: null, baseFee: '1000000', perKmFee: '500000', billingUnitKm: '5' },
+    {
+      minKm: '10',
+      maxKm: null,
+      baseFee: '1000000',
+      perKmFee: '500000',
+      billingUnitKm: '5',
+    },
   ];
 
   it('phí tính 1 lần cho cả đơn: 4 km → 300.000đ dù đơn 1 hay 3 cây (hàm không nhận số cây)', () => {
@@ -72,6 +90,187 @@ describe('quy tắc phí lấy cây theo cấu hình LanCare', () => {
     expect(computeShippingFee(pickTier(pricing, 10)!, 10)).toBe(1000000);
     expect(computeShippingFee(pickTier(pricing, 10.1)!, 10.1)).toBe(1500000);
     expect(computeShippingFee(pickTier(pricing, 16)!, 16)).toBe(2000000);
+  });
+});
+
+describe('bảng giá seed hiện tại (10k / 30k / 100k / 100k + 50k mỗi 5 km)', () => {
+  const pricing: ShippingTier[] = [
+    { minKm: '0.00', maxKm: '1.00', baseFee: '10000', perKmFee: '0' },
+    { minKm: '1.00', maxKm: '5.00', baseFee: '30000', perKmFee: '0' },
+    { minKm: '5.00', maxKm: '10.00', baseFee: '100000', perKmFee: '0' },
+    {
+      minKm: '10.00',
+      maxKm: null,
+      baseFee: '100000',
+      perKmFee: '50000',
+      billingUnitKm: '5.00',
+    },
+  ];
+  const fee = (km: number) => computeShippingFee(pickTier(pricing, km)!, km);
+
+  it.each([
+    [0.99, 10000],
+    [1, 30000],
+    [4.99, 30000],
+    [5, 100000],
+    [10, 100000],
+    [10.01, 150000],
+    [12, 150000],
+    [15.01, 200000],
+  ])(
+    '%s km → %sđ (nhảy bậc tại ranh, km đúng ranh thuộc bậc trên)',
+    (km, expected) => {
+      expect(fee(km)).toBe(expected);
+    },
+  );
+
+  it('bậc cuối không trần', () => {
+    expect(maxPickupKm(pricing)).toBeNull();
+  });
+});
+
+describe('validateShippingTiers', () => {
+  const code = (fn: () => void) => {
+    try {
+      fn();
+    } catch (err) {
+      return (err as Error).message;
+    }
+    return 'OK';
+  };
+
+  it('hợp lệ: bảng seed (bậc cuối không trần) không ném lỗi', () => {
+    expect(
+      code(() =>
+        validateShippingTiers([
+          { minKm: 5, maxKm: 10 },
+          { minKm: 0, maxKm: 1 },
+          { minKm: 1, maxKm: 5 },
+          { minKm: 10, maxKm: null },
+        ]),
+      ),
+    ).toBe('OK');
+  });
+
+  it('hợp lệ: bậc cuối có maxKm (= trần khoảng cách)', () => {
+    expect(
+      code(() =>
+        validateShippingTiers([
+          { minKm: 0, maxKm: 5 },
+          { minKm: 5, maxKm: 30 },
+        ]),
+      ),
+    ).toBe('OK');
+  });
+
+  it('không có bậc bật → SHIPPING_RATE_NO_ACTIVE_TIER', () => {
+    expect(
+      code(() =>
+        validateShippingTiers([
+          { minKm: 0, maxKm: 5, isActive: false },
+          { minKm: 5, maxKm: null, isActive: false },
+        ]),
+      ),
+    ).toBe('SHIPPING_RATE_NO_ACTIVE_TIER');
+    expect(code(() => validateShippingTiers([]))).toBe(
+      'SHIPPING_RATE_NO_ACTIVE_TIER',
+    );
+  });
+
+  it('bậc bật đầu không bắt đầu từ 0 → SHIPPING_RATE_MUST_START_AT_ZERO (kể cả do tắt bậc 0)', () => {
+    expect(code(() => validateShippingTiers([{ minKm: 1, maxKm: null }]))).toBe(
+      'SHIPPING_RATE_MUST_START_AT_ZERO',
+    );
+    expect(
+      code(() =>
+        validateShippingTiers([
+          { minKm: 0, maxKm: 1, isActive: false },
+          { minKm: 1, maxKm: null },
+        ]),
+      ),
+    ).toBe('SHIPPING_RATE_MUST_START_AT_ZERO');
+  });
+
+  it('tắt bậc giữa làm hở → SHIPPING_RATE_RANGES_MUST_BE_CONTIGUOUS', () => {
+    expect(
+      code(() =>
+        validateShippingTiers([
+          { minKm: 0, maxKm: 1 },
+          { minKm: 1, maxKm: 5, isActive: false },
+          { minKm: 5, maxKm: null },
+        ]),
+      ),
+    ).toBe('SHIPPING_RATE_RANGES_MUST_BE_CONTIGUOUS');
+  });
+
+  it('chồng lấn, hoặc bậc bật chưa phải cuối mà maxKm rỗng → SHIPPING_RATE_RANGES_MUST_BE_CONTIGUOUS', () => {
+    expect(
+      code(() =>
+        validateShippingTiers([
+          { minKm: 0, maxKm: 6 },
+          { minKm: 5, maxKm: null },
+        ]),
+      ),
+    ).toBe('SHIPPING_RATE_RANGES_MUST_BE_CONTIGUOUS');
+    expect(
+      code(() =>
+        validateShippingTiers([
+          { minKm: 0, maxKm: null },
+          { minKm: 5, maxKm: null },
+        ]),
+      ),
+    ).toBe('SHIPPING_RATE_RANGES_MUST_BE_CONTIGUOUS');
+  });
+
+  it('bậc tắt được bỏ qua khi kiểm liền nhau / bắt đầu từ 0', () => {
+    expect(
+      code(() =>
+        validateShippingTiers([
+          { minKm: 0, maxKm: 5 },
+          { minKm: 5, maxKm: null },
+          // Bậc tắt chồng lên, lệch ranh — không ảnh hưởng.
+          { minKm: 3, maxKm: 40, isActive: false },
+        ]),
+      ),
+    ).toBe('OK');
+  });
+
+  it('maxKm ≤ minKm → SHIPPING_RATE_RANGE_INVALID (cả bậc tắt)', () => {
+    expect(
+      code(() =>
+        validateShippingTiers([
+          { minKm: 0, maxKm: 5 },
+          { minKm: 5, maxKm: 5 },
+        ]),
+      ),
+    ).toBe('SHIPPING_RATE_RANGE_INVALID');
+    expect(
+      code(() =>
+        validateShippingTiers([
+          { minKm: 0, maxKm: null },
+          { minKm: 8, maxKm: 3, isActive: false },
+        ]),
+      ),
+    ).toBe('SHIPPING_RATE_RANGE_INVALID');
+  });
+});
+
+describe('maxPickupKm', () => {
+  it('bậc cuối maxKm null → null (không trần)', () => {
+    expect(maxPickupKm(TIERS)).toBeNull();
+  });
+
+  it('bậc cuối có maxKm → trả số đó, không phụ thuộc thứ tự truyền vào', () => {
+    expect(
+      maxPickupKm([
+        { minKm: '5.00', maxKm: '20.00' },
+        { minKm: '0.00', maxKm: '5.00' },
+      ]),
+    ).toBe(20);
+  });
+
+  it('danh sách rỗng → null', () => {
+    expect(maxPickupKm([])).toBeNull();
   });
 });
 
