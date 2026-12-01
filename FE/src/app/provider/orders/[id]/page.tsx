@@ -1481,11 +1481,27 @@ export default function ProviderOrderDetailPage() {
           <div className="bg-white rounded-3xl p-6 border border-[#ECE7FA] shadow-xs space-y-4">
             <h3 className="text-base font-bold text-[#1E1B2E] flex items-center gap-2">
               <ToolOutlined className="text-[#6027D2]" />
-              Danh sách chậu lan gửi chăm sóc ({order.plants?.length || 0})
+              Danh sách chậu lan gửi chăm sóc (
+              {(order.plants || []).filter((p: any) => p.handoverDecision !== 'REJECT').length})
             </h3>
 
+            {/* Cây vườn từ chối lúc nhận: ở lại nhà khách, không tính tiền → không nằm trong danh sách chăm. */}
+            {(order.plants || []).some((p: any) => p.handoverDecision === 'REJECT') && (
+              <div className="p-3 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] text-xs text-[#64748B]">
+                Đã từ chối nhận (cây ở lại với khách, không tính tiền):{' '}
+                <span className="font-semibold text-[#475569]">
+                  {(order.plants || [])
+                    .filter((p: any) => p.handoverDecision === 'REJECT')
+                    .map((p: any) => p.name)
+                    .join(', ')}
+                </span>
+              </div>
+            )}
+
             <div className="space-y-4">
-              {order.plants?.map((plant: any, idx: number) => {
+              {(order.plants || [])
+                .filter((p: any) => p.handoverDecision !== 'REJECT')
+                .map((plant: any, idx: number) => {
                 const assessment = order.handover?.assessments?.find((a: any) => a.plantId === plant.id);
 
                 return (
@@ -1512,8 +1528,11 @@ export default function ProviderOrderDetailPage() {
                       <div className="p-3.5 rounded-xl bg-white border border-[#ECE7FA] text-xs space-y-1.5">
                         <div className="flex items-center gap-2">
                           <span className="font-semibold text-[#6027D2]">Thẩm định lúc nhận cây:</span>
-                          <Tag color={assessment.isHighRisk ? 'orange' : 'green'} className="!rounded-md text-[11px]">
-                            {assessment.decision === 'ACCEPT_HIGH_RISK' ? 'Nhận rủi ro cao' : 'Tiếp nhận an toàn'}
+                          <Tag
+                            color={plant.handoverDecision === 'ACCEPT_HIGH_RISK' ? 'orange' : 'green'}
+                            className="!rounded-md text-[11px]"
+                          >
+                            {plant.handoverDecision === 'ACCEPT_HIGH_RISK' ? 'Nhận rủi ro cao' : 'Tiếp nhận an toàn'}
                           </Tag>
                         </div>
                         <p className="text-[#4B4764]">
@@ -1521,6 +1540,25 @@ export default function ProviderOrderDetailPage() {
                           {assessment.hasPest ? ' | ⚠️ Phát hiện sâu bệnh' : ''}
                         </p>
                         {assessment.note && <p className="text-[#6E6A8A] italic">Ghi chú thẩm định: {assessment.note}</p>}
+                        {(assessment.photos?.length ?? 0) > 0 && (
+                          <div>
+                            <p className="text-[11px] font-semibold text-[#8B86A4] mb-1">Ảnh nhà vườn chụp khi nhận cây:</p>
+                            <Image.PreviewGroup>
+                              <div className="flex flex-wrap gap-2">
+                                {assessment.photos.map((ph: any, i: number) => (
+                                  <Image
+                                    key={ph.photoUrl || i}
+                                    src={ph.photoUrl}
+                                    alt={ph.caption || 'Ảnh thẩm định'}
+                                    width={64}
+                                    height={64}
+                                    className="rounded-lg object-cover border border-[#ECE7FA]"
+                                  />
+                                ))}
+                              </div>
+                            </Image.PreviewGroup>
+                          </div>
+                        )}
                       </div>
                     )}
 
@@ -1630,10 +1668,13 @@ export default function ProviderOrderDetailPage() {
               allowClear
               options={[
                 { value: '', label: 'Toàn bộ đơn hàng' },
-                ...(order?.plants || []).map((p: any) => ({
-                  value: p.id,
-                  label: `Chậu: ${p.name || 'Không tên'} (${p.speciesName || 'Lan'})`,
-                })),
+                // Cây bị từ chối lúc nhận đã ở lại nhà khách → không áp add-on được (BE: PLANT_NOT_IN_ORDER).
+                ...(order?.plants || [])
+                  .filter((p: any) => p.handoverDecision !== 'REJECT')
+                  .map((p: any) => ({
+                    value: p.id,
+                    label: `Chậu: ${p.name || 'Không tên'} (${p.speciesName || 'Lan'})`,
+                  })),
               ]}
             />
           </div>

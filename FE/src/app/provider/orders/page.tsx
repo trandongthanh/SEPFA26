@@ -272,6 +272,16 @@ function OrdersPageContent() {
     setAddonPlantId(undefined);
     setAddonPhotoUrls([]);
     setAddonsLoading(true);
+    // Danh sách đơn không kèm quyết định nhận/từ chối từng cây → lấy chi tiết để ô "Cây cần áp dụng"
+    // chỉ còn cây vườn đang giữ (BE từ chối add-on cho cây bị từ chối: PLANT_NOT_IN_ORDER).
+    providerApi
+      .getOrderDetail(order.id)
+      .then((detail: any) => {
+        if (Array.isArray(detail?.plants)) {
+          setAddonOrder((cur) => (cur?.id === order.id ? { ...cur, plants: detail.plants } : cur));
+        }
+      })
+      .catch(() => {});
     try {
       const list = await providerApi.listAddons(order.id);
       setAddons(list);
@@ -627,12 +637,17 @@ function OrdersPageContent() {
       const detail = await providerApi.getOrderDetail(orderId);
       setHandoverOrder(detail);
       const forms: Record<string, any> = {};
+      // Lần thẩm định đã lưu gần nhất của từng cây (BE trả bản mới nhất mỗi cây trong handover.assessments).
+      const savedAssessments: any[] = (detail as any).handover?.assessments ?? [];
       detail.plants?.forEach((p: any) => {
+        const saved = savedAssessments.find((a: any) => a.plantId === p.id);
         forms[p.id] = {
           decision: p.handoverDecision || 'ACCEPT',
           isHighRisk: p.isHighRisk || false,
-          note: p.handoverNote || '',
-          photoUrl: p.initialPhotos?.[0]?.photoUrl || '',
+          note: saved?.note || p.handoverNote || '',
+          // Ảnh thẩm định là ảnh VƯỜN tự chụp lúc nhận cây — không lấy sẵn ảnh khách chụp lúc gửi
+          // (trước đây điền sẵn ảnh của khách → biên bản chỉ còn 1 ảnh, mất bằng chứng phía vườn).
+          photoUrl: saved?.photos?.[0]?.photoUrl || '',
           caption: 'Ảnh thẩm định hiện trạng tại vườn',
           saved: !!p.handoverDecision,
         };
@@ -1645,19 +1660,39 @@ function OrdersPageContent() {
                           <Radio.Button value="ACCEPT_HIGH_RISK" className="!rounded-lg">
                             ⚠️ Nhận (Rủi ro cao)
                           </Radio.Button>
-                          <Radio.Button value="ADJUST" className="!rounded-lg">
-                            🔄 Điều chỉnh yêu cầu
-                          </Radio.Button>
                           <Radio.Button value="REJECT" className="!rounded-lg">
                             ❌ Từ chối chậu này
                           </Radio.Button>
                         </Radio.Group>
                       </div>
 
+                      {/* Ảnh khách chụp lúc gửi — chỉ để đối chiếu, không dùng làm ảnh thẩm định của vườn */}
+                      {(plant.initialPhotos?.length ?? 0) > 0 && (
+                        <div>
+                          <label className="block text-xs font-bold text-[#4B4764] mb-1.5">
+                            Ảnh khách chụp lúc gửi (để đối chiếu):
+                          </label>
+                          <Image.PreviewGroup>
+                            <div className="flex flex-wrap gap-2">
+                              {plant.initialPhotos.map((ph: any, i: number) => (
+                                <Image
+                                  key={ph.id || i}
+                                  src={ph.photoUrl}
+                                  alt="Ảnh khách chụp"
+                                  width={64}
+                                  height={64}
+                                  className="rounded-lg object-cover border border-[#ECE7FA]"
+                                />
+                              ))}
+                            </div>
+                          </Image.PreviewGroup>
+                        </div>
+                      )}
+
                       {/* Ảnh chụp thẩm định hiện trạng (chỉ upload & xem trước, không hiện URL thô) */}
                       <div>
                         <label className="block text-xs font-bold text-[#4B4764] mb-1.5">
-                          Ảnh chụp thẩm định hiện trạng (bắt buộc):
+                          Ảnh nhà vườn chụp khi nhận cây (bắt buộc, chụp mới):
                         </label>
                         {form.photoUrl ? (
                           <div className="flex items-center gap-3 flex-wrap">
@@ -3184,10 +3219,13 @@ function OrdersPageContent() {
                     className="w-full"
                     options={[
                       { value: 'ALL', label: 'Toàn bộ đơn hàng' },
-                      ...(addonOrder.plants || []).map((p, idx) => ({
-                        value: p.id,
-                        label: `Chậu #${idx + 1}: ${p.name || 'Cây lan'}`,
-                      })),
+                      // Cây bị từ chối lúc nhận đã ở lại nhà khách → không áp add-on được.
+                      ...(addonOrder.plants || [])
+                        .filter((p) => p.handoverDecision !== 'REJECT')
+                        .map((p, idx) => ({
+                          value: p.id,
+                          label: `Chậu #${idx + 1}: ${p.name || 'Cây lan'}`,
+                        })),
                     ]}
                   />
                 </div>
