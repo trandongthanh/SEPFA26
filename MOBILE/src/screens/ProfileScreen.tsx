@@ -654,6 +654,45 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ navigation }) => {
               <Ionicons name="chevron-forward" size={18} color="#A0AEC0" />
             </View>
           </TouchableOpacity>
+
+          {/* Card 5: Điều khoản dịch vụ & Chính sách bảo mật */}
+          <View style={[styles.cardContainerFull, { marginTop: 12, paddingVertical: 6 }]}>
+            <TouchableOpacity
+              style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 10 }}
+              activeOpacity={0.8}
+              onPress={() => navigation.navigate('LegalDocument', { type: 'TERMS' })}
+            >
+              <View style={styles.cardHeaderLeft}>
+                <View style={styles.headerIconCircle}>
+                  <Ionicons name="document-text-outline" size={16} color="#6027D2" />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.cardTitleText}>Điều khoản dịch vụ</Text>
+                  <Text style={styles.securitySubtext}>Quy định sử dụng nền tảng LanCare Hub</Text>
+                </View>
+              </View>
+              <Ionicons name="chevron-forward" size={18} color="#A0AEC0" />
+            </TouchableOpacity>
+
+            <View style={{ height: 1, backgroundColor: '#F1F0F7', marginVertical: 2 }} />
+
+            <TouchableOpacity
+              style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 10 }}
+              activeOpacity={0.8}
+              onPress={() => navigation.navigate('LegalDocument', { type: 'PRIVACY' })}
+            >
+              <View style={styles.cardHeaderLeft}>
+                <View style={styles.headerIconCircle}>
+                  <Ionicons name="shield-checkmark-outline" size={16} color="#6027D2" />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.cardTitleText}>Chính sách bảo mật</Text>
+                  <Text style={styles.securitySubtext}>Cách chúng tôi bảo vệ dữ liệu của bạn</Text>
+                </View>
+              </View>
+              <Ionicons name="chevron-forward" size={18} color="#A0AEC0" />
+            </TouchableOpacity>
+          </View>
         </ScrollView>
       )}
 
