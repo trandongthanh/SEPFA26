@@ -196,11 +196,15 @@ export class OrdersService {
     dto: QueryPickupFeeQuoteDto,
   ): Promise<{ distanceKm: number; pickupFee: string }> {
     const pkg = await this.findOrderablePackage(dto.servicePackageId);
-    const distanceKm = await this.distanceService.getKm(
-      { lat: dto.pickupGpsLat, lng: dto.pickupGpsLng },
-      { lat: Number(pkg.provider.gpsLat), lng: Number(pkg.provider.gpsLng) },
+    const { km: distanceKm, pickupFee } = await this.computePickupFeeForKm(() =>
+      this.distanceService.getKm(
+        { lat: dto.pickupGpsLat, lng: dto.pickupGpsLng },
+        {
+          lat: Number(pkg.provider.gpsLat),
+          lng: Number(pkg.provider.gpsLng),
+        },
+      ),
     );
-    const pickupFee = await this.computePickupFeeForKm(distanceKm);
     return { distanceKm, pickupFee: String(pickupFee) };
   }
 
@@ -224,18 +228,25 @@ export class OrdersService {
   }
 
   /**
-   * Phí lấy cây (đồng) theo bảng bậc đang bật — một lần cho cả đơn, không nhân số cây.
-   * Bảng rỗng → 503 ở mọi môi trường (không còn phí 0). Bậc bật cuối có maxKm → đó là trần:
-   * km ≥ trần → 422 PICKUP_TOO_FAR.
+   * Đo km + phí lấy cây (đồng) theo bảng bậc đang bật — một lần cho cả đơn, không nhân số cây.
+   * Thứ tự (lỗi rẻ trước, Google tốn tiền/chậm sau):
+   * 1. Đọc bậc đang bật; rỗng → 503 SHIPPING_RATE_NOT_CONFIGURED NGAY, không gọi `measureKm`.
+   * 2. `measureKm()` (Google Routes; lỗi → 503 DISTANCE_SERVICE_UNAVAILABLE / 422 PICKUP_ROUTE_NOT_FOUND).
+   * 3. Trần = maxPickupKm(bậc) → km ≥ trần → 422 PICKUP_TOO_FAR.
+   * 4. Không bậc nào chứa km (DB lệch luật) → 503 SHIPPING_RATE_NOT_CONFIGURED.
+   * Query sắp (minKm, id) để pickTier xác định kể cả khi DB có bậc trùng minKm.
    */
-  private async computePickupFeeForKm(km: number): Promise<number> {
+  private async computePickupFeeForKm(
+    measureKm: () => Promise<number>,
+  ): Promise<{ km: number; pickupFee: number }> {
     const tiers = await this.shippingRateRepo.find({
       where: { isActive: true },
-      order: { minKm: 'ASC' },
+      order: { minKm: 'ASC', id: 'ASC' },
     });
     if (tiers.length === 0) {
       throw new ServiceUnavailableException('SHIPPING_RATE_NOT_CONFIGURED');
     }
+    const km = await measureKm();
     const limitKm = maxPickupKm(tiers);
     if (limitKm !== null && km >= limitKm) {
       throw new UnprocessableEntityException('PICKUP_TOO_FAR');
@@ -245,7 +256,7 @@ export class OrdersService {
       // Bảng đã qua validateShippingTiers thì không rơi vào đây (dữ liệu DB lệch luật).
       throw new ServiceUnavailableException('SHIPPING_RATE_NOT_CONFIGURED');
     }
-    return computeShippingFee(tier, km);
+    return { km, pickupFee: computeShippingFee(tier, km) };
   }
 
   /**
@@ -292,12 +303,14 @@ export class OrdersService {
       this.assertDeclaredValueInRange(plant, pkg);
     }
 
-    // 8. Đo km (Google, lỗi → 503) rồi tính phí theo bậc giá trong DB — 1 lần cho cả đơn.
-    const km = await this.distanceService.getKm(
-      { lat: dto.pickupGpsLat, lng: dto.pickupGpsLng },
-      { lat: Number(pkg.provider.gpsLat), lng: Number(pkg.provider.gpsLng) },
+    // 8. Kiểm bảng giá có bậc bật (rỗng → 503, chưa gọi Google), rồi đo km (Google, lỗi → 503)
+    // và tính phí theo bậc giá trong DB — 1 lần cho cả đơn.
+    const { km, pickupFee } = await this.computePickupFeeForKm(() =>
+      this.distanceService.getKm(
+        { lat: dto.pickupGpsLat, lng: dto.pickupGpsLng },
+        { lat: Number(pkg.provider.gpsLat), lng: Number(pkg.provider.gpsLng) },
+      ),
     );
-    const pickupFee = await this.computePickupFeeForKm(km);
 
     // 9. Tính tiền (BigInt — tiền bigint không đi qua number) + ghi trong 1 transaction.
     // provisionalTotal KHÔNG gồm ship — ship nằm riêng ở pickupFeeSnapshot (component PICKUP_FEE sau này).
@@ -759,7 +772,8 @@ export class OrdersService {
       },
     });
     const openAddonCount = openAddons.filter(
-      (proposal) => overdueReason(proposal, now) === null,
+      // Truyền trạng thái đơn: hạn 48 giờ trả lời chỉ chạy khi đơn IN_CARE (đề xuất lúc khám cây).
+      (proposal) => overdueReason(proposal, now, order.status) === null,
     ).length;
     // Tranh chấp của đơn (mỗi đơn tối đa một) — chỉ vài field để app biết có tranh chấp và các hạn;
     // nội dung đầy đủ ở GET /orders/:orderId/dispute.
@@ -1124,6 +1138,7 @@ export class OrdersService {
    * chụp điều khoản tại thời điểm này) + đơn → AGREEMENT_PENDING.
    * REJECT (1 transaction): negotiation + đơn → REJECTED (terminal — muốn tiếp
    * tục thì khách tạo đơn mới).
+   * Giá gói đã khoá: Nhận đơn không đổi provisional_total (chốt 01/12/2026).
    */
   async respondNegotiation(
     accountId: string,
@@ -1195,13 +1210,7 @@ export class OrdersService {
         return { status: locked.status };
       }
 
-      if (dto.proposedTotal !== undefined) {
-        if (BigInt(dto.proposedTotal) <= 0n) {
-          throw new BadRequestException('PROPOSED_TOTAL_INVALID');
-        }
-        // Giá chốt từ video call trở thành giá dịch vụ snapshot dùng cho agreement/payment.
-        locked.provisionalTotal = dto.proposedTotal;
-      }
+      // Giá gói đã khoá: provisionalTotal giữ nguyên = giá gói × số cây (gán lúc tạo đơn).
 
       // Lock only the order row. Loading a one-to-many relation together with
       // FOR UPDATE makes TypeORM emit a LEFT JOIN that PostgreSQL rejects.
@@ -1219,7 +1228,8 @@ export class OrdersService {
         { serviceOrderId: order.id },
         {
           providerResponse: 'ACCEPT',
-          proposedTotal: dto.proposedTotal ?? null,
+          // Cột lịch sử: từ 01/12/2026 vườn không đề xuất giá nữa → luôn null.
+          proposedTotal: null,
           pickupLocation: dto.pickupLocation ?? null,
           providerNote: dto.providerNote ?? null,
         },
@@ -1246,7 +1256,7 @@ export class OrdersService {
       );
       // Hạn hai bên ký = sớm hơn trong (lúc vườn nhận + 24 giờ) và (giờ hẹn − 3 giờ); quá hạn → CANCELLED.
       locked.agreementDueAt = waitDueAt(now, locked.scheduledPickupAt);
-      // apply lưu luôn provisionalTotal (nếu vườn đề xuất giá) + hạn ký cùng lần đổi trạng thái.
+      // apply lưu hạn ký cùng lần đổi trạng thái (giá không đổi khi Nhận đơn).
       await this.orderState.apply(manager, locked, 'AGREEMENT_PENDING');
       return {
         status: locked.status,
@@ -1520,7 +1530,8 @@ export class OrdersService {
       })),
       negotiated: negotiation
         ? {
-            proposedTotal: negotiation.proposedTotal ?? null,
+            // Giữ khoá cho hình dạng snapshot không đổi; giá gói đã khoá (01/12/2026) → luôn null.
+            proposedTotal: null,
             pickupLocation: negotiation.pickupLocation ?? null,
             providerNote: negotiation.providerNote ?? null,
           }

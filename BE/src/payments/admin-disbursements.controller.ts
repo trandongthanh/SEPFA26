@@ -48,7 +48,7 @@ export class AdminDisbursementsController {
     summary:
       'Admin xem danh sách lệnh chi (tiền phải chuyển cho vườn hoặc hoàn cho khách, xem field recipient), lệnh tới hạn sớm nhất lên đầu',
     description:
-      'Mỗi lệnh có qrImageUrl: ảnh VietQR (số tiền + nội dung "<mã đơn> <NHÃN>" hoặc "LANCARE <NHÃN>") để admin quét chuyển khoản. Null khi lệnh đã PAID, chưa có tài khoản nhận hoặc thiếu bankBin.',
+      'Mỗi lệnh có qrImageUrl: ảnh VietQR (số tiền + nội dung "<mã đơn> <NHÃN>" hoặc "LANCARE <NHÃN>") để admin quét chuyển khoản. Null khi: lệnh đã PAID; chưa tới hạn chi (isEligible = false); chưa có tài khoản nhận; tài khoản thiếu bankBin (lệnh đã chụp tài khoản thì chỉ dùng BIN trong bản chụp, không lấy BIN từ hồ sơ); BIN không thuộc GET /banks hoặc số tài khoản có ký tự ngoài chữ-số (dữ liệu cũ) — khi đó admin chuyển tay theo field bank.',
   })
   @ApiResponse({
     status: 400,

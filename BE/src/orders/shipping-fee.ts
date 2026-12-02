@@ -3,7 +3,7 @@ import { BadRequestException } from '@nestjs/common';
 /**
  * Toán thuần cho phí đi lấy cây — không đụng DB/TypeORM để unit-test chạy độc lập
  * (chỉ dùng lớp exception của Nest cho luật kiểm bảng giá).
- * Khoảng cách (km) do DistanceService đo qua Google Distance Matrix; file này chỉ lo TIỀN
+ * Khoảng cách (km) do DistanceService đo qua Google Routes API; file này chỉ lo TIỀN
  * và luật hợp lệ của bảng bậc giá (bảng shipping_rates).
  */
 
@@ -52,15 +52,28 @@ export function pickTier<T extends ShippingTier>(
   });
 }
 
+// km → centi-km nguyên (cột km là numeric 2 số lẻ). Làm việc trên số nguyên để phép chia/so
+// không dính sai số float (vd (1.1 − 0.5) / 0.2 = 3.0000000000000004 → Math.ceil ra 4).
+export function toCentiKm(km: number): number {
+  return Math.round(km * 100);
+}
+
 // Phí = baseFee + (km − minKm) × perKmFee, làm tròn HALF_UP về đồng nguyên (NĐ 174/2016).
+// billingUnitKm > 0: phần km vượt làm tròn LÊN theo block, tính trên centi-km nguyên.
 // Tính MỘT LẦN cho cả đơn (chốt 14/11/2026): vườn đi 1 chuyến lấy hết cây, không nhân số cây.
 export function computeShippingFee(tier: ShippingTier, km: number): number {
-  const exceeded = Math.max(0, km - Number(tier.minKm));
-  const unitKm = Number(tier.billingUnitKm || 0);
-  const extra =
-    unitKm > 0
-      ? Math.ceil(exceeded / unitKm) * Number(tier.perKmFee)
-      : exceeded * Number(tier.perKmFee);
+  const perKmFee = Number(tier.perKmFee);
+  const unitCenti = toCentiKm(Number(tier.billingUnitKm || 0));
+  let extra: number;
+  if (unitCenti > 0) {
+    const exceededCenti = Math.max(
+      0,
+      toCentiKm(km) - toCentiKm(Number(tier.minKm)),
+    );
+    extra = Math.ceil(exceededCenti / unitCenti) * perKmFee;
+  } else {
+    extra = Math.max(0, km - Number(tier.minKm)) * perKmFee;
+  }
   return Math.round(Number(tier.baseFee) + extra);
 }
 
@@ -73,18 +86,22 @@ export interface ShippingTierInput {
 
 /**
  * Luật hợp lệ của bảng giá admin gửi lên — ném 400 với mã lỗi đầu tiên gặp:
- * - mọi bậc (cả bậc tắt) có maxKm thì maxKm > minKm → SHIPPING_RATE_RANGE_INVALID
+ * - mọi bậc (cả bậc tắt): minKm ≥ 0, có maxKm thì maxKm > minKm → SHIPPING_RATE_RANGE_INVALID
  * - không có bậc bật nào → SHIPPING_RATE_NO_ACTIVE_TIER
  * - bậc bật đầu tiên phải bắt đầu từ 0 km → SHIPPING_RATE_MUST_START_AT_ZERO
  * - các bậc bật nối liền: maxKm bậc trước = minKm bậc sau; bậc bật chưa phải cuối mà
  *   maxKm rỗng cũng là hở/chồng → SHIPPING_RATE_RANGES_MUST_BE_CONTIGUOUS
  * Bậc tắt không tham gia kiểm "bắt đầu từ 0" và "liền nhau". Bậc bật cuối được có maxKm:
  * đó là trần khoảng cách nhận đơn (rỗng = không trần).
+ * So sánh km trên centi-km nguyên (an toàn cả khi hàm được gọi ngoài DTO HTTP).
  */
 export function validateShippingTiers(tiers: ShippingTierInput[]): void {
   for (const tier of tiers) {
+    if (tier.minKm < 0) {
+      throw new BadRequestException('SHIPPING_RATE_RANGE_INVALID');
+    }
     if (tier.maxKm !== null && tier.maxKm !== undefined) {
-      if (tier.maxKm <= tier.minKm) {
+      if (toCentiKm(tier.maxKm) <= toCentiKm(tier.minKm)) {
         throw new BadRequestException('SHIPPING_RATE_RANGE_INVALID');
       }
     }
@@ -96,7 +113,7 @@ export function validateShippingTiers(tiers: ShippingTierInput[]): void {
   if (active.length === 0) {
     throw new BadRequestException('SHIPPING_RATE_NO_ACTIVE_TIER');
   }
-  if (active[0].minKm !== 0) {
+  if (toCentiKm(active[0].minKm) !== 0) {
     throw new BadRequestException('SHIPPING_RATE_MUST_START_AT_ZERO');
   }
   for (let index = 0; index < active.length - 1; index++) {
@@ -104,7 +121,7 @@ export function validateShippingTiers(tiers: ShippingTierInput[]): void {
     if (
       maxKm === null ||
       maxKm === undefined ||
-      maxKm !== active[index + 1].minKm
+      toCentiKm(maxKm) !== toCentiKm(active[index + 1].minKm)
     ) {
       throw new BadRequestException('SHIPPING_RATE_RANGES_MUST_BE_CONTIGUOUS');
     }
@@ -112,16 +129,16 @@ export function validateShippingTiers(tiers: ShippingTierInput[]): void {
 }
 
 /**
- * Trần khoảng cách nhận đơn = maxKm của bậc bật cuối (bậc có minKm lớn nhất).
- * null = bậc cuối không có maxKm → không trần (danh sách rỗng cũng trả null; service tự báo
- * SHIPPING_RATE_NOT_CONFIGURED trước khi gọi hàm này).
+ * Trần khoảng cách nhận đơn từ các bậc đang bật (bảng chuẩn: = maxKm của bậc bật cuối).
+ * - Có bậc nào không trần (maxKm null) → null: luôn có bậc phủ km lớn, không chặn theo trần.
+ * - Ngược lại → maxKm lớn nhất. Không phụ thuộc thứ tự dòng, kể cả DB lệch luật (bậc trùng
+ *   minKm / chồng lấn do chèn SQL tay).
+ * Danh sách rỗng cũng trả null; service tự báo SHIPPING_RATE_NOT_CONFIGURED trước khi gọi.
  */
 export function maxPickupKm(
   activeTiers: Pick<ShippingTier, 'minKm' | 'maxKm'>[],
 ): number | null {
   if (activeTiers.length === 0) return null;
-  const last = [...activeTiers].sort(
-    (a, b) => Number(a.minKm) - Number(b.minKm),
-  )[activeTiers.length - 1];
-  return last.maxKm === null ? null : Number(last.maxKm);
+  if (activeTiers.some((tier) => tier.maxKm === null)) return null;
+  return Math.max(...activeTiers.map((tier) => Number(tier.maxKm)));
 }

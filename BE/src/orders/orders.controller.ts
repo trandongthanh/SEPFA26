@@ -116,6 +116,12 @@ export class OrdersController {
   @HttpCode(200)
   @ApiOperation({
     summary: 'Vườn quyết đơn: ACCEPT → AGREEMENT_PENDING / REJECT → REJECTED',
+    description:
+      'Nhận đơn KHÔNG kèm giá: giá gói đã khoá (chốt 01/12/2026), giá công luôn = giá gói × số cây. Body chỉ có response, pickupLocation, providerNote; gửi thêm trường khác (vd proposedTotal) → 400.',
+  })
+  @ApiResponse({
+    status: 400,
+    description: 'Body sai (gửi proposedTotal hoặc trường lạ)',
   })
   @ApiResponse({
     status: 403,

@@ -17,7 +17,7 @@ import { buildVietQrUrl } from '../common/bank-info';
 import { CustomerProfile } from '../customers/entities/customer-profile.entity';
 import { formatVnd } from '../notifications/notification.constants';
 import { NotificationsService } from '../notifications/notifications.service';
-import { expireAddon } from '../orders/addon-expiry';
+import { expireAddon, restartAddonRespondWindow } from '../orders/addon-expiry';
 import { extractAddonCode, overdueReason } from '../orders/addon-rules';
 import { isPastDue } from '../orders/cancel-rules';
 import { AddonProposal } from '../orders/entities/addon-proposal.entity';
@@ -112,6 +112,7 @@ export class PaymentsService {
    * POST /orders/:orderId/addons/:addonId/payment/qr — QR trả tiền MỘT add-on khách đã đồng ý.
    * Cùng 6 field với QR của đơn; số tiền = giá add-on + 6% (chốt lúc đồng ý), nội dung CK = mã add-on.
    * Ví dụ add-on 100.000 → amount "106000", transferContent "ADDON1A2B3C4D".
+   * Không có tiền add-on trước IN_CARE: đơn không còn / chưa ở IN_CARE → 409 ADDON_ORDER_NOT_IN_CARE.
    */
   async getAddonPaymentQr(accountId: string, orderId: string, addonId: string) {
     const customer = await this.customerRepo.findOne({ where: { accountId } });
@@ -131,8 +132,9 @@ export class PaymentsService {
       throw new NotFoundException('ADDON_NOT_FOUND');
     }
     // Kiểm hạn lúc chạm: quá 24 giờ chưa trả thì đóng đề xuất, không phát QR nữa.
+    // Truyền trạng thái đơn: đề xuất lúc khám cây (đơn chưa IN_CARE) không hết hạn 48 giờ.
     const now = new Date();
-    const reason = overdueReason(proposal, now);
+    const reason = overdueReason(proposal, now, order.status);
     if (reason) {
       await expireAddon(this.dataSource.manager, proposal, reason, now);
     }
@@ -141,6 +143,10 @@ export class PaymentsService {
     }
     if (proposal.status !== 'ACCEPTED') {
       throw new ConflictException('ADDON_INVALID_STATE');
+    }
+    // Chốt chặn: webhook add-on cũng chỉ nhận tiền khi đơn IN_CARE → không phát QR cho đơn khác trạng thái.
+    if (order.status !== 'IN_CARE') {
+      throw new ConflictException('ADDON_ORDER_NOT_IN_CARE');
     }
     const amount = BigInt(proposal.price) + BigInt(proposal.customerFee);
     return this.buildQr(amount.toString(), proposal.addonCode);
@@ -616,7 +622,8 @@ export class PaymentsService {
         return 'ADDON_NOT_PAYABLE';
       }
       const now = new Date();
-      const reason = overdueReason(proposal, now);
+      // Truyền trạng thái đơn đã khoá: đề xuất tạo lúc khám cây không bị đóng NO_RESPONSE trước IN_CARE.
+      const reason = overdueReason(proposal, now, order.status);
       if (reason) {
         // Tiền về sau hạn: đóng đề xuất (dòng này được commit vì không ném lỗi), tiền chờ admin hoàn.
         await expireAddon(manager, proposal, reason, now);
@@ -744,6 +751,8 @@ export class PaymentsService {
    * SECURITY_IN vào sổ BẢO ĐẢM (số thực nhận) + khoản PAID + phiên nhận cây CONFIRMED + đơn IN_CARE,
    * ngày chăm tính từ LÚC NÀY (trước đó vườn chưa được mang cây đi).
    * Đơn mẫu: vườn chuyển 3.400.000 nội dung BAODAM5E6F7A8B → sổ bảo đảm +3.400.000 (sổ đơn vẫn 484.000).
+   * Cùng transaction: đề xuất add-on tạo lúc khám cây còn PENDING được đặt lại hạn trả lời = lúc này + 48 giờ;
+   * thông báo cho khách kèm số đề xuất đang chờ trả lời (metadata.pendingAddonCount, luôn có).
    * Không đạt (thiếu tiền, quá hạn, khoản đã nộp / đã huỷ, mã không khớp) → tiền thật vẫn ghi `transactions`
    * PENDING để admin hoàn tay cho vườn, trả 200 như mọi nhánh "không xử lý" khác, không đổi gì khác.
    */
@@ -778,6 +787,7 @@ export class PaymentsService {
       orderCode: string;
       customerId: string;
       providerId: string;
+      pendingAddonCount: number;
     } | null = null;
     const ignored = await this.dataSource.transaction(async (manager) => {
       // Khoá đơn trước rồi khoá khoản bảo đảm — cùng thứ tự với nhánh vườn huỷ / bộ quét 2 giờ,
@@ -859,12 +869,19 @@ export class PaymentsService {
         now.getTime() + order.durationDaysSnapshot * 24 * 60 * 60 * 1000,
       );
       await this.orderState.apply(manager, order, 'IN_CARE');
+      // Đề xuất add-on tạo lúc khám cây: đồng hồ 48 giờ trả lời bắt đầu từ lúc này (đơn đã khoá ở trên).
+      const pendingAddonCount = await restartAddonRespondWindow(
+        manager,
+        order.id,
+        now,
+      );
       await manager.update(PaymentWebhookLog, log.id, { processed: true });
       depositOrderInfo = {
         id: order.id,
         orderCode: order.orderCode,
         customerId: order.customerId,
         providerId: order.providerId,
+        pendingAddonCount,
       };
       return null;
     });
@@ -889,18 +906,25 @@ export class PaymentsService {
         orderCode: string;
         customerId: string;
         providerId: string;
+        pendingAddonCount: number;
       };
+      const { pendingAddonCount } = targetOrder;
+      const addonHint =
+        pendingAddonCount > 0
+          ? ` Có ${pendingAddonCount} dịch vụ thêm đang chờ anh/chị trả lời.`
+          : '';
       await this.notifications?.notifyOrderPartiesSafe(targetOrder, {
         customer: {
           type: 'SECURITY_DEPOSIT_PAID',
           title: `Đơn ${targetOrder.orderCode} chính thức bắt đầu chăm sóc`,
-          body: `Nhà vườn đã hoàn tất tiền bảo đảm cho đơn ${targetOrder.orderCode}. Kỳ chăm sóc cây đã bắt đầu.`,
+          body: `Nhà vườn đã hoàn tất tiền bảo đảm cho đơn ${targetOrder.orderCode}. Kỳ chăm sóc cây đã bắt đầu.${addonHint}`,
           refEntity: 'ORDER',
           refId: targetOrder.id,
           metadata: {
             orderId: targetOrder.id,
             orderCode: targetOrder.orderCode,
             depositCode,
+            pendingAddonCount,
           },
         },
         provider: {

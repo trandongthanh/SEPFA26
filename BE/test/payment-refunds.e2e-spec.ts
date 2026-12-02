@@ -21,12 +21,11 @@ const CUSTOMER_BANK = {
 /**
  * Hoàn tiền đợt 1 trên Postgres thật. Đơn mẫu 2 cây × 200.000, phí lấy cây 60.000 (QR 484.000),
  * tiền bảo đảm 800.000 (2 cây không khai giá × 2 × 200.000).
- * - B23: vườn chốt lại giá khi Nhận đơn → giá công lúc nhận cây theo giá đã ký.
  * - Thối tiền chuyển dư ngay lúc tiền về (đơn, add-on, tiền bảo đảm).
  * - Tiền chưa khớp: lý do, admin hoàn qua lệnh chi UNMATCHED_REFUND, chặn "phong bì gửi lại".
  * - Vườn trả lại add-on đã thu tiền.
  */
-describe('Hoàn tiền: giá đã ký, chuyển dư, tiền chưa khớp, trả lại add-on (e2e)', () => {
+describe('Hoàn tiền: chuyển dư, tiền chưa khớp, trả lại add-on (e2e)', () => {
   let ctx: AuthTestApp;
   let http: App;
   let seed: OrderSeed;
@@ -77,10 +76,8 @@ describe('Hoàn tiền: giá đã ký, chuyển dư, tiền chưa khớp, trả 
       ],
     );
 
-  // Đơn tới AWAITING_PAYMENT (đủ 2 chữ ký). proposedTotal = giá vườn chốt lại khi Nhận đơn.
-  const toAwaitingPayment = async (
-    opts: { proposedTotal?: string } = {},
-  ): Promise<Ctx> => {
+  // Đơn tới AWAITING_PAYMENT (đủ 2 chữ ký).
+  const toAwaitingPayment = async (): Promise<Ctx> => {
     const customer = await seed.customer();
     const provider = await seed.provider();
     const order = await seed.draftOrder(customer, provider);
@@ -90,7 +87,6 @@ describe('Hoàn tiền: giá đã ký, chuyển dư, tiền chưa khớp, trả 
     await post(`orders/${id}/submit`, customer.auth).expect(200);
     await post(`orders/${id}/negotiation/respond`, provider.auth, {
       response: 'ACCEPT',
-      ...(opts.proposedTotal ? { proposedTotal: opts.proposedTotal } : {}),
     }).expect(200);
     await post(`orders/${id}/agreement/sign`, customer.auth).expect(200);
     await post(`orders/${id}/agreement/sign`, provider.auth).expect(200);
@@ -109,13 +105,12 @@ describe('Hoàn tiền: giá đã ký, chuyển dư, tiền chưa khớp, trả 
   // Đi tiếp tới IN_CARE. extra = số chuyển dư khi trả đơn / nộp tiền bảo đảm.
   const toInCare = async (
     opts: {
-      proposedTotal?: string;
       payExtra?: number;
       depositExtra?: number;
       rejectFirst?: boolean;
     } = {},
   ): Promise<Ctx> => {
-    const c = await toAwaitingPayment(opts);
+    const c = await toAwaitingPayment();
     const id = c.order.orderId;
     const due = Number(await amountDueOf(id));
     await seed
@@ -202,48 +197,6 @@ describe('Hoàn tiền: giá đã ký, chuyển dư, tiền chưa khớp, trả 
          FROM disbursements WHERE service_order_id = $1 ORDER BY type`,
       [orderId],
     );
-
-  describe('B23: giá vườn chốt lại khi Nhận đơn', () => {
-    it('hạ giá 300.000 → khách trả 378.000, giá công lúc nhận cây 300.000, đơn hoàn tất, sổ về 0', async () => {
-      const c = await toInCare({ proposedTotal: '300000' });
-      const [order] = await sql(
-        `SELECT final_total FROM service_orders WHERE id = $1`,
-        [c.order.orderId],
-      );
-      expect(order.final_total).toBe('300000');
-
-      await returnAndComplete(c);
-      expect(await balanceOf(c.order.orderId)).toBe('0');
-      // 300.000 − 12% (36.000) + phí lấy cây 60.000; không có tiền hoàn nào.
-      expect(
-        (await disbursementsOf(c.order.orderId)).map((d) => [d.type, d.amount]),
-      ).toEqual([
-        ['PAYOUT', '324000'],
-        ['SECURITY_RETURN', '800000'],
-      ]);
-    });
-
-    it('tăng giá 500.000 → phần tăng KHÔNG bị hoàn nhầm cho khách', async () => {
-      const c = await toInCare({ proposedTotal: '500000' });
-      await returnAndComplete(c);
-      expect(await balanceOf(c.order.orderId)).toBe('0');
-      expect(
-        (await disbursementsOf(c.order.orderId)).map((d) => [d.type, d.amount]),
-      ).toEqual([
-        ['PAYOUT', '500000'],
-        ['SECURITY_RETURN', '800000'],
-      ]);
-    });
-
-    it('hạ giá 300.000 rồi từ chối 1 cây → hoàn đúng 150.000 + 6%', async () => {
-      const c = await toInCare({ proposedTotal: '300000', rejectFirst: true });
-      await returnAndComplete(c);
-      const rows = await disbursementsOf(c.order.orderId);
-      expect(rows.find((d) => d.type === 'REFUND')?.amount).toBe('159000');
-      expect(rows.find((d) => d.type === 'PAYOUT')?.amount).toBe('192000');
-      expect(await balanceOf(c.order.orderId)).toBe('0');
-    });
-  });
 
   describe('thối tiền chuyển dư', () => {
     it('đơn: cần 484.000 chuyển 500.000 → thối 16.000 ngay, cuối đơn sổ về 0', async () => {
@@ -500,6 +453,37 @@ describe('Hoàn tiền: giá đã ký, chuyển dư, tiền chưa khớp, trả 
       );
       expect(txn.status).toBe('PENDING');
       expect(await balanceOf(id)).toBe('0');
+    });
+
+    it('form hoàn: số TK bỏ dấu cách/gạch; ký tự lạ hoặc BIN lạ → 400 (một câu lỗi), chưa hoàn', async () => {
+      const admin = await seed.admin();
+      await seed.webhook('', '150000').expect(200);
+      const [item] = (await list(admin.auth, 'OPEN')).data;
+      const refund = (body: object) =>
+        post(`admin/unmatched-transactions/${item.id}/refund`, admin.auth, {
+          ...OTHER_BANK,
+          note: 'Người chuyển gửi ảnh sao kê',
+          ...body,
+        });
+
+      const injected = await refund({
+        bankAccount: '999888777-compact2.png?amount=50000000#',
+      }).expect(400);
+      expect(injected.body.message).toEqual(['bankAccount chỉ gồm chữ và số']);
+      const unknownBin = await refund({ bankBin: '999999' }).expect(400);
+      expect(unknownBin.body.message).toEqual([
+        'bankBin không thuộc danh sách ngân hàng',
+      ]);
+      expect((await list(admin.auth, 'OPEN')).total).toBe(1);
+
+      await refund({ bankAccount: '999 888-777', bankBin: '970436' }).expect(
+        200,
+      );
+      const [row] = await sql(
+        `SELECT bank_account, bank_bin FROM disbursements WHERE source_transaction_id = $1`,
+        [item.id],
+      );
+      expect(row).toEqual({ bank_account: '999888777', bank_bin: '970436' });
     });
 
     it('không phải admin → 403', async () => {

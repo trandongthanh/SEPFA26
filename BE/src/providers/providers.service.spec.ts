@@ -10,10 +10,12 @@ import { Account } from '../accounts/entities/account.entity';
 import { normalizePhone, sha256Hex } from '../common/identity';
 import { CryptoService } from '../crypto/crypto.service';
 import type { PasswordService } from '../crypto/password.service';
+import type { NotificationsService } from '../notifications/notifications.service';
 import { ProviderProfile } from './entities/provider-profile.entity';
 import type { ServicePackage } from './entities/service-package.entity';
 import { ProvidersService } from './providers.service';
 import type { UpsertProfileDto } from './dto/upsert-profile.dto';
+import type { VerifyPackageDto } from './dto/verify-package.dto';
 
 const ACCOUNT_ID = '11111111-1111-4111-8111-111111111111';
 const OTHER_ACCOUNT_ID = '22222222-2222-4222-8222-222222222222';
@@ -484,6 +486,248 @@ describe('ProvidersService — thông tin định danh hợp lệ (không lưu C
         new BadRequestException('DECLARED_VALUE_RANGE_INVALID'),
       );
       expect(packageRepo.save).not.toHaveBeenCalled();
+    });
+  });
+
+  // BR-37: admin duyệt → gói mở bán; từ chối → bắt buộc lý do. Quyết định phải tường minh.
+  describe('POST /admin/providers/packages/:packageId/verify — setPackageActive', () => {
+    const PACKAGE_ID = '55555555-5555-4555-8555-555555555555';
+    let pkgRepo: { findOne: jest.Mock; save: jest.Mock };
+    let notifications: { sendSafe: jest.Mock };
+    let svc: ProvidersService;
+
+    const pendingPackage = () =>
+      ({
+        id: PACKAGE_ID,
+        providerId: PROFILE_ID,
+        name: 'Gói chăm Hồ Điệp 30 ngày',
+        approvalStatus: 'PENDING',
+        rejectionReason: null,
+        isActive: false,
+      }) as ServicePackage;
+
+    const verify = (dto: VerifyPackageDto) =>
+      svc.setPackageActive(PACKAGE_ID, dto);
+
+    beforeEach(() => {
+      pkgRepo = {
+        findOne: jest.fn(() => Promise.resolve(pendingPackage())),
+        save: jest.fn((pkg: ServicePackage) => Promise.resolve(pkg)),
+      };
+      notifications = { sendSafe: jest.fn(() => Promise.resolve()) };
+      profileRepo.findOne.mockResolvedValue(makeProfile());
+      svc = new ProvidersService(
+        profileRepo as unknown as Repository<ProviderProfile>,
+        pkgRepo as unknown as Repository<ServicePackage>,
+        accountRepo as unknown as Repository<Account>,
+        crypto,
+        {} as PasswordService,
+        dataSource as unknown as DataSource,
+        notifications as unknown as NotificationsService,
+      );
+    });
+
+    it('duyệt bằng decision → APPROVED, mở bán, xoá lý do cũ; báo vườn "đã được duyệt"', async () => {
+      pkgRepo.findOne.mockResolvedValueOnce(
+        Object.assign(pendingPackage(), { rejectionReason: 'lý do cũ' }),
+      );
+      const res = await verify({ decision: 'APPROVED' });
+      expect(res).toMatchObject({
+        approvalStatus: 'APPROVED',
+        isActive: true,
+        rejectionReason: null,
+      });
+      expect(notifications.sendSafe).toHaveBeenCalledWith(
+        expect.objectContaining({
+          accountId: ACCOUNT_ID,
+          type: 'PACKAGE_VERIFIED',
+          title: 'Gói dịch vụ đã được duyệt',
+          metadata: expect.objectContaining({
+            decision: 'APPROVED',
+            isActive: true,
+          }) as unknown,
+        }),
+      );
+    });
+
+    it('duyệt bằng isActive: true (cách cũ) → APPROVED, mở bán', async () => {
+      const res = await verify({ isActive: true });
+      expect(res).toMatchObject({ approvalStatus: 'APPROVED', isActive: true });
+    });
+
+    it('decision APPROVED + isActive true (khớp) → APPROVED', async () => {
+      const res = await verify({ decision: 'APPROVED', isActive: true });
+      expect(res.approvalStatus).toBe('APPROVED');
+    });
+
+    it.each([
+      ['decision', { decision: 'REJECTED' as const }],
+      ['isActive: false (cách cũ)', { isActive: false }],
+      [
+        'decision + isActive: false',
+        { decision: 'REJECTED' as const, isActive: false },
+      ],
+    ])(
+      'từ chối bằng %s có lý do → REJECTED, không bán, lưu lý do đã trim; báo vườn kèm lý do',
+      async (_case, body) => {
+        const res = await verify({ ...body, note: '  Mô tả gói chưa rõ  ' });
+        expect(res).toMatchObject({
+          approvalStatus: 'REJECTED',
+          isActive: false,
+          rejectionReason: 'Mô tả gói chưa rõ',
+        });
+        expect(notifications.sendSafe).toHaveBeenCalledWith(
+          expect.objectContaining({
+            title: 'Gói dịch vụ bị từ chối',
+            body: expect.stringContaining('Mô tả gói chưa rõ') as unknown,
+          }),
+        );
+      },
+    );
+
+    it.each([
+      ['không có note', undefined],
+      ['note rỗng', ''],
+      ['note toàn khoảng trắng', '     '],
+      ['note dưới 5 ký tự', 'abcd'],
+      ['note quá 500 ký tự', 'x'.repeat(501)],
+    ])(
+      'từ chối %s → 400 REJECTION_REASON_REQUIRED, không lưu',
+      async (_case, note) => {
+        await expect(verify({ decision: 'REJECTED', note })).rejects.toThrow(
+          new BadRequestException('REJECTION_REASON_REQUIRED'),
+        );
+        expect(pkgRepo.save).not.toHaveBeenCalled();
+        expect(notifications.sendSafe).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each([
+      ['body rỗng', {}],
+      ['chỉ có note', { note: 'Mô tả gói chưa rõ' }],
+    ])(
+      '%s → 400 PACKAGE_DECISION_REQUIRED (không suy ra từ chối)',
+      async (_case, body) => {
+        await expect(verify(body)).rejects.toThrow(
+          new BadRequestException('PACKAGE_DECISION_REQUIRED'),
+        );
+        expect(pkgRepo.save).not.toHaveBeenCalled();
+      },
+    );
+
+    it('REJECTED + isActive true → 400 PACKAGE_DECISION_CONFLICT (kiểm trước khi đọc gói)', async () => {
+      await expect(
+        verify({
+          decision: 'REJECTED',
+          isActive: true,
+          note: 'Mô tả gói chưa rõ',
+        }),
+      ).rejects.toThrow(new BadRequestException('PACKAGE_DECISION_CONFLICT'));
+      expect(pkgRepo.findOne).not.toHaveBeenCalled();
+      expect(pkgRepo.save).not.toHaveBeenCalled();
+    });
+
+    describe('tạm ngưng / mở bán lại (APPROVED + isActive)', () => {
+      const approvedPackage = (isActive: boolean) =>
+        Object.assign(pendingPackage(), {
+          approvalStatus: 'APPROVED',
+          isActive,
+        });
+
+      it.each([
+        ['có note', 'Vườn đang sửa nhà kính', ' Lý do: Vườn đang sửa nhà kính'],
+        ['không có note', undefined, ''],
+      ])(
+        'gói đang APPROVED, %s → tạm ngưng: isActive false, giữ APPROVED; báo vườn "tạm ngưng"',
+        async (_case, note, reasonSuffix) => {
+          pkgRepo.findOne.mockResolvedValueOnce(approvedPackage(true));
+          const res = await verify({
+            decision: 'APPROVED',
+            isActive: false,
+            note,
+          });
+          expect(res).toMatchObject({
+            approvalStatus: 'APPROVED',
+            isActive: false,
+            rejectionReason: null,
+          });
+          expect(notifications.sendSafe).toHaveBeenCalledWith(
+            expect.objectContaining({
+              type: 'PACKAGE_VERIFIED',
+              title: 'Gói dịch vụ bị tạm ngưng',
+              body: `Gói "Gói chăm Hồ Điệp 30 ngày" đã được Admin tạm ngưng bán.${reasonSuffix}`,
+              metadata: expect.objectContaining({
+                decision: 'APPROVED',
+                isActive: false,
+                suspended: true,
+              }) as unknown,
+            }),
+          );
+        },
+      );
+
+      it.each(['PENDING', 'REJECTED'] as const)(
+        'gói đang %s + APPROVED/isActive false → 400 PACKAGE_DECISION_CONFLICT, không lưu',
+        async (status) => {
+          pkgRepo.findOne.mockResolvedValueOnce(
+            Object.assign(pendingPackage(), { approvalStatus: status }),
+          );
+          await expect(
+            verify({ decision: 'APPROVED', isActive: false }),
+          ).rejects.toThrow(
+            new BadRequestException('PACKAGE_DECISION_CONFLICT'),
+          );
+          expect(pkgRepo.save).not.toHaveBeenCalled();
+          expect(notifications.sendSafe).not.toHaveBeenCalled();
+        },
+      );
+
+      it('mở bán lại gói đang tạm ngưng → isActive true; báo vườn "mở bán lại"', async () => {
+        pkgRepo.findOne.mockResolvedValueOnce(approvedPackage(false));
+        const res = await verify({ decision: 'APPROVED', isActive: true });
+        expect(res).toMatchObject({
+          approvalStatus: 'APPROVED',
+          isActive: true,
+          rejectionReason: null,
+        });
+        expect(notifications.sendSafe).toHaveBeenCalledWith(
+          expect.objectContaining({
+            title: 'Gói dịch vụ đã mở bán lại',
+            body: 'Gói "Gói chăm Hồ Điệp 30 ngày" đã được mở bán lại.',
+            metadata: expect.objectContaining({
+              suspended: false,
+            }) as unknown,
+          }),
+        );
+      });
+
+      it('duyệt lần đầu (từ PENDING) giữ câu "đã được phê duyệt và đang mở bán"', async () => {
+        await verify({ decision: 'APPROVED', isActive: true });
+        expect(notifications.sendSafe).toHaveBeenCalledWith(
+          expect.objectContaining({
+            title: 'Gói dịch vụ đã được duyệt',
+            body: expect.stringContaining(
+              'đã được phê duyệt và đang mở bán',
+            ) as unknown,
+          }),
+        );
+      });
+
+      it('gói không tồn tại với body tạm ngưng → 404 PACKAGE_NOT_FOUND', async () => {
+        pkgRepo.findOne.mockResolvedValueOnce(null);
+        await expect(
+          verify({ decision: 'APPROVED', isActive: false }),
+        ).rejects.toThrow(new NotFoundException('PACKAGE_NOT_FOUND'));
+        expect(pkgRepo.save).not.toHaveBeenCalled();
+      });
+    });
+
+    it('gói không tồn tại → 404 PACKAGE_NOT_FOUND', async () => {
+      pkgRepo.findOne.mockResolvedValueOnce(null);
+      await expect(verify({ decision: 'APPROVED' })).rejects.toThrow(
+        new NotFoundException('PACKAGE_NOT_FOUND'),
+      );
+      expect(pkgRepo.save).not.toHaveBeenCalled();
     });
   });
 });

@@ -1,5 +1,6 @@
 import request from 'supertest';
 import type { App } from 'supertest/types';
+import { OrderDeadlinesService } from '../src/orders/order-deadlines.service';
 import { createAuthTestApp, type AuthTestApp } from './auth-test-app';
 import {
   OrderSeed,
@@ -21,11 +22,13 @@ describe('Add-on: đề xuất, trả tiền, báo xong, chia tiền (e2e)', () 
   let ctx: AuthTestApp;
   let http: App;
   let seed: OrderSeed;
+  let deadlines: OrderDeadlinesService;
 
   beforeAll(async () => {
     ctx = await createAuthTestApp();
     http = ctx.app.getHttpServer() as App;
     seed = new OrderSeed(ctx);
+    deadlines = ctx.app.get(OrderDeadlinesService);
   });
 
   afterAll(async () => {
@@ -60,11 +63,11 @@ describe('Add-on: đề xuất, trả tiền, báo xong, chia tiền (e2e)', () 
     order: DraftOrder;
   }
 
-  // Đi hết luồng nhận cây bằng API thật → đơn IN_CARE (khách đã trả 484.000).
-  const toInCare = async ({ rejectFirst = false } = {}): Promise<Ctx> => {
+  // Đơn đã thanh toán (PAID) bằng API thật: gửi đơn → vườn nhận → hai bên ký → tiền về.
+  const toPaid = async ({ plantCount = 2 } = {}): Promise<Ctx> => {
     const customer = await seed.customer();
     const provider = await seed.provider();
-    const order = await seed.draftOrder(customer, provider);
+    const order = await seed.draftOrder(customer, provider, { plantCount });
     const id = order.orderId;
     await post(`${id}/submit`, customer.auth).expect(200);
     await post(`${id}/negotiation/respond`, provider.auth, {
@@ -73,19 +76,55 @@ describe('Add-on: đề xuất, trả tiền, báo xong, chia tiền (e2e)', () 
     await post(`${id}/agreement/sign`, customer.auth).expect(200);
     await post(`${id}/agreement/sign`, provider.auth).expect(200);
     await seed.webhook(order.orderCode, order.amountDue).expect(200);
-    await post(`${id}/handover/start`, provider.auth).expect(201);
-    for (const [i, plantId] of order.plantIds.entries()) {
-      await post(`${id}/handover/plants/${plantId}/assess`, provider.auth, {
+    return { customer, provider, order };
+  };
+
+  const assess = (c: Ctx, plantId: string, decision = 'ACCEPT') =>
+    post(
+      `${c.order.orderId}/handover/plants/${plantId}/assess`,
+      c.provider.auth,
+      {
         checklist: { leaf: 'xanh' },
-        decision: rejectFirst && i === 0 ? 'REJECT' : 'ACCEPT',
+        decision,
         isHighRisk: false,
         photos: [{ photoUrl: 'https://example.com/in.jpg' }],
-      }).expect(201);
+      },
+    ).expect(201);
+
+  // Vườn đang khám cây (HANDOVER_IN_PROGRESS): `decisions[i]` = quyết định cho cây thứ i, thiếu = chưa khám.
+  const toHandover = async ({
+    plantCount = 2,
+    decisions = [] as string[],
+  } = {}): Promise<Ctx> => {
+    const c = await toPaid({ plantCount });
+    await post(`${c.order.orderId}/handover/start`, c.provider.auth).expect(
+      201,
+    );
+    for (const [i, decision] of decisions.entries()) {
+      await assess(c, c.order.plantIds[i], decision);
     }
-    await post(`${id}/handover/complete`, provider.auth).expect(200);
-    await post(`${id}/handover/confirm`, customer.auth).expect(200);
-    await seed.paySecurityDeposit(id);
-    return { customer, provider, order };
+    return c;
+  };
+
+  const completeHandover = (c: Ctx) =>
+    post(`${c.order.orderId}/handover/complete`, c.provider.auth).expect(200);
+
+  // Khách đồng ý biên bản + vườn nộp đủ tiền bảo đảm → IN_CARE.
+  const confirmAndPayDeposit = async (c: Ctx) => {
+    await post(`${c.order.orderId}/handover/confirm`, c.customer.auth).expect(
+      200,
+    );
+    await seed.paySecurityDeposit(c.order.orderId);
+  };
+
+  // Đi hết luồng nhận cây bằng API thật → đơn IN_CARE (khách đã trả 484.000).
+  const toInCare = async ({ rejectFirst = false } = {}): Promise<Ctx> => {
+    const c = await toHandover({
+      decisions: [rejectFirst ? 'REJECT' : 'ACCEPT', 'ACCEPT'],
+    });
+    await completeHandover(c);
+    await confirmAndPayDeposit(c);
+    return c;
   };
 
   const addonBody = (overrides: object = {}) => ({
@@ -186,6 +225,8 @@ describe('Add-on: đề xuất, trả tiền, báo xong, chia tiền (e2e)', () 
       const addon = await propose(c, { plantId: c.order.plantIds[0] });
 
       expect(addon.status).toBe('PENDING');
+      // Đơn đang chăm → khách bấm Đồng ý được ngay.
+      expect(addon.canRespond).toBe(true);
       expect(addon.addonCode).toMatch(/^ADDON[0-9A-F]{8}$/);
       expect(addon.price).toBe('100000');
       expect(addon.customerFee).toBe('6000');
@@ -227,7 +268,7 @@ describe('Add-on: đề xuất, trả tiền, báo xong, chia tiền (e2e)', () 
       expect(rejected.body.message).toBe('PLANT_NOT_IN_ORDER');
     });
 
-    it('đơn chưa IN_CARE → 409; vườn khác → 404; khách gọi → 403; giá ngoài khoảng / thiếu ảnh → 400', async () => {
+    it('đơn chưa tới bước khám cây (nháp, đã thanh toán) → 409; vườn khác → 404; khách gọi → 403; giá ngoài khoảng / thiếu ảnh → 400', async () => {
       const customer = await seed.customer();
       const provider = await seed.provider();
       const draft = await seed.draftOrder(customer, provider);
@@ -237,6 +278,14 @@ describe('Add-on: đề xuất, trả tiền, báo xong, chia tiền (e2e)', () 
         addonBody(),
       ).expect(409);
       expect(notInCare.body.message).toBe('INVALID_STATE_TRANSITION');
+
+      const paid = await toPaid();
+      const paidRes = await post(
+        `${paid.order.orderId}/addons`,
+        paid.provider.auth,
+        addonBody(),
+      ).expect(409);
+      expect(paidRes.body.message).toBe('INVALID_STATE_TRANSITION');
 
       const c = await toInCare();
       const stranger = await seed.provider();
@@ -290,6 +339,311 @@ describe('Add-on: đề xuất, trả tiền, báo xong, chia tiền (e2e)', () 
 
       await respond(c, first.id, 'REJECT').expect(200);
       await propose(c);
+    });
+  });
+
+  describe('đề xuất từ lúc khám cây (chốt 01/12/2026)', () => {
+    // Thông báo của KHÁCH theo loại, cũ trước.
+    const customerNotices = (c: Ctx, type: string) =>
+      sql(
+        `SELECT body, metadata FROM notifications
+          WHERE account_id = $1 AND type = $2 ORDER BY created_at`,
+        [c.customer.accountId, type],
+      );
+
+    const addonRow = async (id: string) =>
+      (
+        await sql(
+          `SELECT status, expired_reason, customer_fee FROM addon_proposals WHERE id = $1`,
+          [id],
+        )
+      )[0];
+
+    const disbursementsOf = (orderId: string) =>
+      sql(
+        `SELECT type, amount FROM disbursements WHERE service_order_id = $1 ORDER BY type`,
+        [orderId],
+      );
+
+    const orderStatus = async (orderId: string) =>
+      (
+        await sql(`SELECT status FROM service_orders WHERE id = $1`, [orderId])
+      )[0].status as string;
+
+    it('đang khám: cả đơn / cây đã khám → 201 (chưa đồng ý được); cây chưa khám → 400 PLANT_NOT_ASSESSED; cây bị từ chối → 400 PLANT_NOT_IN_ORDER', async () => {
+      // 3 cây: cây 1 từ chối, cây 2 nhận, cây 3 chưa khám.
+      const c = await toHandover({
+        plantCount: 3,
+        decisions: ['REJECT', 'ACCEPT'],
+      });
+      const [rejectedPlant, keptPlant, unassessedPlant] = c.order.plantIds;
+
+      const whole = await propose(c);
+      expect(whole.status).toBe('PENDING');
+      expect(whole.plant).toBeNull();
+      expect(whole.canRespond).toBe(false);
+      const onKept = await propose(c, { plantId: keptPlant });
+      expect(onKept.plant).toEqual({ id: keptPlant, name: 'Lan 2' });
+
+      const unassessed = await post(
+        `${c.order.orderId}/addons`,
+        c.provider.auth,
+        addonBody({ plantId: unassessedPlant }),
+      ).expect(400);
+      expect(unassessed.body.message).toBe('PLANT_NOT_ASSESSED');
+      const rejected = await post(
+        `${c.order.orderId}/addons`,
+        c.provider.auth,
+        addonBody({ plantId: rejectedPlant }),
+      ).expect(400);
+      expect(rejected.body.message).toBe('PLANT_NOT_IN_ORDER');
+
+      // Khám xong cây 3 thì đề xuất cho nó được.
+      await assess(c, unassessedPlant);
+      await propose(c, { plantId: unassessedPlant });
+
+      const notices = await customerNotices(c, 'ADDON_PROPOSED');
+      expect(notices).toHaveLength(3);
+      for (const notice of notices) {
+        expect(notice.body).toContain(
+          'Anh/chị trả lời được khi đơn bắt đầu chăm sóc.',
+        );
+        expect(notice.body).not.toContain('48 giờ');
+      }
+    });
+
+    it('đang khám vẫn tối đa 3 đề xuất mở; vườn chốt biên bản rồi thì không đề xuất được nữa (409)', async () => {
+      const c = await toHandover({ decisions: ['ACCEPT', 'ACCEPT'] });
+      const first = await propose(c);
+      await propose(c);
+      await propose(c);
+      const fourth = await post(
+        `${c.order.orderId}/addons`,
+        c.provider.auth,
+        addonBody(),
+      ).expect(409);
+      expect(fourth.body.message).toBe('ADDON_LIMIT_REACHED');
+
+      // Khách từ chối sớm được → còn 2 mở.
+      await respond(c, first.id, 'REJECT').expect(200);
+      await completeHandover(c);
+      const locked = await post(
+        `${c.order.orderId}/addons`,
+        c.provider.auth,
+        addonBody(),
+      ).expect(409);
+      expect(locked.body.message).toBe('INVALID_STATE_TRANSITION');
+    });
+
+    it('trước IN_CARE: khách đồng ý → 409 ADDON_ORDER_NOT_IN_CARE (vẫn PENDING, chưa chốt phí); từ chối → 200 REJECTED; không lấy được QR', async () => {
+      const c = await toHandover({ decisions: ['ACCEPT', 'ACCEPT'] });
+      const toAccept = await propose(c);
+      const toReject = await propose(c, { title: 'Trị nấm' });
+
+      const early = await respond(c, toAccept.id, 'ACCEPT').expect(409);
+      expect(early.body.message).toBe('ADDON_ORDER_NOT_IN_CARE');
+      expect(await addonRow(toAccept.id)).toEqual({
+        status: 'PENDING',
+        expired_reason: null,
+        customer_fee: '0',
+      });
+      const noQr = await post(
+        `${c.order.orderId}/addons/${toAccept.id}/payment/qr`,
+        c.customer.auth,
+      ).expect(409);
+      expect(noQr.body.message).toBe('ADDON_INVALID_STATE');
+
+      const rejected = await respond(c, toReject.id, 'REJECT').expect(200);
+      expect(rejected.body.status).toBe('REJECTED');
+      expect(rejected.body.canRespond).toBe(false);
+
+      // Sau khi vườn chốt biên bản (khách đang xem biên bản) vẫn chưa đồng ý được.
+      await completeHandover(c);
+      const stillEarly = await respond(c, toAccept.id, 'ACCEPT').expect(409);
+      expect(stillEarly.body.message).toBe('ADDON_ORDER_NOT_IN_CARE');
+      const list = await listAddons(c.order.orderId, c.customer.auth);
+      expect(list.map((item) => [item.status, item.canRespond]).sort()).toEqual(
+        [
+          ['PENDING', false],
+          ['REJECTED', false],
+        ],
+      );
+    });
+
+    it('tạo quá 48 giờ mà đơn chưa IN_CARE → không hết hạn; vào IN_CARE → hạn = lúc đó + 48 giờ, khách được báo, đồng ý như cũ (6%, 24 giờ, QR)', async () => {
+      const c = await toHandover({ decisions: ['ACCEPT', 'ACCEPT'] });
+      const addon = await propose(c, { plantId: c.order.plantIds[0] });
+      // Giả lập đề xuất đã tạo hơn 48 giờ (đơn kẹt ở bước nhận cây lâu).
+      await sql(
+        `UPDATE addon_proposals SET respond_due_at = now() - interval '1 minute' WHERE id = $1`,
+        [addon.id],
+      );
+      const [listed] = await listAddons(c.order.orderId, c.customer.auth);
+      expect(listed.status).toBe('PENDING');
+      expect(listed.canRespond).toBe(false);
+      const early = await respond(c, addon.id, 'ACCEPT').expect(409);
+      expect(early.body.message).toBe('ADDON_ORDER_NOT_IN_CARE');
+      await completeHandover(c);
+      expect((await addonRow(addon.id)).status).toBe('PENDING');
+
+      await confirmAndPayDeposit(c);
+      expect(await orderStatus(c.order.orderId)).toBe('IN_CARE');
+      const [window] = await sql(
+        `SELECT EXTRACT(EPOCH FROM (a.respond_due_at - o.care_started_at))::int AS seconds
+           FROM addon_proposals a JOIN service_orders o ON o.id = a.service_order_id
+          WHERE a.id = $1`,
+        [addon.id],
+      );
+      expect(window.seconds).toBe(48 * 3600);
+      const [inCare] = await listAddons(c.order.orderId, c.customer.auth);
+      expect(inCare.status).toBe('PENDING');
+      expect(inCare.canRespond).toBe(true);
+
+      const [notice] = await customerNotices(c, 'SECURITY_DEPOSIT_PAID');
+      expect(notice.body).toContain(
+        'Có 1 dịch vụ thêm đang chờ anh/chị trả lời.',
+      );
+      expect(notice.metadata.pendingAddonCount).toBe(1);
+
+      const before = Date.now();
+      const accepted = await respond(c, addon.id, 'ACCEPT').expect(200);
+      expect(accepted.body.status).toBe('ACCEPTED');
+      expect(accepted.body.customerFee).toBe('6000');
+      expect(accepted.body.canRespond).toBe(false);
+      const payHours =
+        (new Date(accepted.body.paymentDueAt).getTime() - before) / 3_600_000;
+      expect(payHours).toBeGreaterThan(23.9);
+      expect(payHours).toBeLessThan(24.1);
+      const qr = await post(
+        `${c.order.orderId}/addons/${addon.id}/payment/qr`,
+        c.customer.auth,
+      ).expect(200);
+      expect(qr.body.amount).toBe('106000');
+      expect(qr.body.transferContent).toBe(addon.addonCode);
+    });
+
+    it('đơn không có đề xuất: thông báo bắt đầu chăm không thêm câu, pendingAddonCount = 0', async () => {
+      const c = await toInCare();
+      const [notice] = await customerNotices(c, 'SECURITY_DEPOSIT_PAID');
+      expect(notice.body).not.toContain('dịch vụ thêm');
+      expect(notice.metadata.pendingAddonCount).toBe(0);
+    });
+
+    it('vườn chốt biên bản với cây bị từ chối → đề xuất của cây đó EXPIRED / PLANT_REJECTED; cây khác và cả đơn vẫn PENDING', async () => {
+      const c = await toHandover({ decisions: ['ACCEPT', 'ACCEPT'] });
+      const [firstPlant, secondPlant] = c.order.plantIds;
+      const onFirst = await propose(c, { plantId: firstPlant });
+      const onSecond = await propose(c, {
+        plantId: secondPlant,
+        title: 'Trị nấm',
+      });
+      const whole = await propose(c, { title: 'Bón phân' });
+      // Khám lại cây 1 → từ chối (quyết định cuối mới tính).
+      await assess(c, firstPlant, 'REJECT');
+      await completeHandover(c);
+
+      expect(await addonRow(onFirst.id)).toMatchObject({
+        status: 'EXPIRED',
+        expired_reason: 'PLANT_REJECTED',
+      });
+      expect((await addonRow(onSecond.id)).status).toBe('PENDING');
+      expect((await addonRow(whole.id)).status).toBe('PENDING');
+
+      await confirmAndPayDeposit(c);
+      const [notice] = await customerNotices(c, 'SECURITY_DEPOSIT_PAID');
+      expect(notice.metadata.pendingAddonCount).toBe(2);
+      expect(notice.body).toContain('Có 2 dịch vụ thêm');
+    });
+
+    describe('đơn bị huỷ trước IN_CARE → đề xuất EXPIRED / ORDER_CANCELLED, tiền hoàn không đổi', () => {
+      // Đơn đã chốt biên bản, có 1 đề xuất cả đơn + 1 đề xuất bị khách từ chối (giữ REJECTED).
+      const withProposals = async () => {
+        const c = await toHandover({ decisions: ['ACCEPT', 'ACCEPT'] });
+        const open = await propose(c);
+        const rejected = await propose(c, { title: 'Trị nấm' });
+        await respond(c, rejected.id, 'REJECT').expect(200);
+        await completeHandover(c);
+        return { c, open, rejected };
+      };
+
+      const expectClosed = async (
+        c: Ctx,
+        openId: string,
+        rejectedId: string,
+      ) => {
+        expect(await orderStatus(c.order.orderId)).toBe('CANCELLED');
+        expect(await addonRow(openId)).toMatchObject({
+          status: 'EXPIRED',
+          expired_reason: 'ORDER_CANCELLED',
+        });
+        expect((await addonRow(rejectedId)).status).toBe('REJECTED');
+        expect(await balanceOf(c.order.orderId)).toBe('0');
+        // Đề xuất đã đóng không trả lời được nữa.
+        const late = await respond(c, openId, 'REJECT').expect(409);
+        expect(late.body.message).toBe('ADDON_EXPIRED');
+      };
+
+      it('khách không giao cây → như cũ: khách 424.000, vườn giữ phí lấy cây 60.000', async () => {
+        const { c, open, rejected } = await withProposals();
+        const res = await post(
+          `${c.order.orderId}/handover/decline`,
+          c.customer.auth,
+          { reason: 'Đổi ý không gửi nữa' },
+        ).expect(200);
+        expect(res.body.refundAmount).toBe('424000');
+        await expectClosed(c, open.id, rejected.id);
+        expect(await disbursementsOf(c.order.orderId)).toEqual([
+          { type: 'PAYOUT', amount: '60000' },
+          { type: 'REFUND', amount: '424000' },
+        ]);
+      });
+
+      it('quá 2 giờ khách không trả lời biên bản (bộ quét) → như cũ: khách 424.000, vườn 60.000', async () => {
+        const { c, open, rejected } = await withProposals();
+        await sql(
+          `UPDATE handovers SET customer_confirm_due_at = now() - interval '1 minute'
+            WHERE service_order_id = $1 AND handover_type = 'IN' AND status = 'AWAITING_CUSTOMER'`,
+          [c.order.orderId],
+        );
+        expect(await deadlines.cancelUnconfirmedHandovers()).toBe(1);
+        await expectClosed(c, open.id, rejected.id);
+        expect(await disbursementsOf(c.order.orderId)).toEqual([
+          { type: 'PAYOUT', amount: '60000' },
+          { type: 'REFUND', amount: '424000' },
+        ]);
+      });
+
+      it('vườn không nộp tiền bảo đảm (tự bấm huỷ) → như cũ: khách nhận lại đủ 484.000', async () => {
+        const { c, open, rejected } = await withProposals();
+        await post(
+          `${c.order.orderId}/handover/confirm`,
+          c.customer.auth,
+        ).expect(200);
+        await post(`${c.order.orderId}/handover/cancel`, c.provider.auth, {
+          reason: 'Không đủ tiền bảo đảm',
+        }).expect(200);
+        await expectClosed(c, open.id, rejected.id);
+        expect(await disbursementsOf(c.order.orderId)).toEqual([
+          { type: 'REFUND', amount: '484000' },
+        ]);
+      });
+
+      it('vườn không nộp tiền bảo đảm quá 2 giờ (bộ quét) → như cũ: khách nhận lại đủ 484.000', async () => {
+        const { c, open, rejected } = await withProposals();
+        await post(
+          `${c.order.orderId}/handover/confirm`,
+          c.customer.auth,
+        ).expect(200);
+        await sql(
+          `UPDATE security_deposits SET due_at = now() - interval '1 minute' WHERE service_order_id = $1`,
+          [c.order.orderId],
+        );
+        expect(await deadlines.expireUnpaidDeposits()).toBe(1);
+        await expectClosed(c, open.id, rejected.id);
+        expect(await disbursementsOf(c.order.orderId)).toEqual([
+          { type: 'REFUND', amount: '484000' },
+        ]);
+      });
     });
   });
 

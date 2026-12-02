@@ -101,7 +101,7 @@ export class ProvidersController {
   @ApiOperation({ summary: 'Provider lấy chi tiết 1 gói dịch vụ của mình' })
   getMyPackage(
     @CurrentUser() user: CurrentUserData,
-    @Param('packageId') packageId: string,
+    @Param('packageId', ParseUUIDPipe) packageId: string,
   ) {
     return this.providersService.getMyPackage(user?.accountId || '', packageId);
   }
@@ -112,7 +112,7 @@ export class ProvidersController {
   @ApiOperation({ summary: 'Provider sửa gói dịch vụ của mình' })
   updatePackage(
     @CurrentUser() user: CurrentUserData,
-    @Param('packageId') packageId: string,
+    @Param('packageId', ParseUUIDPipe) packageId: string,
     @Body() dto: UpsertPackageDto,
   ) {
     return this.providersService.updatePackage(
@@ -129,7 +129,7 @@ export class ProvidersController {
   @ApiOperation({ summary: 'Provider xóa (mềm) gói dịch vụ của mình' })
   deletePackage(
     @CurrentUser() user: CurrentUserData,
-    @Param('packageId') packageId: string,
+    @Param('packageId', ParseUUIDPipe) packageId: string,
   ) {
     return this.providersService.deletePackage(
       user?.accountId || '',

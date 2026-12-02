@@ -1,10 +1,13 @@
 /**
  * Danh sách ngân hàng Việt Nam hỗ trợ VietQR — lưu tĩnh trong BE, lúc chạy KHÔNG gọi mạng.
  * Nguồn: https://api.vietqr.io/v2/banks (chép ngày 01/12/2026, 76 ngân hàng),
- * lấy 5 trường bin, code, shortName, name, logo; sắp theo shortName.
+ * lấy 6 trường bin, code, shortName, name, logo, transferSupported (nguồn trả 0/1 → boolean);
+ * sắp theo shortName. name/shortName đã trim + chuẩn hoá NFC (nguồn có vài chuỗi tách dấu, thừa
+ * dấu cách) để FE/Mobile tìm kiếm tiếng Việt không lệch.
+ * transferSupported = false: VietQR báo chưa hỗ trợ chuyển nhanh — hiện CHƯA lọc khỏi danh sách.
  *
- * Cập nhật: curl -s https://api.vietqr.io/v2/banks → lấy lại đúng 5 trường trên, sắp theo
- * shortName, thay mảng bên dưới, sửa ngày chép ở đây rồi chạy banks.spec.ts.
+ * Cập nhật: curl -s https://api.vietqr.io/v2/banks → lấy lại đúng 6 trường trên, trim + NFC
+ * name/shortName, sắp theo shortName, thay mảng bên dưới, sửa ngày chép ở đây rồi chạy banks.spec.ts.
  * Đừng xoá BIN đang có người dùng trong DB (hồ sơ cũ vẫn giữ BIN đó; chỉ chặn lúc ghi mới).
  */
 export const BANKS = [
@@ -14,6 +17,7 @@ export const BANKS = [
     shortName: 'ABBANK',
     name: 'Ngân hàng TMCP An Bình',
     logo: 'https://cdn.vietqr.io/img/ABB.png',
+    transferSupported: true,
   },
   {
     bin: '970416',
@@ -21,6 +25,7 @@ export const BANKS = [
     shortName: 'ACB',
     name: 'Ngân hàng TMCP Á Châu',
     logo: 'https://cdn.vietqr.io/img/ACB.png',
+    transferSupported: true,
   },
   {
     bin: '970405',
@@ -28,6 +33,7 @@ export const BANKS = [
     shortName: 'Agribank',
     name: 'Ngân hàng Nông nghiệp và Phát triển Nông thôn Việt Nam',
     logo: 'https://cdn.vietqr.io/img/VBA.png',
+    transferSupported: true,
   },
   {
     bin: '970409',
@@ -35,6 +41,7 @@ export const BANKS = [
     shortName: 'BacABank',
     name: 'Ngân hàng TMCP Bắc Á',
     logo: 'https://cdn.vietqr.io/img/BAB.png',
+    transferSupported: true,
   },
   {
     bin: '970438',
@@ -42,6 +49,7 @@ export const BANKS = [
     shortName: 'BaoVietBank',
     name: 'Ngân hàng TMCP Bảo Việt',
     logo: 'https://cdn.vietqr.io/img/BVB.png',
+    transferSupported: true,
   },
   {
     bin: '555666',
@@ -49,6 +57,7 @@ export const BANKS = [
     shortName: 'BIDC',
     name: 'Ngân hàng Đầu Tư Và Phát Triển Campuchia - Chi nhánh Hà Nội',
     logo: 'https://cdn.vietqr.io/img/BIDC.png',
+    transferSupported: false,
   },
   {
     bin: '970418',
@@ -56,6 +65,7 @@ export const BANKS = [
     shortName: 'BIDV',
     name: 'Ngân hàng TMCP Đầu tư và Phát triển Việt Nam',
     logo: 'https://cdn.vietqr.io/img/BIDV.png',
+    transferSupported: true,
   },
   {
     bin: '963666',
@@ -63,6 +73,7 @@ export const BANKS = [
     shortName: 'BNP HCM',
     name: 'Ngân hàng BNP Paribas – Chi nhánh Thành phố Hồ Chí Minh',
     logo: 'https://cdn.vietqr.io/img/BNP.png',
+    transferSupported: false,
   },
   {
     bin: '963668',
@@ -70,6 +81,7 @@ export const BANKS = [
     shortName: 'BNP HN',
     name: 'Ngân hàng BNP Paribas – Chi nhánh Hà Nội',
     logo: 'https://cdn.vietqr.io/img/BNP.png',
+    transferSupported: false,
   },
   {
     bin: '963688',
@@ -77,6 +89,7 @@ export const BANKS = [
     shortName: 'BOCHK',
     name: 'Ngân hàng Bank of China (Hong Kong) Limited – Chi nhánh Hồ Chí Minh',
     logo: 'https://cdn.vietqr.io/img/BOCHK.png',
+    transferSupported: false,
   },
   {
     bin: '970465',
@@ -84,6 +97,7 @@ export const BANKS = [
     shortName: 'BSP',
     name: 'Ngân hàng SinoPac - Chi nhánh Thành phố Hồ Chí Minh',
     logo: 'https://cdn.vietqr.io/img/BSP.png',
+    transferSupported: false,
   },
   {
     bin: '546034',
@@ -91,6 +105,7 @@ export const BANKS = [
     shortName: 'CAKE',
     name: 'TMCP Việt Nam Thịnh Vượng - Ngân hàng số CAKE by VPBank',
     logo: 'https://cdn.vietqr.io/img/CAKE.png',
+    transferSupported: true,
   },
   {
     bin: '970444',
@@ -98,6 +113,7 @@ export const BANKS = [
     shortName: 'CBBank',
     name: 'Ngân hàng Thương mại trách nhiệm hữu hạn một thành viên Ngoại thương Công nghệ số (Vietcombank Neo Limited)',
     logo: 'https://cdn.vietqr.io/img/VCBNeo.png',
+    transferSupported: true,
   },
   {
     bin: '422589',
@@ -105,6 +121,7 @@ export const BANKS = [
     shortName: 'CIMB',
     name: 'Ngân hàng TNHH MTV CIMB Việt Nam',
     logo: 'https://cdn.vietqr.io/img/CIMB.png',
+    transferSupported: true,
   },
   {
     bin: '533948',
@@ -112,6 +129,7 @@ export const BANKS = [
     shortName: 'Citibank',
     name: 'Ngân hàng Citibank, N.A. - Chi nhánh Hà Nội',
     logo: 'https://cdn.vietqr.io/img/CITIBANK.png',
+    transferSupported: false,
   },
   {
     bin: '970446',
@@ -119,6 +137,7 @@ export const BANKS = [
     shortName: 'COOPBANK',
     name: 'Ngân hàng Hợp tác xã Việt Nam',
     logo: 'https://cdn.vietqr.io/img/COOPBANK.png',
+    transferSupported: true,
   },
   {
     bin: '168999',
@@ -126,6 +145,7 @@ export const BANKS = [
     shortName: 'CUBHCM',
     name: 'Ngân hàng Cathay United Bank – Chi nhánh Hồ Chí Minh',
     logo: 'https://cdn.vietqr.io/img/CUB.png',
+    transferSupported: false,
   },
   {
     bin: '796500',
@@ -133,6 +153,7 @@ export const BANKS = [
     shortName: 'DBSBank',
     name: 'DBS Bank Ltd - Chi nhánh Thành phố Hồ Chí Minh',
     logo: 'https://cdn.vietqr.io/img/DBS.png',
+    transferSupported: false,
   },
   {
     bin: '963686',
@@ -140,6 +161,7 @@ export const BANKS = [
     shortName: 'ESUN',
     name: 'Ngân hàng Thương mại TNHH E.SUN – Chi nhánh Đồng Nai (ESUNBANK)',
     logo: 'https://cdn.vietqr.io/img/ESUN.png',
+    transferSupported: false,
   },
   {
     bin: '970431',
@@ -147,6 +169,7 @@ export const BANKS = [
     shortName: 'Eximbank',
     name: 'Ngân hàng TMCP Xuất Nhập khẩu Việt Nam',
     logo: 'https://cdn.vietqr.io/img/EIB.png',
+    transferSupported: true,
   },
   {
     bin: '970408',
@@ -154,6 +177,7 @@ export const BANKS = [
     shortName: 'GPBank',
     name: 'Ngân hàng Thương mại TNHH MTV Dầu Khí Toàn Cầu',
     logo: 'https://cdn.vietqr.io/img/GPB.png',
+    transferSupported: false,
   },
   {
     bin: '970437',
@@ -161,6 +185,7 @@ export const BANKS = [
     shortName: 'HDBank',
     name: 'Ngân hàng TMCP Phát triển Thành phố Hồ Chí Minh',
     logo: 'https://cdn.vietqr.io/img/HDB.png',
+    transferSupported: true,
   },
   {
     bin: '970442',
@@ -168,6 +193,7 @@ export const BANKS = [
     shortName: 'HongLeong',
     name: 'Ngân hàng TNHH MTV Hong Leong Việt Nam',
     logo: 'https://cdn.vietqr.io/img/HLBVN.png',
+    transferSupported: false,
   },
   {
     bin: '458761',
@@ -175,20 +201,23 @@ export const BANKS = [
     shortName: 'HSBC',
     name: 'Ngân hàng TNHH MTV HSBC (Việt Nam)',
     logo: 'https://cdn.vietqr.io/img/HSBC.png',
+    transferSupported: false,
   },
   {
     bin: '970456',
     code: 'IBK - HCM',
     shortName: 'IBKHCM',
-    name: 'Ngân hàng Công nghiệp Hàn Quốc - Chi nhánh TP. Hồ Chí Minh',
+    name: 'Ngân hàng Công nghiệp Hàn Quốc - Chi nhánh TP. Hồ Chí Minh',
     logo: 'https://cdn.vietqr.io/img/IBK.png',
+    transferSupported: false,
   },
   {
     bin: '970455',
     code: 'IBK - HN',
     shortName: 'IBKHN',
-    name: 'Ngân hàng Công nghiệp Hàn Quốc - Chi nhánh Hà Nội',
+    name: 'Ngân hàng Công nghiệp Hàn Quốc - Chi nhánh Hà Nội',
     logo: 'https://cdn.vietqr.io/img/IBK.png',
+    transferSupported: false,
   },
   {
     bin: '963669',
@@ -196,6 +225,7 @@ export const BANKS = [
     shortName: 'ICBC',
     name: 'Ngân hàng Công thương Trung Quốc – Chi nhánh thành phố Hà Nội',
     logo: 'https://cdn.vietqr.io/img/ICBC.png',
+    transferSupported: false,
   },
   {
     bin: '970434',
@@ -203,6 +233,7 @@ export const BANKS = [
     shortName: 'IndovinaBank',
     name: 'Ngân hàng TNHH Indovina',
     logo: 'https://cdn.vietqr.io/img/IVB.png',
+    transferSupported: true,
   },
   {
     bin: '668888',
@@ -210,6 +241,7 @@ export const BANKS = [
     shortName: 'KBank',
     name: 'Ngân hàng Đại chúng TNHH Kasikornbank',
     logo: 'https://cdn.vietqr.io/img/KBank.png',
+    transferSupported: true,
   },
   {
     bin: '970466',
@@ -217,6 +249,7 @@ export const BANKS = [
     shortName: 'KEBHanaHCM',
     name: 'Ngân hàng KEB Hana – Chi nhánh Thành phố Hồ Chí Minh',
     logo: 'https://cdn.vietqr.io/img/KEBHANAHCM.png',
+    transferSupported: false,
   },
   {
     bin: '970467',
@@ -224,6 +257,7 @@ export const BANKS = [
     shortName: 'KEBHANAHN',
     name: 'Ngân hàng KEB Hana – Chi nhánh Hà Nội',
     logo: 'https://cdn.vietqr.io/img/KEBHANAHN.png',
+    transferSupported: false,
   },
   {
     bin: '970452',
@@ -231,6 +265,7 @@ export const BANKS = [
     shortName: 'KienLongBank',
     name: 'Ngân hàng TMCP Kiên Long',
     logo: 'https://cdn.vietqr.io/img/KLB.png',
+    transferSupported: true,
   },
   {
     bin: '970463',
@@ -238,6 +273,7 @@ export const BANKS = [
     shortName: 'KookminHCM',
     name: 'Ngân hàng Kookmin - Chi nhánh Thành phố Hồ Chí Minh',
     logo: 'https://cdn.vietqr.io/img/KB.png',
+    transferSupported: true,
   },
   {
     bin: '970462',
@@ -245,6 +281,7 @@ export const BANKS = [
     shortName: 'KookminHN',
     name: 'Ngân hàng Kookmin - Chi nhánh Hà Nội',
     logo: 'https://cdn.vietqr.io/img/KB.png',
+    transferSupported: true,
   },
   {
     bin: '970449',
@@ -252,13 +289,15 @@ export const BANKS = [
     shortName: 'LPBank',
     name: 'Ngân hàng TMCP Lộc Phát Việt Nam',
     logo: 'https://cdn.vietqr.io/img/LPBANK.png',
+    transferSupported: true,
   },
   {
     bin: '977777',
     code: 'MAFC',
     shortName: 'MAFC',
-    name: 'Công ty Tài chính TNHH MTV Mirae Asset (Việt Nam) ',
+    name: 'Công ty Tài chính TNHH MTV Mirae Asset (Việt Nam)',
     logo: 'https://cdn.vietqr.io/img/MAFC.png',
+    transferSupported: false,
   },
   {
     bin: '970422',
@@ -266,6 +305,7 @@ export const BANKS = [
     shortName: 'MBBank',
     name: 'Ngân hàng TMCP Quân đội',
     logo: 'https://cdn.vietqr.io/img/MB.png',
+    transferSupported: true,
   },
   {
     bin: '970414',
@@ -273,6 +313,7 @@ export const BANKS = [
     shortName: 'MBV',
     name: 'Ngân hàng TNHH MTV Việt Nam Hiện Đại',
     logo: 'https://cdn.vietqr.io/img/MBV.png',
+    transferSupported: true,
   },
   {
     bin: '971025',
@@ -280,6 +321,7 @@ export const BANKS = [
     shortName: 'MoMo',
     name: 'CTCP Dịch Vụ Di Động Trực Tuyến',
     logo: 'https://cdn.vietqr.io/img/momo.png',
+    transferSupported: true,
   },
   {
     bin: '970426',
@@ -287,6 +329,7 @@ export const BANKS = [
     shortName: 'MSB',
     name: 'Ngân hàng TMCP Hàng Hải',
     logo: 'https://cdn.vietqr.io/img/MSB.png',
+    transferSupported: true,
   },
   {
     bin: '971032',
@@ -294,6 +337,7 @@ export const BANKS = [
     shortName: 'MVAS',
     name: 'Trung tâm Dịch vụ số Mobifone – Chi nhánh Tổng Công ty viễn thông Mobifone',
     logo: 'https://cdn.vietqr.io/img/MVAS.png',
+    transferSupported: true,
   },
   {
     bin: '970428',
@@ -301,6 +345,7 @@ export const BANKS = [
     shortName: 'NamABank',
     name: 'Ngân hàng TMCP Nam Á',
     logo: 'https://cdn.vietqr.io/img/NAB.png',
+    transferSupported: true,
   },
   {
     bin: '970419',
@@ -308,6 +353,7 @@ export const BANKS = [
     shortName: 'NCB',
     name: 'Ngân hàng TMCP Quốc Dân',
     logo: 'https://cdn.vietqr.io/img/NCB.png',
+    transferSupported: true,
   },
   {
     bin: '801011',
@@ -315,6 +361,7 @@ export const BANKS = [
     shortName: 'Nonghyup',
     name: 'Ngân hàng Nonghyup - Chi nhánh Hà Nội',
     logo: 'https://cdn.vietqr.io/img/NHB%20HN.png',
+    transferSupported: false,
   },
   {
     bin: '970448',
@@ -322,6 +369,7 @@ export const BANKS = [
     shortName: 'OCB',
     name: 'Ngân hàng TMCP Phương Đông',
     logo: 'https://cdn.vietqr.io/img/OCB.png',
+    transferSupported: true,
   },
   {
     bin: '970430',
@@ -329,6 +377,7 @@ export const BANKS = [
     shortName: 'PGBank',
     name: 'Ngân hàng TMCP Thịnh vượng và Phát triển',
     logo: 'https://cdn.vietqr.io/img/PGB.png',
+    transferSupported: true,
   },
   {
     bin: '970439',
@@ -336,13 +385,15 @@ export const BANKS = [
     shortName: 'PublicBank',
     name: 'Ngân hàng TNHH MTV Public Việt Nam',
     logo: 'https://cdn.vietqr.io/img/PBVN.png',
+    transferSupported: false,
   },
   {
     bin: '970412',
     code: 'PVCB',
     shortName: 'PVcomBank',
-    name: 'Ngân hàng TMCP Đại Chúng Việt Nam',
+    name: 'Ngân hàng TMCP Đại Chúng Việt Nam',
     logo: 'https://cdn.vietqr.io/img/PVCB.png',
+    transferSupported: true,
   },
   {
     bin: '971133',
@@ -350,6 +401,7 @@ export const BANKS = [
     shortName: 'PVcomBank Pay',
     name: 'Ngân hàng số PVcomBank',
     logo: 'https://cdn.vietqr.io/img/PVCB%20Pay.png',
+    transferSupported: true,
   },
   {
     bin: '970403',
@@ -357,6 +409,7 @@ export const BANKS = [
     shortName: 'Sacombank',
     name: 'Ngân hàng TMCP Sài Gòn Tài Lộc',
     logo: 'https://cdn.vietqr.io/img/SACOMBANK.png',
+    transferSupported: true,
   },
   {
     bin: '970400',
@@ -364,6 +417,7 @@ export const BANKS = [
     shortName: 'SaigonBank',
     name: 'Ngân hàng TMCP Sài Gòn Công Thương',
     logo: 'https://cdn.vietqr.io/img/SGICB.png',
+    transferSupported: true,
   },
   {
     bin: '970429',
@@ -371,13 +425,15 @@ export const BANKS = [
     shortName: 'SCB',
     name: 'Ngân hàng TMCP Sài Gòn',
     logo: 'https://cdn.vietqr.io/img/SCB.png',
+    transferSupported: true,
   },
   {
     bin: '970440',
     code: 'SEAB',
     shortName: 'SeABank',
-    name: 'Ngân hàng TMCP Đông Nam Á',
+    name: 'Ngân hàng TMCP Đông Nam Á',
     logo: 'https://cdn.vietqr.io/img/SEAB.png',
+    transferSupported: true,
   },
   {
     bin: '970443',
@@ -385,6 +441,7 @@ export const BANKS = [
     shortName: 'SHB',
     name: 'Ngân hàng TMCP Sài Gòn - Hà Nội',
     logo: 'https://cdn.vietqr.io/img/SHB.png',
+    transferSupported: true,
   },
   {
     bin: '970424',
@@ -392,6 +449,7 @@ export const BANKS = [
     shortName: 'ShinhanBank',
     name: 'Ngân hàng TNHH MTV Shinhan Việt Nam',
     logo: 'https://cdn.vietqr.io/img/SHBVN.png',
+    transferSupported: true,
   },
   {
     bin: '970410',
@@ -399,6 +457,7 @@ export const BANKS = [
     shortName: 'StandardChartered',
     name: 'Ngân hàng TNHH MTV Standard Chartered Bank Việt Nam',
     logo: 'https://cdn.vietqr.io/img/SCVN.png',
+    transferSupported: false,
   },
   {
     bin: '970407',
@@ -406,6 +465,7 @@ export const BANKS = [
     shortName: 'Techcombank',
     name: 'Ngân hàng TMCP Kỹ thương Việt Nam',
     logo: 'https://cdn.vietqr.io/img/TCB.png',
+    transferSupported: true,
   },
   {
     bin: '963388',
@@ -413,6 +473,7 @@ export const BANKS = [
     shortName: 'Timo',
     name: 'Ngân hàng số Timo by Ban Viet Bank (Timo by Ban Viet Bank)',
     logo: 'https://cdn.vietqr.io/img/TIMO.png',
+    transferSupported: true,
   },
   {
     bin: '963326',
@@ -420,6 +481,7 @@ export const BANKS = [
     shortName: 'TNEX',
     name: 'TNEX by MSB',
     logo: 'https://cdn.vietqr.io/img/TNEX.png',
+    transferSupported: false,
   },
   {
     bin: '970423',
@@ -427,6 +489,7 @@ export const BANKS = [
     shortName: 'TPBank',
     name: 'Ngân hàng TMCP Tiên Phong',
     logo: 'https://cdn.vietqr.io/img/TPB.png',
+    transferSupported: true,
   },
   {
     bin: '546035',
@@ -434,6 +497,7 @@ export const BANKS = [
     shortName: 'Ubank',
     name: 'TMCP Việt Nam Thịnh Vượng - Ngân hàng số Ubank by VPBank',
     logo: 'https://cdn.vietqr.io/img/Ubank.png',
+    transferSupported: true,
   },
   {
     bin: '970458',
@@ -441,6 +505,7 @@ export const BANKS = [
     shortName: 'UnitedOverseas',
     name: 'Ngân hàng United Overseas - Chi nhánh TP. Hồ Chí Minh',
     logo: 'https://cdn.vietqr.io/img/UOB.png',
+    transferSupported: false,
   },
   {
     bin: '999888',
@@ -448,13 +513,15 @@ export const BANKS = [
     shortName: 'VBSP',
     name: 'Ngân hàng Chính sách Xã hội',
     logo: 'https://cdn.vietqr.io/img/VBSP.png',
+    transferSupported: false,
   },
   {
     bin: '970441',
     code: 'VIB',
     shortName: 'VIB',
-    name: 'Ngân hàng TMCP Quốc tế Việt Nam',
+    name: 'Ngân hàng TMCP Quốc tế Việt Nam',
     logo: 'https://cdn.vietqr.io/img/VIB.png',
+    transferSupported: true,
   },
   {
     bin: '970427',
@@ -462,6 +529,7 @@ export const BANKS = [
     shortName: 'VietABank',
     name: 'Ngân hàng TMCP Việt Á',
     logo: 'https://cdn.vietqr.io/img/VAB.png',
+    transferSupported: true,
   },
   {
     bin: '970433',
@@ -469,20 +537,23 @@ export const BANKS = [
     shortName: 'VietBank',
     name: 'Ngân hàng TMCP Việt Nam Thương Tín',
     logo: 'https://cdn.vietqr.io/img/VIETBANK.png',
+    transferSupported: true,
   },
   {
     bin: '970454',
     code: 'VCCB',
     shortName: 'VietCapitalBank',
-    name: 'Ngân hàng TMCP Bản Việt',
+    name: 'Ngân hàng TMCP Bản Việt',
     logo: 'https://cdn.vietqr.io/img/VCCB.png',
+    transferSupported: true,
   },
   {
     bin: '970436',
     code: 'VCB',
     shortName: 'Vietcombank',
-    name: 'Ngân hàng TMCP Ngoại Thương Việt Nam',
+    name: 'Ngân hàng TMCP Ngoại Thương Việt Nam',
     logo: 'https://cdn.vietqr.io/img/VCB.png',
+    transferSupported: true,
   },
   {
     bin: '970415',
@@ -490,6 +561,7 @@ export const BANKS = [
     shortName: 'VietinBank',
     name: 'Ngân hàng TMCP Công thương Việt Nam',
     logo: 'https://cdn.vietqr.io/img/ICB.png',
+    transferSupported: true,
   },
   {
     bin: '971005',
@@ -497,6 +569,7 @@ export const BANKS = [
     shortName: 'ViettelMoney',
     name: 'Tổng Công ty Dịch vụ số Viettel - Chi nhánh tập đoàn công nghiệp viễn thông Quân Đội',
     logo: 'https://cdn.vietqr.io/img/VTLMONEY.png',
+    transferSupported: false,
   },
   {
     bin: '970406',
@@ -504,6 +577,7 @@ export const BANKS = [
     shortName: 'Vikki',
     name: 'Ngân hàng TNHH Một thành viên số Vikki',
     logo: 'https://cdn.vietqr.io/img/DOB.png',
+    transferSupported: false,
   },
   {
     bin: '971011',
@@ -511,6 +585,7 @@ export const BANKS = [
     shortName: 'VNPTMoney',
     name: 'Trung tâm dịch vụ tài chính số VNPT- Chi nhánh Tổng công ty truyền thông (VNPT Fintech)',
     logo: 'https://cdn.vietqr.io/img/VNPTMONEY.png',
+    transferSupported: false,
   },
   {
     bin: '970432',
@@ -518,6 +593,7 @@ export const BANKS = [
     shortName: 'VPBank',
     name: 'Ngân hàng TMCP Việt Nam Thịnh Vượng',
     logo: 'https://cdn.vietqr.io/img/VPB.png',
+    transferSupported: true,
   },
   {
     bin: '970421',
@@ -525,6 +601,7 @@ export const BANKS = [
     shortName: 'VRB',
     name: 'Ngân hàng Liên doanh Việt - Nga',
     logo: 'https://cdn.vietqr.io/img/VRB.png',
+    transferSupported: false,
   },
   {
     bin: '970457',
@@ -532,6 +609,7 @@ export const BANKS = [
     shortName: 'Woori',
     name: 'Ngân hàng TNHH MTV Woori Việt Nam',
     logo: 'https://cdn.vietqr.io/img/WVN.png',
+    transferSupported: true,
   },
   {
     bin: '971101',
@@ -539,16 +617,18 @@ export const BANKS = [
     shortName: 'ZaloPay',
     name: 'Ví điện tử ZaloPay',
     logo: 'https://cdn.vietqr.io/img/ZALOPAY.png',
+    transferSupported: true,
   },
 ] as const;
 
 export type Bank = (typeof BANKS)[number];
 
-// Mã BIN 6 số hợp lệ — DTO dùng để chặn bankBin ngoài danh sách.
+// Mã BIN 6 số hợp lệ.
 export const BANK_BINS: string[] = BANKS.map((bank) => bank.bin);
 
 const BANK_BIN_SET = new Set<string>(BANK_BINS);
 
+// BIN thuộc danh sách — DTO dùng để chặn bankBin lạ lúc ghi; lệnh chi dùng để không vẽ QR với BIN rác.
 export function isKnownBankBin(bin: string): boolean {
   return BANK_BIN_SET.has(bin);
 }

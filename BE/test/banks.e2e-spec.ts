@@ -18,24 +18,36 @@ describe('Banks: danh sách ngân hàng (e2e)', () => {
     await ctx?.app.close();
   });
 
-  it('GET /banks không token → 200, mảng có bin/shortName/name', async () => {
+  it('GET /banks không token → 200, mảng có bin/code/shortName/name/logo/transferSupported, cache 1 ngày', async () => {
     const res = await request(http).get(`${API}/banks`).expect(200);
+    expect(res.headers['cache-control']).toBe('public, max-age=86400');
     const banks = res.body as Record<string, unknown>[];
     expect(Array.isArray(banks)).toBe(true);
     expect(banks.length).toBeGreaterThan(0);
     for (const bank of banks) {
-      expect(bank).toEqual(
-        expect.objectContaining({
-          bin: expect.stringMatching(/^\d{6}$/),
-          shortName: expect.any(String),
-          name: expect.any(String),
-        }),
-      );
+      expect(bank).toEqual({
+        bin: expect.stringMatching(/^\d{6}$/),
+        code: expect.any(String),
+        shortName: expect.any(String),
+        name: expect.any(String),
+        logo: expect.stringMatching(/^https:\/\//),
+        transferSupported: expect.any(Boolean),
+      });
     }
     expect(banks).toEqual(
       expect.arrayContaining([
-        expect.objectContaining({ bin: '970422', shortName: 'MBBank' }),
-        expect.objectContaining({ bin: '970436', shortName: 'Vietcombank' }),
+        expect.objectContaining({
+          bin: '970422',
+          code: 'MB',
+          shortName: 'MBBank',
+          logo: 'https://cdn.vietqr.io/img/MB.png',
+        }),
+        expect.objectContaining({
+          bin: '970436',
+          code: 'VCB',
+          shortName: 'Vietcombank',
+          logo: 'https://cdn.vietqr.io/img/VCB.png',
+        }),
       ]),
     );
   });

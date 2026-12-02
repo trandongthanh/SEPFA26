@@ -212,6 +212,50 @@ describe('Order flow DRAFT → IN_CARE (e2e)', () => {
     expect(again.body.message).toBe('INVALID_STATE_TRANSITION');
   });
 
+  // Giá gói đã khoá (chốt 01/12/2026): Nhận đơn không kèm giá, giá công = giá gói × số cây.
+  const priceOf = async (orderId: string) => {
+    const [row] = (await ctx.dataSource.query(
+      `SELECT status, provisional_total, base_price_snapshot, plant_count
+         FROM service_orders WHERE id = $1`,
+      [orderId],
+    )) as Record<string, any>[];
+    return row;
+  };
+
+  it('giá gói đã khoá: Nhận đơn kèm proposedTotal → 400, đơn vẫn PENDING_PROVIDER, giá không đổi', async () => {
+    const c = await setup();
+    await submit(c);
+    const before = await priceOf(c.order.orderId);
+    await post(`${c.order.orderId}/negotiation/respond`, c.provider.auth, {
+      response: 'ACCEPT',
+      proposedTotal: '300000',
+    }).expect(400);
+    const after = await priceOf(c.order.orderId);
+    expect(after.status).toBe('PENDING_PROVIDER');
+    expect(after.provisional_total).toBe(before.provisional_total);
+  });
+
+  it('giá gói đã khoá: Nhận đơn → AGREEMENT_PENDING, giá = giá gói × số cây, negotiations.proposed_total NULL', async () => {
+    const c = await setup();
+    await submit(c);
+    const res = await accept(c);
+    expect(res.body.status).toBe('AGREEMENT_PENDING');
+    const order = await priceOf(c.order.orderId);
+    expect(order.status).toBe('AGREEMENT_PENDING');
+    expect(BigInt(order.provisional_total)).toBe(
+      BigInt(order.base_price_snapshot) * BigInt(order.plant_count),
+    );
+    // Đơn mẫu 2 cây × 200.000.
+    expect(order.provisional_total).toBe('400000');
+    const [negotiation] = (await ctx.dataSource.query(
+      `SELECT provider_response, proposed_total FROM negotiations
+        WHERE service_order_id = $1`,
+      [c.order.orderId],
+    )) as Record<string, any>[];
+    expect(negotiation.provider_response).toBe('ACCEPT');
+    expect(negotiation.proposed_total).toBeNull();
+  });
+
   it('cây thiếu ảnh → 400 MISSING_INITIAL_PHOTO, đơn vẫn DRAFT', async () => {
     const c = await setup({ withPhotos: false });
     const res = await post(`${c.order.orderId}/submit`, c.customer.auth).expect(

@@ -10,7 +10,7 @@ import {
 
 describe('settlement', () => {
   describe('agreedServiceTotal — giá công chốt lúc nhận cây theo giá đã ký', () => {
-    it('nhận đủ cây → đúng giá đã ký (kể cả vườn hạ / tăng giá)', () => {
+    it('nhận đủ cây → đúng giá đã ký (kể cả đơn cũ từng đổi giá)', () => {
       expect(agreedServiceTotal(300_000n, 2, 2)).toBe(300_000n);
       expect(agreedServiceTotal(500_000n, 2, 2)).toBe(500_000n);
     });
