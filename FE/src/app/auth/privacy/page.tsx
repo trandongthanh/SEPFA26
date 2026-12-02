@@ -1,5 +1,6 @@
 'use client';
 
+import { useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   SafetyOutlined,
@@ -10,6 +11,11 @@ import {
 } from '@ant-design/icons';
 import LegalDocumentLayout, { DocumentSection } from '@/features/auth/components/LegalDocumentLayout';
 import { useAgreementStore } from '@/stores/agreement.store';
+import { legalDocumentsApi, type LegalDocumentView } from '@/lib/legal-documents.api';
+import {
+  formatLegalUpdatedAt,
+  mapLegalSectionsToLayout,
+} from '@/features/legal-documents/renderLegalSection';
 
 const privacySections: DocumentSection[] = [
   {
@@ -221,6 +227,27 @@ export default function PrivacyPage() {
   const termsAgreed = useAgreementStore((s) => s.termsAgreed);
   const privacyAgreed = useAgreementStore((s) => s.privacyAgreed);
   const setPrivacyAgreed = useAgreementStore((s) => s.setPrivacyAgreed);
+  const [doc, setDoc] = useState<LegalDocumentView | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    legalDocumentsApi
+      .getPublic('PRIVACY')
+      .then((res) => {
+        if (active && res && res.sections.length > 0) setDoc(res);
+      })
+      .catch(() => {
+        // Giữ nội dung mặc định nếu API tạm gián đoạn
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const sections = useMemo(
+    () => (doc ? mapLegalSectionsToLayout(doc.sections) : privacySections),
+    [doc],
+  );
 
   const handleAgree = () => {
     setPrivacyAgreed(true);
@@ -238,9 +265,10 @@ export default function PrivacyPage() {
 
   return (
     <LegalDocumentLayout
-      title="Chính sách bảo mật"
-      lastUpdated="Cập nhật lần cuối: 24/10/2023"
-      sections={privacySections}
+      title={doc?.title || 'Chính sách bảo mật'}
+      lastUpdated={doc ? formatLegalUpdatedAt(doc.updatedAt) : 'Cập nhật lần cuối: 24/10/2023'}
+      intro={doc?.intro ? <p className="whitespace-pre-line">{doc.intro}</p> : undefined}
+      sections={sections}
       checkboxLabel="Tôi đã đọc và đồng ý với Chính sách bảo mật này"
       buttonLabel="Xác nhận đồng ý"
       initialChecked={privacyAgreed}
