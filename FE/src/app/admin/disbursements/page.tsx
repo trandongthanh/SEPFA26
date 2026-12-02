@@ -273,9 +273,14 @@ export default function AdminDisbursementsPage() {
               <BankOutlined className="text-[#6027D2]" />
               <span>{record.bank.bankName}</span>
               {record.qrImageUrl && (
-                <Tag color="purple" className="!m-0 !text-[10px] !leading-tight !px-1.5">
-                  VietQR
-                </Tag>
+                <button
+                  type="button"
+                  onClick={() => handleOpenPayModal(record)}
+                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#F3E8FF] text-[#6027D2] hover:bg-[#E9D5FF] text-[10px] font-bold cursor-pointer border-0 transition-colors"
+                  title="Bấm để mở mã VietQR chuyển khoản"
+                >
+                  Xem VietQR
+                </button>
               )}
             </div>
             <div className="font-mono text-[#4B4764]">{record.bank.bankAccount}</div>

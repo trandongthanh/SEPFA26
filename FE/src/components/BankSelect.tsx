@@ -52,20 +52,34 @@ export default function BankSelect({
   }, []);
 
   // Khớp theo bankBin trước; nếu hồ sơ cũ chưa có bankBin thì khớp theo shortName/code/name
-  const selectedBin = useMemo(() => {
-    if (bankBin && banks.some((b) => b.bin === bankBin)) return bankBin;
+  const matchedBank = useMemo(() => {
+    if (bankBin) {
+      const byBin = banks.find((b) => b.bin === bankBin);
+      if (byBin) return byBin;
+    }
     if (bankName && banks.length > 0) {
       const normalized = bankName.trim().toLowerCase();
-      const matched = banks.find(
-        (b) =>
-          b.shortName.toLowerCase() === normalized ||
-          b.code.toLowerCase() === normalized ||
-          b.name.toLowerCase() === normalized
+      return (
+        banks.find(
+          (b) =>
+            b.shortName.toLowerCase() === normalized ||
+            b.code.toLowerCase() === normalized ||
+            b.name.toLowerCase() === normalized
+        ) ?? null
       );
-      if (matched) return matched.bin;
     }
-    return undefined;
+    return null;
   }, [bankBin, bankName, banks]);
+
+  const selectedBin = matchedBank?.bin;
+
+  // Hồ sơ cũ chỉ có bankName (chưa có bankBin): tự động đồng bộ bankBin vào form
+  // để người dùng bấm Lưu trực tiếp cũng lưu luôn mã BIN sinh VietQR.
+  useEffect(() => {
+    if (!bankBin && matchedBank) {
+      onSelectBank({ bankName: matchedBank.shortName, bankBin: matchedBank.bin });
+    }
+  }, [bankBin, matchedBank, onSelectBank]);
 
   const options = useMemo(
     () =>
