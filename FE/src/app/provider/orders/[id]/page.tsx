@@ -794,6 +794,16 @@ export default function ProviderOrderDetailPage() {
                 </Button>
               )}
 
+              {order.status === 'HANDOVER_IN_PROGRESS' && (
+                <Button
+                  icon={<AppstoreAddOutlined />}
+                  onClick={handleOpenAddonModal}
+                  className="!h-9 !px-4 !rounded-xl !bg-[#F5F3FF] !border !border-[#DDD6FE] !text-[#6027D2] hover:!bg-[#EDE9FE] font-semibold text-xs"
+                >
+                  + Đề xuất dịch vụ thêm
+                </Button>
+              )}
+
               {order.status === 'IN_CARE' && (
                 <>
                   <Button
@@ -1245,6 +1255,16 @@ export default function ProviderOrderDetailPage() {
                 </div>
               </div>
 
+              {order.status === 'HANDOVER_IN_PROGRESS' && (
+                <Button
+                  icon={<AppstoreAddOutlined />}
+                  onClick={handleOpenAddonModal}
+                  className="!h-9 !px-4 !rounded-xl !bg-[#F5F3FF] !border !border-[#DDD6FE] !text-[#6027D2] hover:!bg-[#EDE9FE] font-semibold text-xs"
+                >
+                  + Đề xuất dịch vụ thêm
+                </Button>
+              )}
+
               {order.status === 'IN_CARE' && (
                 <Button
                   type="primary"
@@ -1267,9 +1287,10 @@ export default function ProviderOrderDetailPage() {
                 <p className="text-sm font-semibold text-[#4B4764]">
                   Đơn hàng này chưa có dịch vụ phát sinh ngoài gói nào.
                 </p>
-                {order.status === 'IN_CARE' && (
+                {(order.status === 'IN_CARE' || order.status === 'HANDOVER_IN_PROGRESS') && (
                   <p className="text-xs text-[#8B86A4] max-w-lg mx-auto">
-                    Trong quá trình chăm sóc nếu phát hiện cây bị nấm bệnh, cần thay chậu, phun thuốc đặc trị... nhà vườn hãy bấm nút <strong>"+ Đề xuất dịch vụ thêm"</strong> để gửi báo giá cho khách duyệt.
+                    Trong quá trình khám nhận cây hoặc chăm sóc nếu phát hiện cây bị nấm bệnh, cần thay chậu, phun thuốc đặc trị... nhà vườn hãy bấm nút <strong>"+ Đề xuất dịch vụ thêm"</strong> để gửi báo giá cho khách duyệt.
+                    {order.status === 'HANDOVER_IN_PROGRESS' && ' (Khách sẽ xác nhận và thanh toán sau khi cây vào giai đoạn Đang chăm sóc).'}
                   </p>
                 )}
               </div>
@@ -1356,6 +1377,22 @@ export default function ProviderOrderDetailPage() {
                           </div>
                         )}
                       </div>
+
+                      {/* Lý do hết hạn / tự đóng add-on */}
+                      {ad.status === 'EXPIRED' && (
+                        <div className="p-3.5 rounded-xl bg-gray-50 border border-gray-200 text-xs text-gray-700">
+                          <strong>Lý do đóng đề xuất: </strong>
+                          {ad.expiredReason === 'ORDER_CANCELLED'
+                            ? 'Đơn hàng đã bị huỷ.'
+                            : ad.expiredReason === 'PLANT_REJECTED'
+                            ? 'Chậu cây tương ứng đã bị từ chối tiếp nhận lúc bàn giao.'
+                            : ad.expiredReason === 'ORDER_RETURNING'
+                            ? 'Đơn hàng đã chuyển sang giai đoạn trả cây.'
+                            : ad.expiredReason === 'NOT_PAID'
+                            ? 'Khách chưa thanh toán trong thời hạn quy định.'
+                            : 'Hết hạn phản hồi từ khách hàng.'}
+                        </div>
+                      )}
 
                       {/* Vườn đã trả lại add-on: khách được hoàn giá + 6% */}
                       {ad.status === 'REFUNDED' && (

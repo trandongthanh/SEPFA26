@@ -5,6 +5,7 @@ import {
   CarOutlined,
   AuditOutlined,
   FileDoneOutlined,
+  FileProtectOutlined,
   InteractionOutlined,
   LogoutOutlined,
   RollbackOutlined,
@@ -52,6 +53,7 @@ export default function AdminSidebar({ variant = 'fixed' }: { variant?: 'fixed' 
     if (pathname.startsWith('/admin/verify/packages')) return ['/admin/verify/packages'];
     if (pathname.startsWith('/admin/users')) return ['/admin/users'];
     if (pathname.startsWith('/admin/disputes')) return ['/admin/disputes'];
+    if (pathname.startsWith('/admin/legal-documents')) return ['/admin/legal-documents'];
     return [pathname];
   };
 
@@ -113,6 +115,12 @@ export default function AdminSidebar({ variant = 'fixed' }: { variant?: 'fixed' 
       icon: <CarOutlined />,
       label: 'Phí lấy cây',
       onClick: () => router.push('/admin/shipping-rates'),
+    },
+    {
+      key: '/admin/legal-documents',
+      icon: <FileProtectOutlined />,
+      label: 'Điều khoản & Chính sách',
+      onClick: () => router.push('/admin/legal-documents'),
     },
     {
       key: '/admin/users',
