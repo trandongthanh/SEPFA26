@@ -19,7 +19,11 @@ import { SecurityDeposit } from '../payments/entities/security-deposit.entity';
 import { settleOrder } from '../payments/settle-order';
 import { agreedServiceTotal } from '../payments/settlement';
 import { ProviderProfile } from '../providers/entities/provider-profile.entity';
-import { closeAddonsForReturn } from './addon-expiry';
+import {
+  closeAddonsForCancel,
+  closeAddonsForRejectedPlants,
+  closeAddonsForReturn,
+} from './addon-expiry';
 import {
   CANCEL_LABELS,
   type CancelledBy,
@@ -189,11 +193,14 @@ export class HandoverService {
   /**
    * POST /orders/:id/handover/complete — chốt thẩm định
    * (→ HANDOVER_AWAITING_CONFIRM). Giá công chốt = giá đã ký (provisionalTotal) × số cây được nhận
-   * / tổng số cây, server tự tính (vườn không sửa giá lúc này). Mỗi cây được nhận có mức đền: có khai giá = giá khai,
+   * / tổng số cây, server tự tính (vườn không sửa giá lúc này; giá gói đã khoá từ 01/12/2026, công thức vẫn đúng
+   * cho đơn cũ từng đổi giá). Mỗi cây được nhận có mức đền: có khai giá = giá khai,
    * không khai = 2 × giá gói; tổng mức đền = tiền bảo đảm vườn sẽ phải nộp.
    * Đơn mẫu 2 cây × 200.000, cây A khai 3.000.000, cây B không khai: finalTotal 400.000,
    * mức đền 3.000.000 + 400.000 → securityDepositAmount 3.400.000.
    * REJECT toàn bộ thì không cho complete — ép đường cancel để logic tiền hủy nằm 1 chỗ.
+   * Đề xuất add-on còn chờ trả lời gắn với cây bị REJECT → đóng (EXPIRED / PLANT_REJECTED) cùng transaction;
+   * từ lúc này vườn không đề xuất thêm được (khách đang xem đúng bộ đề xuất đi kèm biên bản).
    */
   async completeHandover(accountId: string, orderId: string) {
     const order = await this.getOrderAsProvider(accountId, orderId);
@@ -215,9 +222,10 @@ export class HandoverService {
       // Không còn gì để chăm — đúng luồng là provider HỦY đơn (hoàn 100% kể cả ship).
       throw new BadRequestException('ALL_PLANTS_REJECTED');
     }
-    // Mức đền tính theo giá gói (basePrice); giá công tính theo giá ĐÃ KÝ (provisionalTotal có thể là
-    // giá vườn chốt lại khi Nhận đơn) chia đều theo cây — tính theo giá gói thì đơn hạ giá bị
-    // finalTotal > số khách đã trả (RangeError lúc chia tiền), đơn tăng giá bị hoàn nhầm phần tăng.
+    // Mức đền tính theo giá gói (basePrice); giá công tính theo giá ĐÃ KÝ (provisionalTotal) chia đều theo cây.
+    // Giá gói đã khoá từ 01/12/2026 (vườn không đổi giá lúc Nhận đơn nữa) nên hai giá này trùng nhau với đơn mới;
+    // công thức vẫn giữ để đúng cho đơn cũ từng đổi giá (đơn cũ hạ giá mà tính theo giá gói thì finalTotal >
+    // số khách đã trả → RangeError lúc chia tiền; đơn cũ tăng giá thì hoàn nhầm phần tăng).
     const basePrice = BigInt(order.basePriceSnapshot);
     const finalTotal = agreedServiceTotal(
       BigInt(order.provisionalTotal),
@@ -232,6 +240,15 @@ export class HandoverService {
         order.id,
         'HANDOVER_IN_PROGRESS',
         'HANDOVER_AWAITING_CONFIRM',
+      );
+      // Đề xuất add-on gắn cây bị từ chối: cây ở lại nhà khách → đóng (đơn đã khoá ở trên, rồi mới khoá đề xuất).
+      await closeAddonsForRejectedPlants(
+        manager,
+        order.id,
+        plants
+          .filter((plant) => plant.handoverDecision === 'REJECT')
+          .map((plant) => plant.id),
+        new Date(),
       );
       // Chốt từng cây: high_risk_flag đóng băng tại thời điểm complete.
       await manager.save(
@@ -475,6 +492,8 @@ export class HandoverService {
       locked.cancelledAt = now;
       locked.cancelReason = dto.reason;
       await manager.save(locked);
+      // Đề xuất add-on tạo lúc khám cây (chỉ có thể còn PENDING, chưa có tiền) → đóng ORDER_CANCELLED.
+      await closeAddonsForCancel(manager, order.id, now);
       // Hợp đồng huỷ theo đơn — giống nhánh bộ quét huỷ khi khách im lặng quá 2 giờ (closeOrder).
       await manager.update(
         ServiceAgreement,
@@ -665,6 +684,8 @@ export class HandoverService {
     locked.cancelledAt = now;
     locked.cancelReason = reason;
     await manager.save(locked);
+    // Đề xuất add-on tạo lúc khám cây (chỉ có thể còn PENDING, chưa có tiền) → đóng ORDER_CANCELLED.
+    await closeAddonsForCancel(manager, orderId, now);
 
     await refundCancelledOrder(
       manager,

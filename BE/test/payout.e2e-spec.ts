@@ -672,4 +672,98 @@ describe('Payout: settlement trong chi tiết đơn + admin trả tiền vườn
       bankBin: '970422',
     });
   });
+
+  it('PUT /customers/me/profile + /providers/me/profile: số TK bỏ dấu cách/gạch; ký tự lạ hoặc BIN lạ → 400 (một câu lỗi), hồ sơ không đổi', async () => {
+    const customer = await seed.customer();
+    const provider = await seed.provider();
+    const bankOf = async (table: string, id: string) =>
+      (
+        (await ctx.dataSource.query(
+          `SELECT bank_name, bank_account, bank_holder, bank_bin FROM ${table} WHERE id = $1`,
+          [id],
+        )) as Record<string, string | null>[]
+      )[0];
+
+    for (const [path, auth, table, id] of [
+      [
+        'customers/me/profile',
+        customer.auth,
+        'customer_profiles',
+        customer.profileId,
+      ],
+      [
+        'providers/me/profile',
+        provider.auth,
+        'provider_profiles',
+        provider.profileId,
+      ],
+    ] as const) {
+      const put = (body: object) =>
+        request(http).put(`${API}/${path}`).set(auth).send(body);
+
+      await put({
+        bankName: 'MBBank',
+        bankAccount: ' 0123 456-789 ',
+        bankHolder: 'NGUYEN VAN MINH',
+        bankBin: '970422',
+      }).expect(200);
+      const saved = {
+        bank_name: 'MBBank',
+        bank_account: '0123456789',
+        bank_holder: 'NGUYEN VAN MINH',
+        bank_bin: '970422',
+      };
+      expect(await bankOf(table, id)).toEqual(saved);
+
+      // Chèn ký tự phá URL ảnh QR → 400, chỉ một câu lỗi.
+      const injected = await put({
+        bankName: 'MBBank',
+        bankAccount: '0123456789-compact2.png?amount=50000000#',
+        bankHolder: 'NGUYEN VAN MINH',
+        bankBin: '970422',
+      }).expect(400);
+      expect(injected.body.message).toEqual(['bankAccount chỉ gồm chữ và số']);
+
+      // BIN lạ / sai định dạng → 400, mỗi giá trị một câu lỗi.
+      const unknownBin = await put({
+        bankName: 'MBBank',
+        bankAccount: '0123456789',
+        bankHolder: 'NGUYEN VAN MINH',
+        bankBin: '999999',
+      }).expect(400);
+      expect(unknownBin.body.message).toEqual([
+        'bankBin không thuộc danh sách ngân hàng',
+      ]);
+      const badBin = await put({
+        bankName: 'MBBank',
+        bankAccount: '0123456789',
+        bankHolder: 'NGUYEN VAN MINH',
+        bankBin: '123',
+      }).expect(400);
+      expect(badBin.body.message).toEqual(['bankBin phải gồm 6 chữ số']);
+      expect(await bankOf(table, id)).toEqual(saved);
+
+      // bankBin rỗng / null → 200, BIN về null.
+      for (const bankBin of ['', null]) {
+        await put({
+          bankName: 'Vietcombank',
+          bankAccount: '9876543210',
+          bankHolder: 'NGUYEN VAN MINH',
+          bankBin,
+        }).expect(200);
+        expect(await bankOf(table, id)).toMatchObject({
+          bank_account: '9876543210',
+          bank_bin: null,
+        });
+      }
+
+      // Số TK chỉ toàn dấu cách/gạch → rỗng sau chuẩn hoá → luật cũ "cấm xoá".
+      const cleared = await put({
+        bankName: 'Vietcombank',
+        bankAccount: ' - ',
+        bankHolder: 'NGUYEN VAN MINH',
+      }).expect(400);
+      expect(cleared.body.message).toBe('BANK_INFO_CANNOT_BE_CLEARED');
+    }
+  });
 });

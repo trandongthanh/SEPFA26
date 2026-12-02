@@ -2,7 +2,6 @@ import { ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
 import {
   IsEnum,
-  IsIn,
   IsNumber,
   IsOptional,
   IsString,
@@ -12,7 +11,10 @@ import {
   Min,
   MinLength,
 } from 'class-validator';
-import { BANK_BINS } from '../../common/banks';
+import {
+  IsOptionalBankAccount,
+  IsOptionalBankBin,
+} from '../../common/bank-fields.decorator';
 import { VN_PHONE_REGEX } from '../../common/identity';
 import { toTrimmed } from '../../common/transforms';
 
@@ -158,11 +160,12 @@ export class UpsertProfileDto {
   @MaxLength(100)
   bankName?: string;
 
-  @ApiPropertyOptional({ example: '1234567890' })
-  @IsOptional()
-  @Transform(toTrimmed)
-  @IsString()
-  @MaxLength(50)
+  @ApiPropertyOptional({
+    example: '1234567890',
+    description:
+      'Chỉ gồm chữ và số; dấu cách và dấu "-" được tự bỏ ("0123 456 789" → "0123456789").',
+  })
+  @IsOptionalBankAccount()
   bankAccount?: string;
 
   @ApiPropertyOptional({ example: 'NGUYEN VAN A' })
@@ -178,12 +181,6 @@ export class UpsertProfileDto {
     description:
       'Mã BIN 6 số, phải thuộc danh sách GET /banks (trường bin); rỗng = không có BIN.',
   })
-  @IsOptional()
-  @Transform(toTrimmed)
-  @IsString()
-  @Matches(/^(\d{6})?$/, { message: 'bankBin phải gồm 6 chữ số' })
-  @IsIn(['', ...BANK_BINS], {
-    message: 'bankBin không thuộc danh sách ngân hàng',
-  })
+  @IsOptionalBankBin()
   bankBin?: string;
 }

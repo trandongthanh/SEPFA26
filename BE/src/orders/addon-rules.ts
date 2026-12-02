@@ -1,10 +1,13 @@
 import { ConflictException } from '@nestjs/common';
 import { randomBytes } from 'crypto';
+import type { OrderStatus } from './order-status';
 
 /**
- * Luật của đề xuất add-on (dịch vụ phát sinh lúc đang chăm) — toán thuần, không chạm DB.
+ * Luật của đề xuất add-on (dịch vụ phát sinh) — toán thuần, không chạm DB.
  * Vòng đời: PENDING → ACCEPTED → PAID → DONE; PENDING → REJECTED; PENDING / ACCEPTED → EXPIRED;
  * PAID → REFUNDED (vườn không làm được, trả lại khách đủ giá + 6%).
+ * Từ 01/12/2026 vườn đề xuất được ngay lúc khám cây (HANDOVER_IN_PROGRESS) để khách thấy đủ đề xuất cùng
+ * biên bản trước khi ký; nhưng khách chỉ ĐỒNG Ý / trả tiền được khi đơn đã IN_CARE.
  * Ví dụ đơn mẫu: vườn đề xuất "Thay giá thể" 100.000 → khách đồng ý trong 48 giờ → chuyển 106.000
  * (thêm 6%) trong 24 giờ → vườn làm, báo xong → tiền chia cùng đơn khi COMPLETED.
  */
@@ -28,12 +31,29 @@ export const ADDON_OPEN_STATUSES: readonly AddonStatus[] = [
 
 // NO_RESPONSE: khách im lặng quá 48 giờ. NOT_PAID: đồng ý nhưng quá 24 giờ chưa chuyển tiền.
 // ORDER_RETURNING: vườn bắt đầu trả cây khi đề xuất còn chưa trả tiền.
+// ORDER_CANCELLED: đơn bị huỷ trước khi vào kỳ chăm (đề xuất tạo lúc khám cây).
+// PLANT_REJECTED: vườn chốt biên bản với quyết định cuối REJECT cho đúng cây của đề xuất.
 export const ADDON_EXPIRED_REASONS = [
   'NO_RESPONSE',
   'NOT_PAID',
   'ORDER_RETURNING',
+  'ORDER_CANCELLED',
+  'PLANT_REJECTED',
 ] as const;
 export type AddonExpiredReason = (typeof ADDON_EXPIRED_REASONS)[number];
+
+// Trạng thái đơn vườn được đề xuất add-on: đang khám cây hoặc đang chăm.
+// Sau khi vườn chốt biên bản (HANDOVER_AWAITING_CONFIRM) thì khoá — khách đang xem đúng bộ đề xuất đó để ký.
+export const ADDON_PROPOSABLE_ORDER_STATUSES = [
+  'HANDOVER_IN_PROGRESS',
+  'IN_CARE',
+] as const satisfies readonly OrderStatus[];
+
+export function isAddonProposable(orderStatus: OrderStatus): boolean {
+  return (ADDON_PROPOSABLE_ORDER_STATUSES as readonly OrderStatus[]).includes(
+    orderStatus,
+  );
+}
 
 const HOUR_MS = 60 * 60 * 1000;
 export const ADDON_RESPOND_HOURS = 48;
@@ -71,6 +91,9 @@ export function paymentDueAt(acceptedAt: Date): Date {
 /**
  * Đề xuất đã quá hạn chưa? Trả lý do hết hạn, hoặc null nếu còn hạn / không còn chờ ai.
  * Chưa có tác vụ hẹn giờ nên mọi route và webhook gọi hàm này lúc chạm vào đề xuất.
+ * `orderStatus` (trạng thái đơn, nơi gọi đã đọc / khoá): đồng hồ 48 giờ trả lời CHỈ chạy khi đơn IN_CARE —
+ * đề xuất tạo lúc khám cây chưa trả lời được nên không thể "im lặng quá hạn"; lúc đơn sang IN_CARE hạn được
+ * đặt lại = lúc đó + 48 giờ (restartAddonRespondWindow). Không truyền → xét như cũ (coi như đơn IN_CARE).
  */
 export function overdueReason(
   proposal: {
@@ -79,9 +102,13 @@ export function overdueReason(
     paymentDueAt: Date | null;
   },
   now: Date,
+  orderStatus?: OrderStatus,
 ): AddonExpiredReason | null {
+  const respondClockRunning =
+    orderStatus === undefined || orderStatus === 'IN_CARE';
   if (
     proposal.status === 'PENDING' &&
+    respondClockRunning &&
     now.getTime() > proposal.respondDueAt.getTime()
   ) {
     return 'NO_RESPONSE';

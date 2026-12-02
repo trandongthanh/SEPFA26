@@ -26,10 +26,11 @@ export function customerFeeFor(serviceAmount: bigint): bigint {
 
 /**
  * Giá công chốt lúc nhận cây = giá ĐÃ KÝ của cả đơn chia đều theo cây, nhân số cây vườn nhận.
- * Giá đã ký là `provisional_total`: giá gói × số cây, hoặc giá vườn chốt lại khi Nhận đơn (khách ký = đồng ý).
+ * Giá đã ký là `provisional_total`: từ 01/12/2026 giá gói đã khoá nên luôn = giá gói × số cây
+ * → kết quả = giá gói × số cây vườn nhận. Công thức giữ nguyên để vẫn đúng cho đơn cũ từng đổi giá.
  * Chia nguyên → phần lẻ dưới 1 đồng nghiêng về khách. Nhận đủ cây thì ra đúng giá đã ký,
  * nên không bao giờ vượt số khách đã trả.
- * Ví dụ: ký 300.000 cho 2 cây, nhận 1 → 150.000; ký 400.000 (giá gói) cho 2 cây, nhận 1 → 200.000 như cũ.
+ * Ví dụ: 400.000 (giá gói) cho 2 cây, nhận 1 → 200.000; đơn cũ đổi giá 300.000 cho 2 cây, nhận 1 → 150.000.
  */
 export function agreedServiceTotal(
   provisionalTotal: bigint,

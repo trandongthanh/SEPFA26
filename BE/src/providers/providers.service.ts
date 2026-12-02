@@ -27,6 +27,11 @@ import { QueryProviderDto } from './dto/query-provider.dto';
 import { UpsertProfileDto } from './dto/upsert-profile.dto';
 import { VerifyProviderDto } from './dto/verify-provider.dto';
 import { UpsertPackageDto } from './dto/upsert-package.dto';
+import {
+  REJECTION_REASON_MAX,
+  REJECTION_REASON_MIN,
+  VerifyPackageDto,
+} from './dto/verify-package.dto';
 
 // Đủ bộ định danh hợp lệ để admin duyệt + vườn nhận đơn: Họ tên, SĐT, Địa chỉ thường trú, Ngày sinh, Quê quán
 // (KHÔNG thu giữ số CCCD hay ảnh CCCD/chân dung).
@@ -648,42 +653,80 @@ export class ProvidersService {
     });
   }
 
+  // Admin duyệt/từ chối gói (BR-37): duyệt → gói mở bán; từ chối → bắt buộc lý do.
+  // Quyết định phải tường minh (decision hoặc isActive cũ), không suy ra từ body rỗng.
+  // { decision: APPROVED, isActive: false } = TẠM NGƯNG bán, chỉ hợp lệ với gói đã APPROVED.
   async setPackageActive(
     packageId: string,
-    isActive?: boolean,
-    decision?: 'APPROVED' | 'REJECTED',
-    note?: string,
+    dto: VerifyPackageDto,
   ): Promise<ServicePackage> {
+    const { decision, isActive } = dto;
+    if (!decision && typeof isActive !== 'boolean') {
+      throw new BadRequestException('PACKAGE_DECISION_REQUIRED');
+    }
+    if (decision === 'REJECTED' && isActive === true) {
+      throw new BadRequestException('PACKAGE_DECISION_CONFLICT');
+    }
+    const suspend = decision === 'APPROVED' && isActive === false;
+    const nextDecision = decision ?? (isActive ? 'APPROVED' : 'REJECTED');
+    const note = dto.note?.trim() || null;
+    if (
+      nextDecision === 'REJECTED' &&
+      (!note ||
+        note.length < REJECTION_REASON_MIN ||
+        note.length > REJECTION_REASON_MAX)
+    ) {
+      throw new BadRequestException('REJECTION_REASON_REQUIRED');
+    }
+
     const pkg = await this.packageRepo.findOne({ where: { id: packageId } });
     if (!pkg) throw new NotFoundException('PACKAGE_NOT_FOUND');
-    const nextDecision = decision ?? (isActive ? 'APPROVED' : 'REJECTED');
+    const wasApproved = pkg.approvalStatus === 'APPROVED';
+    // Tạm ngưng phụ thuộc trạng thái hiện tại: gói chưa duyệt thì "duyệt mà không bán" là vô nghĩa.
+    if (suspend && !wasApproved) {
+      throw new BadRequestException('PACKAGE_DECISION_CONFLICT');
+    }
+    // Mở bán lại = duyệt gói đang APPROVED mà đang tắt (khác thông báo duyệt lần đầu).
+    const resume =
+      !suspend && nextDecision === 'APPROVED' && wasApproved && !pkg.isActive;
+    const approved = nextDecision === 'APPROVED';
     pkg.approvalStatus = nextDecision;
-    pkg.rejectionReason = nextDecision === 'REJECTED' ? (note ?? null) : null;
-    pkg.isActive = nextDecision === 'APPROVED' && isActive !== false;
+    pkg.rejectionReason = approved ? null : note;
+    pkg.isActive = approved && !suspend;
     const saved = await this.packageRepo.save(pkg);
     const provider = await this.profileRepo.findOne({
       where: { id: saved.providerId },
       select: { id: true, accountId: true },
     });
     if (provider?.accountId) {
+      let title: string;
+      let body: string;
+      if (suspend) {
+        title = 'Gói dịch vụ bị tạm ngưng';
+        body = `Gói "${saved.name}" đã được Admin tạm ngưng bán.${note ? ` Lý do: ${note}` : ''}`;
+      } else if (resume) {
+        title = 'Gói dịch vụ đã mở bán lại';
+        body = `Gói "${saved.name}" đã được mở bán lại.`;
+      } else if (approved) {
+        title = 'Gói dịch vụ đã được duyệt';
+        body = `Gói dịch vụ "${saved.name}" đã được phê duyệt và đang mở bán.`;
+      } else {
+        title = 'Gói dịch vụ bị từ chối';
+        body = `Gói dịch vụ "${saved.name}" không được duyệt: ${note}`;
+      }
       await this.notifications?.sendSafe({
         accountId: provider.accountId,
         type: 'PACKAGE_VERIFIED',
-        title:
-          nextDecision === 'APPROVED'
-            ? 'Gói dịch vụ đã được duyệt'
-            : 'Gói dịch vụ bị từ chối / tạm ngưng',
-        body:
-          nextDecision === 'APPROVED'
-            ? `Gói dịch vụ "${saved.name}" đã được phê duyệt.`
-            : `Gói dịch vụ "${saved.name}" không được duyệt hoặc đã tạm ngưng${note ? `: ${note}` : '.'}`,
+        title,
+        body,
         refEntity: 'SERVICE_PACKAGE',
         refId: saved.id,
         metadata: {
           packageId: saved.id,
           decision: nextDecision,
           isActive: saved.isActive,
-          note: note ?? null,
+          suspended: suspend,
+          note,
         },
       });
     }

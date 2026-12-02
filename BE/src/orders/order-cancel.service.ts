@@ -16,6 +16,7 @@ import {
 } from '../payments/cancel-order-refund';
 import { PaymentComponent } from '../payments/entities/payment-component.entity';
 import { ProviderProfile } from '../providers/entities/provider-profile.entity';
+import { closeAddonsForCancel } from './addon-expiry';
 import {
   CANCEL_LABELS,
   type CancelCode,
@@ -140,7 +141,8 @@ export class OrderCancelService {
    * Lõi đóng đơn — gọi BÊN TRONG transaction, với dòng đơn ĐÃ khoá và nơi gọi đã kiểm trạng thái + hạn.
    * Dùng chung cho route huỷ, vườn huỷ tại cửa và bộ quét hạn. Làm đủ một lượt:
    *   đơn → CANCELLED + ai bấm / mã lý do / lý do / giờ huỷ; hợp đồng → CANCELLED; dòng hoá đơn còn chờ trả →
-   *   CANCELLED; phiên nhận cây đang mở (chưa tới bước nộp tiền bảo đảm) → CANCELLED; chia tiền nếu đơn đã có tiền;
+   *   CANCELLED; phiên nhận cây đang mở (chưa tới bước nộp tiền bảo đảm) → CANCELLED; đề xuất add-on tạo lúc khám
+   *   cây còn chờ trả lời → EXPIRED / ORDER_CANCELLED; chia tiền nếu đơn đã có tiền;
    *   cộng một lần huỷ cho vườn nếu là "nhận đơn rồi bỏ".
    * Bảng chuyển trạng thái cấm → 409 (OrderStateService.apply), nơi gọi rollback.
    */
@@ -174,6 +176,9 @@ export class OrderCancelService {
       },
       { status: 'CANCELLED', note: options.reason },
     );
+    // Trước IN_CARE đề xuất add-on chỉ có thể còn PENDING (chưa có tiền); gặp ACCEPTED / PAID → 409 ADDON_OPEN,
+    // nơi gọi rollback cả lần huỷ.
+    await closeAddonsForCancel(manager, locked.id, options.now);
 
     let result = { customerRefund: 0n, declaredReturn: 0n };
     if (options.refund !== 'NONE') {

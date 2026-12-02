@@ -21,7 +21,6 @@ import { UploadsModule } from './uploads/uploads.module';
 import { EkycModule } from './ekyc/ekyc.module';
 import { NotificationsModule } from './notifications/notifications.module';
 import { BanksModule } from './banks/banks.module';
-// thêm vào cuối mảng imports:
 @Module({
   imports: [
     ConfigModule.forRoot({

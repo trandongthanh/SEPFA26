@@ -3,6 +3,7 @@ import {
   applyBankPatch,
   buildVietQrUrl,
   hasBankInfo,
+  normalizeBankAccount,
   pickBank,
   type BankFields,
 } from './bank-info';
@@ -126,5 +127,37 @@ describe('buildVietQrUrl', () => {
         '?amount=530000&addInfo=LANCARE%20HOAN%20TIEN' +
         '&accountName=Nguy%E1%BB%85n%20Th%E1%BB%8B%20Lan',
     );
+  });
+
+  it('ký tự lạ trong số TK / BIN / số tiền bị encode — không chèn được query/fragment vào URL', () => {
+    const url = buildVietQrUrl({
+      bin: '970422',
+      account: '0123456789-compact2.png?amount=50000000#',
+      amount: '10000',
+      addInfo: 'LCH2611ABC123 HOAN TIEN',
+      accountName: 'NGUYEN THI LAN',
+    });
+    expect(url).toBe(
+      'https://img.vietqr.io/image/970422-0123456789-compact2.png%3Famount%3D50000000%23-compact2.png' +
+        '?amount=10000&addInfo=LCH2611ABC123%20HOAN%20TIEN&accountName=NGUYEN%20THI%20LAN',
+    );
+    expect(url.split('?')).toHaveLength(2);
+    expect(url).not.toContain('#');
+  });
+});
+
+describe('normalizeBankAccount', () => {
+  it.each([
+    ['0123 456 789', '0123456789'],
+    ['1903-1234-5678', '190312345678'],
+    [' 0901\u00a0234\t567 ', '0901234567'],
+    ['0123456789', '0123456789'],
+    ['   ', ''],
+  ])('%j → %j', (input, expected) => {
+    expect(normalizeBankAccount(input)).toBe(expected);
+  });
+
+  it('ký tự lạ khác giữ nguyên để DTO chặn (không âm thầm sửa hộ)', () => {
+    expect(normalizeBankAccount('0123?amount=1#')).toBe('0123?amount=1#');
   });
 });

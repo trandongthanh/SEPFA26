@@ -17,6 +17,30 @@ describe('BANKS — danh sách ngân hàng tĩnh', () => {
     }
   });
 
+  it('sắp theo shortName (đúng như Swagger GET /banks mô tả)', () => {
+    const sorted = [...BANKS].sort((a, b) =>
+      a.shortName.localeCompare(b.shortName),
+    );
+    expect(BANKS.map((bank) => bank.bin)).toEqual(
+      sorted.map((bank) => bank.bin),
+    );
+  });
+
+  it('name/shortName đã chuẩn hoá NFC và không thừa khoảng trắng', () => {
+    for (const bank of BANKS) {
+      for (const text of [bank.name, bank.shortName]) {
+        expect(text).toBe(text.trim().normalize('NFC'));
+        expect(text).not.toMatch(/\s{2,}/);
+      }
+    }
+  });
+
+  it('mỗi ngân hàng có transferSupported kiểu boolean', () => {
+    for (const bank of BANKS) {
+      expect(typeof bank.transferSupported).toBe('boolean');
+    }
+  });
+
   it('có MBBank 970422 và Vietcombank 970436 (đang dùng trong test)', () => {
     expect(isKnownBankBin('970422')).toBe(true);
     expect(isKnownBankBin('970436')).toBe(true);

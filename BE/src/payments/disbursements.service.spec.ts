@@ -2,7 +2,7 @@ import type { DataSource, Repository } from 'typeorm';
 import {
   DisbursementsService,
   disbursementAddInfo,
-  resolveQrBin,
+  disbursementQrUrl,
 } from './disbursements.service';
 import type { Disbursement } from './entities/disbursement.entity';
 
@@ -152,9 +152,24 @@ describe('DisbursementsService.list — qrImageUrl', () => {
     );
   });
 
-  it('bản chụp thiếu BIN + hồ sơ cùng số TK → mượn BIN hồ sơ', async () => {
+  it('bản chụp thiếu BIN + hồ sơ cùng số TK, có BIN → vẫn null (không mượn BIN hồ sơ)', async () => {
     const view = await viewOf({ ...base(), bankBin: null });
-    expect(view.qrImageUrl).toContain('/image/970422-0901234567-compact2.png');
+    expect(view.bank).toMatchObject({ bankName: 'MBBank', bankBin: null });
+    expect(view.qrImageUrl).toBeNull();
+  });
+
+  it('đổi ngân hàng nhưng giữ số TK theo SĐT: bản chụp MBBank không BIN, hồ sơ VPBank cùng số → null', async () => {
+    const row = base();
+    row.bankBin = null;
+    row.customer = {
+      ...(row.customer as object),
+      bankName: 'VPBank',
+      bankAccount: '0901234567',
+      bankBin: '970432',
+    };
+    const view = await viewOf(row);
+    expect(view.bank).toMatchObject({ bankName: 'MBBank', bankBin: null });
+    expect(view.qrImageUrl).toBeNull();
   });
 
   it('bản chụp thiếu BIN + hồ sơ đã đổi số TK → null (không ghép BIN mới với TK cũ)', async () => {
@@ -195,6 +210,84 @@ describe('DisbursementsService.list — qrImageUrl', () => {
     expect(view.qrImageUrl).toBeNull();
   });
 
+  it('lệnh chưa tới hạn chi (isEligible = false) → null', async () => {
+    const view = await viewOf({
+      ...base(),
+      eligibleAt: new Date(Date.now() + 3 * 86_400_000),
+    });
+    expect(view.isEligible).toBe(false);
+    expect(view.qrImageUrl).toBeNull();
+  });
+
+  it.each([
+    ['có ký tự chèn URL', '0123456789-compact2.png?amount=50000000#'],
+    ['có dấu cách (dữ liệu cũ)', '0123 456 789'],
+    ['có dấu gạch ngang (dữ liệu cũ)', '1903-1234-5678'],
+  ])('số TK trong DB %s → null', async (_, bankAccount) => {
+    const view = await viewOf({ ...base(), bankAccount });
+    expect(view.bank).toMatchObject({ bankAccount });
+    expect(view.qrImageUrl).toBeNull();
+  });
+
+  it.each([
+    ['ngoài danh sách GET /banks', '999999'],
+    ['không phải 6 số', '97042'],
+  ])('BIN trong DB %s → null', async (_, bankBin) => {
+    const view = await viewOf({ ...base(), bankBin });
+    expect(view.qrImageUrl).toBeNull();
+  });
+
+  it('lệnh trả vườn (PAYOUT) đã tới hạn, bản chụp có BIN → QR tài khoản vườn, "<mã đơn> TIEN CONG"', async () => {
+    const view = await viewOf({
+      ...base(),
+      type: 'PAYOUT',
+      amount: '412000',
+      customerId: null,
+      customer: null,
+      providerId: 'prov-1',
+      provider: {
+        displayName: 'Vườn Lan Xanh',
+        bankName: 'Vietcombank',
+        bankAccount: '1012345678',
+        bankHolder: 'VUON LAN XANH',
+        bankBin: '970436',
+      },
+      bankName: 'Vietcombank',
+      bankAccount: '1012345678',
+      bankHolder: 'VUON LAN XANH',
+      bankBin: '970436',
+    });
+    expect(view.recipient).toBe('PROVIDER');
+    expect(view.qrImageUrl).toBe(
+      'https://img.vietqr.io/image/970436-1012345678-compact2.png' +
+        '?amount=412000&addInfo=LCH2611ABC123%20TIEN%20CONG' +
+        '&accountName=VUON%20LAN%20XANH',
+    );
+  });
+
+  it('lệnh trả vườn chưa có bản chụp → QR theo hồ sơ vườn (BIN của chính hồ sơ đó)', async () => {
+    const view = await viewOf({
+      ...base(),
+      type: 'PAYOUT',
+      customerId: null,
+      customer: null,
+      providerId: 'prov-1',
+      provider: {
+        displayName: 'Vườn Lan Xanh',
+        bankName: 'Vietcombank',
+        bankAccount: '1012345678',
+        bankHolder: 'VUON LAN XANH',
+        bankBin: '970436',
+      },
+      bankName: null,
+      bankAccount: null,
+      bankHolder: null,
+      bankBin: null,
+    });
+    expect(view.bank).toMatchObject({ bankAccount: '1012345678' });
+    expect(view.qrImageUrl).toContain('/image/970436-1012345678-compact2.png');
+  });
+
   it('lệnh không gắn đơn (UNMATCHED_REFUND) → "LANCARE HOAN TIEN"', async () => {
     const view = await viewOf({
       ...base(),
@@ -223,24 +316,32 @@ describe('disbursementAddInfo — nhãn theo loại lệnh chi', () => {
   });
 });
 
-describe('resolveQrBin', () => {
-  const bank = {
-    bankName: 'MBBank',
-    bankAccount: '0901234567',
-    bankHolder: 'NGUYEN THI LAN',
-    bankBin: null,
+describe('disbursementQrUrl', () => {
+  const input = {
+    status: 'PENDING' as const,
+    isEligible: true,
+    type: 'REFUND' as const,
+    amount: '530000',
+    orderCode: 'LCH2611ABC123',
+    bank: {
+      bankName: 'MBBank',
+      bankAccount: '0901234567',
+      bankHolder: 'NGUYEN THI LAN',
+      bankBin: '970422',
+    },
   };
 
-  it('tài khoản lấy từ hồ sơ (không phải bản chụp) thiếu BIN → không mượn', () => {
-    expect(
-      resolveQrBin(bank, false, {
-        bankAccount: '0901234567',
-        bankBin: '970422',
-      }),
-    ).toBeNull();
+  it('đủ điều kiện → URL VietQR', () => {
+    expect(disbursementQrUrl(input)).toContain(
+      '/image/970422-0901234567-compact2.png?amount=530000&',
+    );
   });
 
-  it('không có tài khoản → null', () => {
-    expect(resolveQrBin(null, true, null)).toBeNull();
+  it('không có tài khoản / thiếu BIN / chưa tới hạn → null', () => {
+    expect(disbursementQrUrl({ ...input, bank: null })).toBeNull();
+    expect(
+      disbursementQrUrl({ ...input, bank: { ...input.bank, bankBin: null } }),
+    ).toBeNull();
+    expect(disbursementQrUrl({ ...input, isEligible: false })).toBeNull();
   });
 });

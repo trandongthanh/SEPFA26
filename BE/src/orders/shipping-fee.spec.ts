@@ -7,6 +7,7 @@ import {
   ShippingTier,
   validateShippingTiers,
 } from './shipping-fee';
+import { NEW_DEFAULT_SHIPPING_TIERS } from '../seeds/shipping-rate-defaults';
 
 // Bộ bậc giá mẫu để thử toán (không phải bảng seed hiện tại): 3 bậc, bậc 2→3 khớp phí tại 15 km.
 const TIERS: ShippingTier[] = [
@@ -61,9 +62,35 @@ describe('computeShippingFee', () => {
   });
 
   it('làm tròn HALF_UP về đồng nguyên: 5.5005 km lẻ → số nguyên', () => {
+    // 20.000 + 0,5005 × 3.000 = 21.501,5 → 21.502 (số cứng, không tính lại bằng công thức).
     const fee = computeShippingFee(TIERS[1], 5.5005);
     expect(Number.isInteger(fee)).toBe(true);
-    expect(fee).toBe(Math.round(20000 + 0.5005 * 3000));
+    expect(fee).toBe(21502);
+  });
+
+  it('block km lẻ thập phân không dính sai số float: vượt đúng 0,60 km = 3 block 0,20 km → 25.000đ', () => {
+    const tier: ShippingTier = {
+      minKm: '0.50',
+      maxKm: null,
+      baseFee: '10000',
+      perKmFee: '5000',
+      billingUnitKm: '0.20',
+    };
+    // Float thuần: (1.1 − 0.5) / 0.2 = 3.0000000000000004 → ceil ra 4 block (30.000đ, thu dư).
+    expect(computeShippingFee(tier, 1.1)).toBe(25000);
+    // Vượt 0,61 km → sang block thứ 4.
+    expect(computeShippingFee(tier, 1.11)).toBe(30000);
+  });
+
+  it('block 0,30 km, minKm 0,03, km 0,33 → đúng 1 block', () => {
+    const tier: ShippingTier = {
+      minKm: '0.03',
+      maxKm: null,
+      baseFee: '0',
+      perKmFee: '1000',
+      billingUnitKm: '0.30',
+    };
+    expect(computeShippingFee(tier, 0.33)).toBe(1000);
   });
 });
 
@@ -94,21 +121,12 @@ describe('bảng giá cũ trước đợt giảm 10 lần (100k / 300k / 1tr / +
 });
 
 describe('bảng giá seed hiện tại (10k / 30k / 100k / 100k + 50k mỗi 5 km)', () => {
-  const pricing: ShippingTier[] = [
-    { minKm: '0.00', maxKm: '1.00', baseFee: '10000', perKmFee: '0' },
-    { minKm: '1.00', maxKm: '5.00', baseFee: '30000', perKmFee: '0' },
-    { minKm: '5.00', maxKm: '10.00', baseFee: '100000', perKmFee: '0' },
-    {
-      minKm: '10.00',
-      maxKm: null,
-      baseFee: '100000',
-      perKmFee: '50000',
-      billingUnitKm: '5.00',
-    },
-  ];
+  // Dùng CHUNG hằng với seed-shipping-rates.ts: sửa nhầm bảng seed thì test này đỏ.
+  const pricing: ShippingTier[] = [...NEW_DEFAULT_SHIPPING_TIERS];
   const fee = (km: number) => computeShippingFee(pickTier(pricing, km)!, km);
 
   it.each([
+    [0, 10000],
     [0.99, 10000],
     [1, 30000],
     [4.99, 30000],
@@ -116,6 +134,8 @@ describe('bảng giá seed hiện tại (10k / 30k / 100k / 100k + 50k mỗi 5 k
     [10, 100000],
     [10.01, 150000],
     [12, 150000],
+    // Đúng bội số 5 km vượt (10 + 5): tròn 1 block, không nhảy sang 200.000đ.
+    [15, 150000],
     [15.01, 200000],
   ])(
     '%s km → %sđ (nhảy bậc tại ranh, km đúng ranh thuộc bậc trên)',
@@ -235,6 +255,39 @@ describe('validateShippingTiers', () => {
     ).toBe('OK');
   });
 
+  it('hai bậc bật trùng minKm → SHIPPING_RATE_RANGES_MUST_BE_CONTIGUOUS', () => {
+    expect(
+      code(() =>
+        validateShippingTiers([
+          { minKm: 0, maxKm: 5 },
+          { minKm: 0, maxKm: 10 },
+        ]),
+      ),
+    ).toBe('SHIPPING_RATE_RANGES_MUST_BE_CONTIGUOUS');
+  });
+
+  it('ranh lẻ thập phân so theo centi-km: 0,1 + 0,2 vẫn nối liền với 0,3', () => {
+    expect(
+      code(() =>
+        validateShippingTiers([
+          { minKm: 0, maxKm: 0.1 + 0.2 },
+          { minKm: 0.3, maxKm: null },
+        ]),
+      ),
+    ).toBe('OK');
+  });
+
+  it('minKm âm (kể cả bậc tắt) → SHIPPING_RATE_RANGE_INVALID', () => {
+    expect(
+      code(() =>
+        validateShippingTiers([
+          { minKm: 0, maxKm: null },
+          { minKm: -1, maxKm: 3, isActive: false },
+        ]),
+      ),
+    ).toBe('SHIPPING_RATE_RANGE_INVALID');
+  });
+
   it('maxKm ≤ minKm → SHIPPING_RATE_RANGE_INVALID (cả bậc tắt)', () => {
     expect(
       code(() =>
@@ -271,6 +324,31 @@ describe('maxPickupKm', () => {
 
   it('danh sách rỗng → null', () => {
     expect(maxPickupKm([])).toBeNull();
+  });
+
+  it('DB lệch luật: có bậc bật không trần ở bất kỳ đâu → null (không chặn 25 km oan)', () => {
+    expect(
+      maxPickupKm([
+        { minKm: '0.00', maxKm: null },
+        { minKm: '5.00', maxKm: '20.00' },
+      ]),
+    ).toBeNull();
+    // Trùng minKm, thứ tự dòng nào cũng ra cùng kết quả.
+    const dup = [
+      { minKm: '5.00', maxKm: null },
+      { minKm: '5.00', maxKm: '20.00' },
+    ];
+    expect(maxPickupKm(dup)).toBeNull();
+    expect(maxPickupKm([...dup].reverse())).toBeNull();
+  });
+
+  it('DB lệch luật: các bậc chồng lấn đều có trần → lấy maxKm lớn nhất', () => {
+    expect(
+      maxPickupKm([
+        { minKm: '0.00', maxKm: '30.00' },
+        { minKm: '5.00', maxKm: '20.00' },
+      ]),
+    ).toBe(30);
   });
 });
 

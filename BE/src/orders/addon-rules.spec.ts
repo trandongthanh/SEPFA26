@@ -1,16 +1,20 @@
 import { ConflictException } from '@nestjs/common';
 import {
+  ADDON_EXPIRED_REASONS,
+  ADDON_PROPOSABLE_ORDER_STATUSES,
   ADDON_STATUSES,
   ADDON_TRANSITIONS,
   AddonStatus,
   assertAddonTransition,
   extractAddonCode,
   generateAddonCode,
+  isAddonProposable,
   overdueReason,
   paymentDueAt,
   respondDueAt,
 } from './addon-rules';
 import { extractOrderCode, generateOrderCode } from './order-code';
+import { ORDER_STATUSES } from './order-status';
 
 describe('addon-rules', () => {
   describe('bảng chuyển trạng thái', () => {
@@ -103,6 +107,69 @@ describe('addon-rules', () => {
         ).toBeNull();
       },
     );
+  });
+
+  describe('add-on từ lúc khám cây (chốt 01/12/2026)', () => {
+    it('đề xuất được khi đơn đang khám cây hoặc đang chăm; mọi trạng thái khác (kể cả sau khi chốt biên bản) thì không', () => {
+      expect([...ADDON_PROPOSABLE_ORDER_STATUSES]).toEqual([
+        'HANDOVER_IN_PROGRESS',
+        'IN_CARE',
+      ]);
+      for (const status of ORDER_STATUSES) {
+        expect(isAddonProposable(status)).toBe(
+          status === 'HANDOVER_IN_PROGRESS' || status === 'IN_CARE',
+        );
+      }
+      expect(isAddonProposable('HANDOVER_AWAITING_CONFIRM')).toBe(false);
+    });
+
+    it('có 2 lý do đóng mới: ORDER_CANCELLED, PLANT_REJECTED (vừa cột varchar(20))', () => {
+      expect([...ADDON_EXPIRED_REASONS]).toEqual([
+        'NO_RESPONSE',
+        'NOT_PAID',
+        'ORDER_RETURNING',
+        'ORDER_CANCELLED',
+        'PLANT_REJECTED',
+      ]);
+      for (const reason of ADDON_EXPIRED_REASONS) {
+        expect(reason.length).toBeLessThanOrEqual(20);
+      }
+    });
+
+    // Đề xuất tạo 08:00 ngày 13 lúc khám cây → hạn ghi 08:00 ngày 15, nhưng đơn chưa IN_CARE thì chưa tính.
+    const created = new Date('2026-11-13T08:00:00.000Z');
+    const pending = {
+      status: 'PENDING' as const,
+      respondDueAt: respondDueAt(created),
+      paymentDueAt: null,
+    };
+    const longAfter = new Date('2026-11-20T08:00:00.000Z');
+
+    it.each(['HANDOVER_IN_PROGRESS', 'HANDOVER_AWAITING_CONFIRM'] as const)(
+      'PENDING quá 48 giờ nhưng đơn %s (chưa IN_CARE) → chưa hết hạn',
+      (orderStatus) => {
+        expect(overdueReason(pending, longAfter, orderStatus)).toBeNull();
+      },
+    );
+
+    it('PENDING quá hạn khi đơn IN_CARE → NO_RESPONSE; không truyền trạng thái đơn → xét như cũ', () => {
+      expect(overdueReason(pending, longAfter, 'IN_CARE')).toBe('NO_RESPONSE');
+      expect(overdueReason(pending, longAfter)).toBe('NO_RESPONSE');
+    });
+
+    it('ACCEPTED quá hạn trả tiền vẫn NOT_PAID dù truyền trạng thái đơn nào (luật trả tiền không đổi)', () => {
+      const payDue = paymentDueAt(created);
+      const accepted = {
+        status: 'ACCEPTED' as const,
+        respondDueAt: created,
+        paymentDueAt: payDue,
+      };
+      const late = new Date(payDue.getTime() + 1);
+      expect(overdueReason(accepted, late, 'IN_CARE')).toBe('NOT_PAID');
+      expect(overdueReason(accepted, late, 'RETURN_IN_PROGRESS')).toBe(
+        'NOT_PAID',
+      );
+    });
   });
 
   describe('mã add-on', () => {

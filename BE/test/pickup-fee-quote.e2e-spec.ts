@@ -1,6 +1,7 @@
 import request from 'supertest';
 import type { App } from 'supertest/types';
 import { CryptoService } from '../src/crypto/crypto.service';
+import { DistanceService } from '../src/orders/distance.service';
 import { haversineKm, ROAD_FACTOR } from '../src/orders/shipping-fee';
 import { createAuthTestApp, type AuthTestApp } from './auth-test-app';
 import {
@@ -197,6 +198,63 @@ describe('Phí lấy cây — xem trước + 1 lần cho cả đơn (e2e)', () =
     expect(await sql('SELECT id FROM service_orders')).toHaveLength(0);
   });
 
+  it('bảng rỗng → 503 ngay, KHÔNG gọi đo km (Google tốn tiền); có bảng thì mới đo', async () => {
+    const customer = await seed.customer();
+    const provider = await providerWithGps();
+    await verifyCustomer(customer);
+    const getKm = jest.spyOn(ctx.app.get(DistanceService), 'getKm');
+    try {
+      await quote(customer.auth, homeQuery(provider.packageId)).expect(
+        503,
+        /SHIPPING_RATE_NOT_CONFIGURED/,
+      );
+      await createOrder(customer, provider).expect(
+        503,
+        /SHIPPING_RATE_NOT_CONFIGURED/,
+      );
+      expect(getKm).not.toHaveBeenCalled();
+
+      await seedRates();
+      await quote(customer.auth, homeQuery(provider.packageId)).expect(200);
+      expect(getKm).toHaveBeenCalledTimes(1);
+    } finally {
+      getKm.mockRestore();
+    }
+  });
+
+  it('km đúng bằng trần (bậc bật cuối maxKm = km) → 422 PICKUP_TOO_FAR', async () => {
+    const customer = await seed.customer();
+    const provider = await providerWithGps();
+    await verifyCustomer(customer);
+    await sql(
+      `INSERT INTO shipping_rates (min_km, max_km, base_fee, per_km_fee, is_active)
+       VALUES (0, $1, 10000, 0, true)`,
+      [KM],
+    );
+
+    await quote(customer.auth, homeQuery(provider.packageId)).expect(
+      422,
+      /PICKUP_TOO_FAR/,
+    );
+    await createOrder(customer, provider).expect(422, /PICKUP_TOO_FAR/);
+    expect(await sql('SELECT id FROM service_orders')).toHaveLength(0);
+  });
+
+  it('DB lệch luật: bảng bị hở đúng chỗ km rơi vào → 503 SHIPPING_RATE_NOT_CONFIGURED', async () => {
+    const customer = await seed.customer();
+    const provider = await providerWithGps();
+    await sql(
+      `INSERT INTO shipping_rates (min_km, max_km, base_fee, per_km_fee, is_active)
+       VALUES (0, 2, 10000, 0, true), ($1, NULL, 30000, 0, true)`,
+      [Math.ceil(KM) + 1],
+    );
+
+    await quote(customer.auth, homeQuery(provider.packageId)).expect(
+      503,
+      /SHIPPING_RATE_NOT_CONFIGURED/,
+    );
+  });
+
   it('bậc bật cuối có trần 5 km, nhà khách xa hơn → 422 PICKUP_TOO_FAR (xem trước + tạo đơn), không tạo đơn', async () => {
     const customer = await seed.customer();
     const provider = await providerWithGps();
@@ -367,6 +425,33 @@ describe('Phí lấy cây — xem trước + 1 lần cho cả đơn (e2e)', () =
         ['0.00', '5.00', '10000', true],
         ['3.00', '40.00', '99999', false],
         ['5.00', '30.00', '30000', true],
+      ]);
+    });
+
+    it('200: bậc cuối maxKm null (không trần) được nhận, GET trả null', async () => {
+      const admin = await seed.admin();
+
+      await put(admin.auth, [
+        tier(0, 5),
+        tier(5, null, { baseFee: 30000, perKmFee: 5000, billingUnitKm: 2 }),
+      ]).expect(200);
+
+      const res = await request(http)
+        .get(ADMIN_RATES)
+        .set(admin.auth)
+        .expect(200);
+      const rows = res.body as Array<Record<string, unknown>>;
+      expect(
+        rows.map((row) => [
+          row.minKm,
+          row.maxKm,
+          row.baseFee,
+          row.billingUnitKm,
+          row.isActive,
+        ]),
+      ).toEqual([
+        ['0.00', '5.00', '10000', null, true],
+        ['5.00', null, '30000', '2.00', true],
       ]);
     });
 
