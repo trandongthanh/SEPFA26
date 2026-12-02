@@ -665,7 +665,7 @@ export interface AddonItem {
   customerFee: string;
   amountDue: string;
   status: AddonStatus;
-  respondDueAt: string;
+  respondDueAt: string | null;
   decidedAt: string | null;
   customerNote: string | null;
   paymentDueAt: string | null;
@@ -674,7 +674,7 @@ export interface AddonItem {
   donePhotoUrls: string[] | null;
   doneNote: string | null;
   donePlantHealth?: 'GOOD' | 'AVERAGE' | 'POOR' | null;
-  expiredReason: 'NO_RESPONSE' | 'NOT_PAID' | 'ORDER_RETURNING' | null;
+  expiredReason: 'NO_RESPONSE' | 'NOT_PAID' | 'ORDER_RETURNING' | 'ORDER_CANCELLED' | 'PLANT_REJECTED' | null;
   expiredAt: string | null;
   refundedAt?: string | null;
   refundReason?: string | null;

@@ -1870,12 +1870,39 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
                         </View>
                       )}
 
+                      {/* Lý do hết hạn / tự đóng add-on */}
+                      {ad.status === 'EXPIRED' && (
+                        <View style={{ marginTop: 10, padding: 10, borderRadius: 8, backgroundColor: '#F3F4F6', borderWidth: 1, borderColor: '#E5E7EB' }}>
+                          <Text style={{ fontSize: 12, color: '#4B5563', lineHeight: 17 }}>
+                            <Text style={{ fontWeight: '700' }}>Lý do đóng: </Text>
+                            {ad.expiredReason === 'ORDER_CANCELLED'
+                              ? 'Đơn hàng đã bị huỷ.'
+                              : ad.expiredReason === 'PLANT_REJECTED'
+                              ? 'Chậu cây này không được tiếp nhận khi bàn giao.'
+                              : ad.expiredReason === 'ORDER_RETURNING'
+                              ? 'Đơn hàng đã chuyển sang giai đoạn trả cây.'
+                              : ad.expiredReason === 'NOT_PAID'
+                              ? 'Quá hạn thanh toán.'
+                              : 'Hết thời gian phản hồi.'}
+                          </Text>
+                        </View>
+                      )}
+
                       {/* Actions for PENDING status */}
                       {ad.status === 'PENDING' && (
+                        order.status !== 'IN_CARE' ? (
+                          <View style={{ marginTop: 10, padding: 10, borderRadius: 8, backgroundColor: '#F5F3FF', borderWidth: 1, borderColor: '#DDD6FE' }}>
+                            <Text style={{ fontSize: 12, color: '#5B21B6', lineHeight: 17 }}>
+                              Nhà vườn đã đề xuất sớm trong lúc khám nhận cây. Bạn có thể đồng ý và thanh toán dịch vụ này sau khi đơn chuyển sang giai đoạn Đang chăm sóc (hạn phản hồi sẽ bắt đầu tính từ lúc đó).
+                            </Text>
+                          </View>
+                        ) : (
                         <View style={{ marginTop: 10, paddingTop: 10, borderTopWidth: 1, borderTopColor: '#EDF2F7' }}>
-                          <Text style={{ fontSize: 11, color: '#D97706', marginBottom: 8 }}>
-                            Hạn phản hồi: {new Date(ad.respondDueAt).toLocaleString('vi-VN')}
-                          </Text>
+                          {ad.respondDueAt ? (
+                            <Text style={{ fontSize: 11, color: '#D97706', marginBottom: 8 }}>
+                              Hạn phản hồi: {new Date(ad.respondDueAt).toLocaleString('vi-VN')}
+                            </Text>
+                          ) : null}
 
                           <TextInput
                             value={addonNotes[ad.id] || ''}
@@ -1935,6 +1962,7 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
                             </TouchableOpacity>
                           </View>
                         </View>
+                        )
                       )}
 
                       {/* Action for ACCEPTED status: Pay via QR */}
