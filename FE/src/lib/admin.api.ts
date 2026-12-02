@@ -517,6 +517,8 @@ export interface ResolveDisputeResult {
   outcome: DisputeOutcome | null;
   refundAmount: string | null;
   compensationAmount: string | null;
+  // Tiền bảo đảm khai giá của khách chuyển sang vườn (cây phán NOT_AT_FAULT có khai giá); không có → "0".
+  declaredForfeitAmount: string | null;
 }
 
 // ===== Bảng phí lấy cây — khớp BE ShippingRate entity / ReplaceShippingRatesDto =====
