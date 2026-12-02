@@ -508,6 +508,49 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
       .catch(() => {});
   }, [orderId]);
 
+  // Nạp số lượng Báo cáo / Dịch vụ thêm khách đã xem của đơn này từ AsyncStorage.
+  useEffect(() => {
+    let active = true;
+    const key = `order_seen_tabs_${orderId}`;
+    AsyncStorage.getItem(key)
+      .then((raw) => {
+        if (!active) return;
+        if (raw) {
+          const parsed = JSON.parse(raw) as { care?: number; addons?: number };
+          setSeenCareCount(Number(parsed.care) || 0);
+          setSeenAddonCount(Number(parsed.addons) || 0);
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setSeenLoaded(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, [orderId]);
+
+  // Khi khách mở tab "Báo cáo" hoặc "Dịch vụ thêm" → đánh dấu đã xem để tắt số đỏ.
+  useEffect(() => {
+    if (!seenLoaded) return;
+    let nextCare = seenCareCount;
+    let nextAddons = seenAddonCount;
+    if (activeTab === 'care' && careReports.length > seenCareCount) {
+      nextCare = careReports.length;
+      setSeenCareCount(nextCare);
+    }
+    if (activeTab === 'addons' && addons.length > seenAddonCount) {
+      nextAddons = addons.length;
+      setSeenAddonCount(nextAddons);
+    }
+    if (nextCare !== seenCareCount || nextAddons !== seenAddonCount) {
+      AsyncStorage.setItem(
+        `order_seen_tabs_${orderId}`,
+        JSON.stringify({ care: nextCare, addons: nextAddons })
+      ).catch(() => {});
+    }
+  }, [activeTab, careReports.length, addons.length, seenCareCount, seenAddonCount, seenLoaded, orderId]);
+
   // Fetch provider GPS if not on order object
   useEffect(() => {
     const pId = (order as any)?.providerId || order?.provider?.id;
@@ -744,49 +787,6 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
     color: '#4A5568',
     bg: '#EDF2F7',
   };
-
-  // Nạp số lượng Báo cáo / Dịch vụ thêm khách đã xem của đơn này từ AsyncStorage.
-  useEffect(() => {
-    let active = true;
-    const key = `order_seen_tabs_${orderId}`;
-    AsyncStorage.getItem(key)
-      .then((raw) => {
-        if (!active) return;
-        if (raw) {
-          const parsed = JSON.parse(raw) as { care?: number; addons?: number };
-          setSeenCareCount(Number(parsed.care) || 0);
-          setSeenAddonCount(Number(parsed.addons) || 0);
-        }
-      })
-      .catch(() => {})
-      .finally(() => {
-        if (active) setSeenLoaded(true);
-      });
-    return () => {
-      active = false;
-    };
-  }, [orderId]);
-
-  // Khi khách mở tab "Báo cáo" hoặc "Dịch vụ thêm" → đánh dấu đã xem để tắt số đỏ.
-  useEffect(() => {
-    if (!seenLoaded) return;
-    let nextCare = seenCareCount;
-    let nextAddons = seenAddonCount;
-    if (activeTab === 'care' && careReports.length > seenCareCount) {
-      nextCare = careReports.length;
-      setSeenCareCount(nextCare);
-    }
-    if (activeTab === 'addons' && addons.length > seenAddonCount) {
-      nextAddons = addons.length;
-      setSeenAddonCount(nextAddons);
-    }
-    if (nextCare !== seenCareCount || nextAddons !== seenAddonCount) {
-      AsyncStorage.setItem(
-        `order_seen_tabs_${orderId}`,
-        JSON.stringify({ care: nextCare, addons: nextAddons })
-      ).catch(() => {});
-    }
-  }, [activeTab, careReports.length, addons.length, seenCareCount, seenAddonCount, seenLoaded, orderId]);
 
   // Cây vườn từ chối lúc nhận (handoverDecision = REJECT) không được chăm, không tính tiền.
   const keptPlants = (order.plants || []).filter((p) => p.handoverDecision !== 'REJECT');
