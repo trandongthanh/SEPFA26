@@ -170,6 +170,8 @@ const ERROR_CODE_MAP: Record<string, string> = {
   VIDEO_CALL_IN_PROGRESS: 'Đang có một cuộc gọi video khác diễn ra trên đơn hàng này.',
   VIDEO_CALL_ENDED: 'Cuộc gọi video này đã kết thúc.',
   VIDEO_CALL_NOT_RINGING: 'Cuộc gọi không còn đổ chuông.',
+  CALLEE_BUSY: 'Đối phương hiện đang trong cuộc gọi khác. Vui lòng thử lại sau.',
+  CALLER_BUSY: 'Bạn đang có một cuộc gọi khác đang diễn ra.',
   VIDEO_PROVIDER_UNAVAILABLE: 'Dịch vụ gọi video đang tạm bận. Vui lòng thử lại sau.',
   EKYC_ALREADY_VERIFIED: 'Tài khoản của bạn đã hoàn tất xác thực định danh trước đó.',
   EKYC_OCR_FAILED: 'Không thể đọc thông tin trên thẻ CCCD. Vui lòng chụp lại rõ nét và đủ ánh sáng.',

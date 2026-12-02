@@ -202,6 +202,8 @@ const FE_ERROR_CODE_MAP: Record<string, string> = {
   ORDER_NOT_CALLABLE: 'Đơn hàng ở trạng thái hiện tại không hỗ trợ gọi video.',
   VIDEO_CALL_IN_PROGRESS: 'Đang có một cuộc gọi video khác diễn ra trên đơn hàng này.',
   VIDEO_CALL_ENDED: 'Cuộc gọi video này đã kết thúc.',
+  CALLEE_BUSY: 'Đối phương hiện đang trong cuộc gọi khác. Vui lòng thử lại sau.',
+  CALLER_BUSY: 'Bạn đang có một cuộc gọi khác đang diễn ra.',
   VIDEO_PROVIDER_UNAVAILABLE: 'Dịch vụ gọi video đang tạm bận. Vui lòng thử lại sau.',
   IMAGE_FILE_REQUIRED: 'Vui lòng chọn tệp hình ảnh.',
   IMAGE_FILE_INVALID: 'Định dạng ảnh không hợp lệ (chỉ hỗ trợ JPG, PNG, WEBP).',
