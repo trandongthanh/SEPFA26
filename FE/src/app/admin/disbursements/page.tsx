@@ -36,8 +36,52 @@ import {
   adminApi,
 } from '@/lib/admin.api';
 import { paymentClaimsApi } from '@/lib/payment-claims.api';
+import { banksApi, type BankItem } from '@/lib/banks.api';
 import AdminSidebar from '../components/AdminSidebar';
 import AdminHeader from '../components/AdminHeader';
+
+const normalizeBankKey = (v?: string | null) =>
+  (v || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, '');
+
+function resolveDisbursementQrUrl(
+  item: DisbursementItem,
+  banks: BankItem[],
+): string | null {
+  if (item.qrImageUrl) return item.qrImageUrl;
+  if (item.status !== 'PENDING' || !item.isEligible || !item.bank) return null;
+
+  const account = (item.bank.bankAccount || '').replace(/\s+/g, '');
+  if (!account || !/^[A-Za-z0-9]+$/.test(account)) return null;
+
+  let bin = item.bank.bankBin || '';
+  if (!bin && item.bank.bankName && banks.length > 0) {
+    const target = normalizeBankKey(item.bank.bankName);
+    const matched = banks.find(
+      (b) =>
+        normalizeBankKey(b.shortName) === target ||
+        normalizeBankKey(b.code) === target ||
+        normalizeBankKey(b.name) === target ||
+        normalizeBankKey(b.shortName).includes(target) ||
+        target.includes(normalizeBankKey(b.shortName)),
+    );
+    if (matched) bin = matched.bin;
+  }
+  if (!bin) return null;
+
+  const amount = Math.round(Number(item.amount || 0));
+  const addInfo = item.orderCode ? `${item.orderCode} GIAI NGAN` : 'LANCARE GIAI NGAN';
+  const holder = item.bank.bankHolder || '';
+  return (
+    `https://img.vietqr.io/image/${encodeURIComponent(bin)}-${encodeURIComponent(account)}-compact2.png` +
+    `?amount=${encodeURIComponent(String(amount))}` +
+    `&addInfo=${encodeURIComponent(addInfo)}` +
+    `&accountName=${encodeURIComponent(holder)}`
+  );
+}
 
 type FilterStatus = 'ALL' | DisbursementStatus;
 
@@ -94,6 +138,7 @@ export default function AdminDisbursementsPage() {
   const user = useAuthStore((s) => s.user);
 
   const [mounted, setMounted] = useState(false);
+  const [banks, setBanks] = useState<BankItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [items, setItems] = useState<DisbursementItem[]>([]);
   const [total, setTotal] = useState(0);
@@ -110,6 +155,7 @@ export default function AdminDisbursementsPage() {
 
   useEffect(() => {
     setMounted(true);
+    banksApi.list().then(setBanks).catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -272,7 +318,7 @@ export default function AdminDisbursementsPage() {
             <div className="font-semibold text-[#1E1B2E] flex items-center gap-1 flex-wrap">
               <BankOutlined className="text-[#6027D2]" />
               <span>{record.bank.bankName}</span>
-              {record.qrImageUrl && (
+              {resolveDisbursementQrUrl(record, banks) && (
                 <button
                   type="button"
                   onClick={() => handleOpenPayModal(record)}
@@ -558,21 +604,25 @@ export default function AdminDisbursementsPage() {
               )}
             </div>
 
-            {selectedItem.qrImageUrl && (
-              <div className="p-3.5 rounded-xl bg-white border border-[#DDD6FE] flex flex-col items-center text-center gap-2">
-                <div className="text-xs font-semibold text-[#6027D2]">
-                  Quét mã VietQR để chuyển khoản nhanh
+            {(() => {
+              const qrUrl = resolveDisbursementQrUrl(selectedItem, banks);
+              if (!qrUrl) return null;
+              return (
+                <div className="p-3.5 rounded-xl bg-white border border-[#DDD6FE] flex flex-col items-center text-center gap-2">
+                  <div className="text-xs font-semibold text-[#6027D2]">
+                    Quét mã VietQR để chuyển khoản nhanh
+                  </div>
+                  <img
+                    src={qrUrl}
+                    alt="Mã VietQR chuyển khoản lệnh chi"
+                    className="w-56 max-w-full rounded-lg border border-gray-100"
+                  />
+                  <div className="text-[11px] text-[#6E6A8A]">
+                    Đã điền sẵn số tài khoản, số tiền và nội dung chuyển khoản. Sau khi chuyển xong, nhập mã giao dịch bên dưới.
+                  </div>
                 </div>
-                <img
-                  src={selectedItem.qrImageUrl}
-                  alt="Mã VietQR chuyển khoản lệnh chi"
-                  className="w-56 max-w-full rounded-lg border border-gray-100"
-                />
-                <div className="text-[11px] text-[#6E6A8A]">
-                  Đã điền sẵn số tài khoản, số tiền và nội dung chuyển khoản. Sau khi chuyển xong, nhập mã giao dịch bên dưới.
-                </div>
-              </div>
-            )}
+              );
+            })()}
 
             <Form form={form} layout="vertical">
               <Form.Item
