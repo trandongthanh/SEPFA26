@@ -28,6 +28,7 @@ import {
   ToolOutlined,
   UploadOutlined,
   UserOutlined,
+  WarningOutlined,
   VideoCameraOutlined,
 } from '@ant-design/icons';
 import { Avatar, Button, Checkbox, Empty, Image, Input, Modal, Pagination, Radio, Select, Spin, Tag, message } from 'antd';
@@ -1655,13 +1656,22 @@ function OrdersPageContent() {
                           className="flex flex-wrap gap-2"
                         >
                           <Radio.Button value="ACCEPT" className="!rounded-lg">
-                            ✅ Đồng ý nhận (Bình thường)
+                            <span className="inline-flex items-center gap-1.5">
+                              <CheckCircleOutlined className="text-emerald-600" />
+                              <span>Đồng ý nhận (Bình thường)</span>
+                            </span>
                           </Radio.Button>
                           <Radio.Button value="ACCEPT_HIGH_RISK" className="!rounded-lg">
-                            ⚠️ Nhận (Rủi ro cao)
+                            <span className="inline-flex items-center gap-1.5">
+                              <WarningOutlined className="text-amber-500" />
+                              <span>Nhận (Rủi ro cao)</span>
+                            </span>
                           </Radio.Button>
                           <Radio.Button value="REJECT" className="!rounded-lg">
-                            ❌ Từ chối chậu này
+                            <span className="inline-flex items-center gap-1.5">
+                              <CloseCircleOutlined className="text-rose-500" />
+                              <span>Từ chối chậu này</span>
+                            </span>
                           </Radio.Button>
                         </Radio.Group>
                       </div>
