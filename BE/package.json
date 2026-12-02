@@ -28,7 +28,8 @@
     "test:debug": "node --inspect-brk -r tsconfig-paths/register -r ts-node/register node_modules/.bin/jest --runInBand",
     "test:e2e": "jest --config ./test/jest-e2e.json",
     "seed:admin": "ts-node -r tsconfig-paths/register src/seeds/seed-admin.ts",
-    "seed:shipping-rates": "ts-node -r tsconfig-paths/register src/seeds/seed-shipping-rates.ts"
+    "seed:shipping-rates": "ts-node -r tsconfig-paths/register src/seeds/seed-shipping-rates.ts",
+    "seed:legal-documents": "ts-node -r tsconfig-paths/register src/seeds/seed-legal-documents.ts"
   },
   "dependencies": {
     "@nestjs/common": "^11.0.1",
