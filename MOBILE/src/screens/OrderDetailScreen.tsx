@@ -1,4 +1,5 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
+import { useFocusEffect } from '@react-navigation/native';
 import {
   ActivityIndicator,
   Alert,
@@ -15,6 +16,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as ImagePicker from 'expo-image-picker';
 import {
   AddonItem,
@@ -50,6 +52,7 @@ import {
   VideoCallResponseDto,
   CALLABLE_ORDER_STATUSES,
 } from '../services/videoCallService';
+import { socketService } from '../services/socketService';
 
 interface OrderDetailScreenProps {
   navigation: any;
@@ -132,6 +135,9 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
 
   // Care reports v2 (2-tier)
   const [careReports, setCareReports] = useState<CareReportItem[]>([]);
+  const [seenCareCount, setSeenCareCount] = useState<number>(0);
+  const [seenAddonCount, setSeenAddonCount] = useState<number>(0);
+  const [seenLoaded, setSeenLoaded] = useState<boolean>(false);
   const [refreshing, setRefreshing] = useState<boolean>(false);
   const [activeTab, setActiveTab] = useState<'overview' | 'care' | 'addons' | 'support'>('overview');
   // Máy hẹp (< 360px): chữ tab nhỏ lại 1 cỡ và lề hẹp hơn để 4 tab vẫn đủ chữ trên 1 hàng.
@@ -470,6 +476,30 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
     fetchDetail();
   }, [orderId]);
 
+  // Khi quay lại từ màn VideoCall (hoặc từ màn khác) → làm mới trạng thái cuộc gọi và đơn ngay.
+  useFocusEffect(
+    useCallback(() => {
+      fetchDetail(true);
+    }, [orderId])
+  );
+
+  // Lắng nghe socket cuộc gọi kết thúc / cuộc gọi mới cho đơn này để ẩn/hiện nút "Vào cuộc gọi" tức thì.
+  useEffect(() => {
+    const offEnded = socketService.onEnded((payload) => {
+      setActiveCall((prev) => (!prev || !payload?.callId || prev.id === payload.callId ? null : prev));
+      fetchDetail(true);
+    });
+    const offRinging = socketService.onRinging((payload) => {
+      if (payload?.orderId === orderId) {
+        fetchDetail(true);
+      }
+    });
+    return () => {
+      offEnded();
+      offRinging();
+    };
+  }, [orderId]);
+
   // Số phiếu báo đã gửi, hiện ở thẻ trong tab Hỗ trợ.
   useEffect(() => {
     paymentClaimService
@@ -520,6 +550,11 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
       });
     } catch (err: any) {
       console.error('Start video call failed:', err);
+      if (activeCall) {
+        // Nếu cuộc gọi cũ thực tế đã kết thúc → xoá trạng thái "Vào cuộc gọi" ngay để lần bấm sau gọi mới.
+        setActiveCall(null);
+        fetchDetail(true);
+      }
       const msg =
         err?.response?.data?.message || err?.message || 'Không thể bắt đầu cuộc gọi.';
       Alert.alert('Cuộc gọi video', Array.isArray(msg) ? msg.join('\n') : msg);
@@ -709,6 +744,49 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
     color: '#4A5568',
     bg: '#EDF2F7',
   };
+
+  // Nạp số lượng Báo cáo / Dịch vụ thêm khách đã xem của đơn này từ AsyncStorage.
+  useEffect(() => {
+    let active = true;
+    const key = `order_seen_tabs_${orderId}`;
+    AsyncStorage.getItem(key)
+      .then((raw) => {
+        if (!active) return;
+        if (raw) {
+          const parsed = JSON.parse(raw) as { care?: number; addons?: number };
+          setSeenCareCount(Number(parsed.care) || 0);
+          setSeenAddonCount(Number(parsed.addons) || 0);
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setSeenLoaded(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, [orderId]);
+
+  // Khi khách mở tab "Báo cáo" hoặc "Dịch vụ thêm" → đánh dấu đã xem để tắt số đỏ.
+  useEffect(() => {
+    if (!seenLoaded) return;
+    let nextCare = seenCareCount;
+    let nextAddons = seenAddonCount;
+    if (activeTab === 'care' && careReports.length > seenCareCount) {
+      nextCare = careReports.length;
+      setSeenCareCount(nextCare);
+    }
+    if (activeTab === 'addons' && addons.length > seenAddonCount) {
+      nextAddons = addons.length;
+      setSeenAddonCount(nextAddons);
+    }
+    if (nextCare !== seenCareCount || nextAddons !== seenAddonCount) {
+      AsyncStorage.setItem(
+        `order_seen_tabs_${orderId}`,
+        JSON.stringify({ care: nextCare, addons: nextAddons })
+      ).catch(() => {});
+    }
+  }, [activeTab, careReports.length, addons.length, seenCareCount, seenAddonCount, seenLoaded, orderId]);
 
   // Cây vườn từ chối lúc nhận (handoverDecision = REJECT) không được chăm, không tính tiền.
   const keptPlants = (order.plants || []).filter((p) => p.handoverDecision !== 'REJECT');
@@ -1167,12 +1245,12 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
               {
                 key: 'care',
                 label: 'Báo cáo',
-                badge: careReports.length,
+                badge: seenLoaded ? Math.max(0, careReports.length - seenCareCount) : 0,
               },
               {
                 key: 'addons',
                 label: 'Dịch vụ thêm',
-                badge: addons.length,
+                badge: seenLoaded ? Math.max(0, addons.length - seenAddonCount) : 0,
               },
               { key: 'support', label: 'Hỗ trợ' },
             ] as Array<{
@@ -4078,11 +4156,14 @@ const styles = StyleSheet.create({
     lineHeight: 16,
   },
   contractSectionTitle: {
+    flex: 1,
+    flexShrink: 1,
     fontSize: 12,
     fontWeight: '800',
     color: '#6027D2',
     textTransform: 'uppercase',
     letterSpacing: 0.5,
+    lineHeight: 17,
   },
   partyBoxA: {
     backgroundColor: '#F8F6FC',
@@ -4090,6 +4171,7 @@ const styles = StyleSheet.create({
     padding: 12,
     borderWidth: 1,
     borderColor: '#ECE7FA',
+    overflow: 'hidden',
   },
   partyBadgeA: {
     alignSelf: 'flex-start',
@@ -4114,6 +4196,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#DCFCE7',
     marginTop: 10,
+    overflow: 'hidden',
   },
   partyBadgeB: {
     alignSelf: 'flex-start',
@@ -4140,18 +4223,22 @@ const styles = StyleSheet.create({
   partyRow: {
     flexDirection: 'row',
     alignItems: 'flex-start',
+    gap: 6,
     marginTop: 4,
   },
   partyRowLabel: {
     fontSize: 11.5,
     color: '#94A3B8',
-    width: 90,
+    width: 86,
     flexShrink: 0,
   },
   partyRowVal: {
+    flex: 1,
+    flexShrink: 1,
     fontSize: 11.5,
     color: '#4B4764',
     fontWeight: '500',
+    lineHeight: 17,
   },
   innerCardWrapper: {
     backgroundColor: '#FAF9FD',
@@ -4159,6 +4246,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#ECE7FA',
     padding: 12,
+    overflow: 'hidden',
   },
   contractInfoRow: {
     flexDirection: 'row',
@@ -4173,12 +4261,16 @@ const styles = StyleSheet.create({
     fontSize: 11.5,
     color: '#94A3B8',
     flexShrink: 0,
+    maxWidth: '46%',
   },
   infoValueDark: {
+    flex: 1,
+    flexShrink: 1,
     fontSize: 11.5,
     fontWeight: '600',
     color: '#1E1B2E',
     textAlign: 'right',
+    lineHeight: 17,
   },
   contractPlantCard: {
     backgroundColor: '#FAF9FD',
@@ -4187,6 +4279,7 @@ const styles = StyleSheet.create({
     borderColor: '#ECE7FA',
     padding: 10,
     marginBottom: 8,
+    overflow: 'hidden',
   },
   contractPlantName: {
     fontSize: 12.5,
@@ -4196,15 +4289,21 @@ const styles = StyleSheet.create({
   pricingRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
+    alignItems: 'flex-start',
+    gap: 8,
     paddingVertical: 6,
     borderBottomWidth: 1,
     borderBottomColor: '#F1F5F9',
   },
   pricingLabel: {
+    flex: 1,
+    flexShrink: 1,
     fontSize: 12,
     color: '#6B7280',
   },
   pricingValue: {
+    flexShrink: 0,
+    textAlign: 'right',
     fontSize: 12,
     fontWeight: '600',
     color: '#1E1B2E',
