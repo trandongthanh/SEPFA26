@@ -28,6 +28,8 @@ import { Plant } from './plant.entity';
   'CHK_service_orders_cancelled_by',
   `"cancelled_by" IS NULL OR "cancelled_by" IN ('CUSTOMER','PROVIDER','SYSTEM')`,
 )
+// Bộ quét hạn chạy mỗi phút lọc theo trạng thái (+ giờ hẹn với hạn "vườn không tới") — không quét cả bảng.
+@Index('IDX_service_orders_status_pickup', ['status', 'scheduledPickupAt'])
 export class ServiceOrder extends BaseEntity {
   @PrimaryGeneratedColumn('uuid')
   id!: string;

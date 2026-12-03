@@ -15,6 +15,7 @@ import { createHash } from 'crypto';
 import { Brackets, DataSource, In, Not, Repository } from 'typeorm';
 import { CareReport } from '../care-reports/entities/care-report.entity';
 import { hasBankInfo } from '../common/bank-info';
+import { parseIsoWithTz } from '../common/iso-datetime';
 import { likePattern, unaccentSql } from '../common/search';
 import { CryptoService } from '../crypto/crypto.service';
 import { CustomerProfile } from '../customers/entities/customer-profile.entity';
@@ -69,6 +70,7 @@ import {
 } from './party-snapshot';
 import {
   freeCancelUntil,
+  isOrderOverdue,
   isPastDue,
   isPickupTooSoon,
   noShowFrom,
@@ -284,10 +286,19 @@ export class OrdersService {
       throw new ConflictException('REFUND_BANK_ACCOUNT_REQUIRED');
     }
 
-    // 2. Giờ hẹn lấy cây phải ở tương lai (mốc duy nhất của luật hủy).
-    const scheduledPickupAt = new Date(dto.scheduledPickupAt);
-    if (scheduledPickupAt.getTime() <= Date.now()) {
+    // 2. Giờ hẹn lấy cây (mốc duy nhất của luật hủy): là ngày giờ có thật, ở tương lai, và còn HƠN 3 giờ —
+    // cùng luật với lúc gửi đơn, để khách không tạo được đơn nháp mà sau đó không gửi đi được.
+    const now = new Date();
+    const scheduledPickupAt = parseIsoWithTz(dto.scheduledPickupAt);
+    if (!scheduledPickupAt) {
+      // ValidationPipe đã chặn ở DTO; đây là lớp chặn khi service được gọi không qua pipe.
+      throw new BadRequestException('PICKUP_TIME_INVALID');
+    }
+    if (scheduledPickupAt.getTime() <= now.getTime()) {
       throw new BadRequestException('PICKUP_TIME_IN_PAST');
+    }
+    if (isPickupTooSoon(scheduledPickupAt, now)) {
+      throw new BadRequestException('PICKUP_TOO_SOON');
     }
 
     // 3+4+5. Gói đặt được + vườn đã ghim GPS (dùng chung với API xem trước phí).
@@ -458,11 +469,14 @@ export class OrdersService {
       if (!locked || locked.status !== 'DRAFT') {
         throw new ConflictException('INVALID_STATE_TRANSITION');
       }
+      // Kiểm lại sau khoá với cùng `now` dùng để tính hạn: request chờ khoá lâu không thể sinh ra
+      // hạn vườn trả lời đã nằm trong quá khứ.
+      const now = new Date();
+      if (isPickupTooSoon(locked.scheduledPickupAt, now)) {
+        throw new BadRequestException('PICKUP_TOO_SOON');
+      }
       // Hạn vườn trả lời = sớm hơn trong (lúc gửi + 24 giờ) và (giờ hẹn − 3 giờ); quá hạn → EXPIRED.
-      locked.providerRespondDueAt = waitDueAt(
-        new Date(),
-        locked.scheduledPickupAt,
-      );
+      locked.providerRespondDueAt = waitDueAt(now, locked.scheduledPickupAt);
       const next = await this.orderState.apply(
         manager,
         locked,
@@ -604,6 +618,7 @@ export class OrdersService {
               .createQueryBuilder('h')
               .select('h.service_order_id', 'serviceOrderId')
               .addSelect('h.status', 'status')
+              .addSelect('h.customer_confirm_due_at', 'customerConfirmDueAt')
               .distinctOn(['h.service_order_id'])
               .where('h.service_order_id IN (:...ids)', { ids })
               .andWhere('h.handover_type = :type', { type: 'IN' })
@@ -612,12 +627,15 @@ export class OrdersService {
               .getRawMany<{
                 serviceOrderId: string;
                 status: Handover['status'];
+                customerConfirmDueAt: Date | null;
               }>(),
           ])
         : [[], []];
-    const handoverStatusOf = new Map(
-      handovers.map((row) => [row.serviceOrderId, row.status]),
+    const handoverOf = new Map(
+      handovers.map((row) => [row.serviceOrderId, row]),
     );
+    const overdueFacts = await this.loadListOverdueFacts(data);
+    const now = new Date();
 
     return {
       // KHÔNG spread `customer`/`provider` nguyên entity sang bên kia của đơn:
@@ -649,13 +667,65 @@ export class OrdersService {
           .filter((plant) => plant.serviceOrderId === order.id)
           .map((plant) => plant.name),
         // Trạng thái phiên NHẬN cây mới nhất (giống chi tiết đơn); chưa có → null.
-        handoverStatus: handoverStatusOf.get(order.id) ?? null,
+        handoverStatus: handoverOf.get(order.id)?.status ?? null,
         deadlines: buildDeadlines(order),
+        // Đơn đã qua hạn mà bộ quét (1 phút/lần) chưa kịp xử → app hiện "Đã hết hạn – đang xử lý", khoá nút.
+        isOverdue: isOrderOverdue(
+          {
+            ...order,
+            inHandover: handoverOf.get(order.id) ?? null,
+            outHandover: overdueFacts.outHandovers.get(order.id) ?? null,
+            securityDeposit: overdueFacts.deposits.get(order.id) ?? null,
+            dispute: overdueFacts.disputes.get(order.id) ?? null,
+          },
+          now,
+        ),
       })),
       total,
       page,
       limit,
       statusCounts,
+    };
+  }
+
+  /**
+   * Dữ kiện phụ để tính isOverdue cho một trang danh sách — mỗi loại một câu gộp, chỉ chạy khi trang
+   * có đơn ở trạng thái cần nó: phiên TRẢ cây đang mở (RETURN_AWAITING_CONFIRM), tiền bảo đảm còn
+   * PENDING (HANDOVER_AWAITING_CONFIRM), tranh chấp (DISPUTED). Phiên NHẬN cây đã nạp sẵn ở listOrders.
+   */
+  private async loadListOverdueFacts(orders: ServiceOrder[]) {
+    const idsIn = (status: OrderStatus) =>
+      orders
+        .filter((order) => order.status === status)
+        .map((order) => order.id);
+    const returnIds = idsIn('RETURN_AWAITING_CONFIRM');
+    const depositIds = idsIn('HANDOVER_AWAITING_CONFIRM');
+    const disputeIds = idsIn('DISPUTED');
+    const [outHandovers, deposits, disputes] = await Promise.all([
+      returnIds.length > 0
+        ? this.dataSource.getRepository(Handover).find({
+            where: {
+              serviceOrderId: In(returnIds),
+              handoverType: 'OUT',
+              status: 'AWAITING_CUSTOMER',
+            },
+          })
+        : Promise.resolve([]),
+      depositIds.length > 0
+        ? this.dataSource.getRepository(SecurityDeposit).find({
+            where: { serviceOrderId: In(depositIds), status: 'PENDING' },
+          })
+        : Promise.resolve([]),
+      disputeIds.length > 0
+        ? this.dataSource
+            .getRepository(Dispute)
+            .find({ where: { serviceOrderId: In(disputeIds) } })
+        : Promise.resolve([]),
+    ]);
+    return {
+      outHandovers: new Map(outHandovers.map((h) => [h.serviceOrderId, h])),
+      deposits: new Map(deposits.map((d) => [d.serviceOrderId, d])),
+      disputes: new Map(disputes.map((d) => [d.serviceOrderId, d])),
     };
   }
 
@@ -755,8 +825,9 @@ export class OrdersService {
         : [];
     // Khoản tiền bảo đảm là việc giữa vườn và nền tảng → khách KHÔNG thấy field này.
     // Lấy khoản mới nhất của đơn (PENDING / PAID / CANCELLED); khách chưa đồng ý biên bản thì null.
+    // Với khách chỉ nạp khi đơn chờ tiền bảo đảm — để tính isOverdue, không trả ra.
     const securityDeposit =
-      role === 'CUSTOMER'
+      role === 'CUSTOMER' && order.status !== 'HANDOVER_AWAITING_CONFIRM'
         ? null
         : await this.dataSource.getRepository(SecurityDeposit).findOne({
             where: { serviceOrderId: order.id },
@@ -798,6 +869,17 @@ export class OrdersService {
       // freeCancelUntil: khách huỷ đơn đã thanh toán miễn phí tới mốc này (giờ hẹn − 3 giờ);
       // noShowFrom: từ mốc này (giờ hẹn + 30 phút) mới báo được "vườn không tới" / "khách vắng nhà".
       deadlines: buildDeadlines(order),
+      // Đơn đã qua hạn mà bộ quét (1 phút/lần) chưa kịp xử → app hiện "Đã hết hạn – đang xử lý", khoá nút.
+      isOverdue: isOrderOverdue(
+        {
+          ...order,
+          inHandover: handover,
+          outHandover: returnHandover,
+          securityDeposit,
+          dispute,
+        },
+        now,
+      ),
       ...(role === 'CUSTOMER' ? { cancelPreview, declinePreview } : {}),
       settlement,
       ...(role === 'CUSTOMER' ? { customerDisbursements } : {}),
@@ -1194,7 +1276,7 @@ export class OrdersService {
       if (!locked || locked.status !== 'PENDING_PROVIDER') {
         throw new ConflictException('INVALID_STATE_TRANSITION');
       }
-      // Quá hạn trả lời (bộ quét 5 phút chưa kịp chuyển EXPIRED) → không nhận, không từ chối được nữa.
+      // Quá hạn trả lời (bộ quét chưa kịp chuyển EXPIRED) → không nhận, không từ chối được nữa.
       const now = new Date();
       if (isPastDue(locked.providerRespondDueAt, now)) {
         throw new ConflictException('ORDER_DEADLINE_PASSED');
@@ -1316,15 +1398,25 @@ export class OrdersService {
     if (order.status !== 'AGREEMENT_PENDING') {
       throw new ConflictException('INVALID_STATE_TRANSITION');
     }
-    // Quá hạn ký (bộ quét 5 phút chưa kịp huỷ đơn) → không ký được nữa.
+    // Quá hạn ký (bộ quét chưa kịp huỷ đơn) → không ký được nữa. Kiểm nhanh; quyết định ở trong khoá.
     if (isPastDue(order.agreementDueAt, new Date())) {
       throw new ConflictException('ORDER_DEADLINE_PASSED');
     }
     const signerRole = role as 'CUSTOMER' | 'PROVIDER';
 
-    // Toàn bộ trong 1 transaction + khóa dòng hợp đồng: 2 bên bấm ký cùng lúc
-    // vẫn tuần tự hóa — không thể cùng thấy "0 chữ ký" rồi kẹt không ai chốt.
+    // Toàn bộ trong 1 transaction. Thứ tự khoá: ĐƠN trước, HỢP ĐỒNG sau — cùng thứ tự với huỷ đơn
+    // (closeOrder khoá đơn rồi mới update hợp đồng). Ngược lại thì vườn ký đúng lúc khách huỷ sẽ
+    // deadlock, Postgres giết một bên → 500. Khoá đơn cũng tuần tự hoá 2 bên bấm ký cùng lúc.
     const result = await this.dataSource.transaction(async (manager) => {
+      const locked = await this.orderState.lock(manager, order.id);
+      if (!locked || locked.status !== 'AGREEMENT_PENDING') {
+        throw new ConflictException('INVALID_STATE_TRANSITION');
+      }
+      // Kiểm lại hạn SAU khoá: request chờ khoá lâu có thể đã trôi qua hạn ký.
+      const now = new Date();
+      if (isPastDue(locked.agreementDueAt, now)) {
+        throw new ConflictException('ORDER_DEADLINE_PASSED');
+      }
       const agreement = await manager.findOne(ServiceAgreement, {
         where: { serviceOrderId: order.id },
         lock: { mode: 'pessimistic_write' },
@@ -1345,7 +1437,7 @@ export class OrdersService {
         };
       }
 
-      const signedAt = new Date();
+      const signedAt = now;
       await manager.save(
         manager.create(AgreementSignature, {
           agreementId: agreement.id,
@@ -1367,13 +1459,11 @@ export class OrdersService {
         return { signed: allSigned, waitingFor: this.waitingFor(allSigned) };
       }
 
-      // Đủ 2 chữ ký — chốt: hợp đồng SIGNED, sinh khoản phải trả, khóa giá tạm.
-      // Khóa dòng đơn + kiểm lại: đơn đã rời AGREEMENT_PENDING (bị hủy...) trong lúc ký
-      // → 409, rollback cả chữ ký vừa ghi, không ghi đè trạng thái từ bản đọc cũ.
-      const locked = await this.orderState.transition(
+      // Đủ 2 chữ ký — chốt: hợp đồng SIGNED, sinh khoản phải trả, khóa giá tạm. Đơn đã khoá + kiểm
+      // trạng thái ở đầu transaction nên không ai đổi được nó giữa chừng.
+      const awaiting = await this.orderState.apply(
         manager,
-        order.id,
-        'AGREEMENT_PENDING',
+        locked,
         'AWAITING_PAYMENT',
       );
       agreement.status = 'SIGNED';
@@ -1421,12 +1511,10 @@ export class OrdersService {
       }
       await manager.save(components);
 
-      locked.provisionalLockedAt = new Date();
+      locked.provisionalLockedAt = now;
       // Hạn khách thanh toán = sớm hơn trong (lúc đủ 2 chữ ký + 24 giờ) và (giờ hẹn − 3 giờ); quá hạn → CANCELLED.
-      locked.paymentDueAt = waitDueAt(
-        locked.provisionalLockedAt,
-        locked.scheduledPickupAt,
-      );
+      // Hạn ký đã kiểm > now sau khoá và hạn ký ≤ giờ hẹn − 3 giờ, nên hạn thanh toán luôn ở tương lai.
+      locked.paymentDueAt = waitDueAt(now, locked.scheduledPickupAt);
       await manager.save(locked);
 
       const amountDue = (
@@ -1436,7 +1524,7 @@ export class OrdersService {
         declaredDeposit
       ).toString();
       return {
-        status: locked.status,
+        status: awaiting.status,
         amountDue,
         customerFee: customerFee.toString(),
         declaredDeposit: declaredDeposit.toString(),

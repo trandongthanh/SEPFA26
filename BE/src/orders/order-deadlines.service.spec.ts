@@ -305,7 +305,7 @@ describe('OrderDeadlinesService', () => {
     });
   });
 
-  describe('sweep (tác vụ 5 phút)', () => {
+  describe('sweep (tác vụ 1 phút)', () => {
     it('gọi lần lượt ba hạn với cùng một `now`, trả số dòng từng hạn', async () => {
       const t = build();
       const order: string[] = [];

@@ -30,6 +30,7 @@ import {
   distanceToPickupMeters,
   HANDOVER_CONFIRM_WINDOW_MS,
   isPastDue,
+  noShowAutoCancelAt,
   noShowFrom,
 } from './cancel-rules';
 import { compensationCapFor } from './compensation-cap';
@@ -101,10 +102,14 @@ export class HandoverService {
     assertTransition(order.status, 'HANDOVER_IN_PROGRESS');
 
     const result = await this.dataSource.transaction(async (manager) => {
-      const locked = await this.orderState.transition(
+      const paid = await this.orderState.lock(manager, order.id);
+      if (!paid || paid.status !== 'PAID') {
+        throw new ConflictException('INVALID_STATE_TRANSITION');
+      }
+      this.assertBeforeNoShowCutoff(paid, new Date());
+      const locked = await this.orderState.apply(
         manager,
-        order.id,
-        'PAID',
+        paid,
         'HANDOVER_IN_PROGRESS',
       );
       const handover = await manager.save(
@@ -162,6 +167,12 @@ export class HandoverService {
     const handover = await this.getActiveHandover(order.id);
 
     const result = await this.dataSource.transaction(async (manager) => {
+      // Khoá đơn trước khi ghi: không ghi kết quả khám vào đơn đã chốt / đã huỷ, và kiểm hạn 24 giờ sau khoá.
+      const locked = await this.orderState.lock(manager, order.id);
+      if (!locked || locked.status !== 'HANDOVER_IN_PROGRESS') {
+        throw new ConflictException('INVALID_STATE_TRANSITION');
+      }
+      this.assertBeforeNoShowCutoff(locked, new Date());
       const assessment = await manager.save(
         manager.create(PlantAssessment, {
           plantId: plant.id,
@@ -235,10 +246,14 @@ export class HandoverService {
     const handover = await this.getActiveHandover(order.id);
 
     const result = await this.dataSource.transaction(async (manager) => {
-      const locked = await this.orderState.transition(
+      const open = await this.orderState.lock(manager, order.id);
+      if (!open || open.status !== 'HANDOVER_IN_PROGRESS') {
+        throw new ConflictException('INVALID_STATE_TRANSITION');
+      }
+      this.assertBeforeNoShowCutoff(open, new Date());
+      const locked = await this.orderState.apply(
         manager,
-        order.id,
-        'HANDOVER_IN_PROGRESS',
+        open,
         'HANDOVER_AWAITING_CONFIRM',
       );
       // Đề xuất add-on gắn cây bị từ chối: cây ở lại nhà khách → đóng (đơn đã khoá ở trên, rồi mới khoá đề xuất).
@@ -585,6 +600,9 @@ export class HandoverService {
         if (now.getTime() < noShowFrom(locked.scheduledPickupAt).getTime()) {
           throw new ConflictException('CUSTOMER_ABSENT_TOO_EARLY');
         }
+        // Và chặn trên: quá giờ hẹn 24 giờ thì đơn thuộc về bộ quét (vườn không tới, hoàn khách 100%),
+        // vườn không đổi được thành "khách vắng" để giữ phí lấy cây.
+        this.assertBeforeNoShowCutoff(locked, now);
         await manager.save(
           photos.map((photo) =>
             manager.create(HandoverCancelPhoto, {
@@ -645,7 +663,7 @@ export class HandoverService {
    * Gọi BÊN TRONG transaction của nơi gọi (mỗi đơn một transaction). Khoá dòng đơn rồi kiểm lại khoản
    * bảo đảm còn PENDING: tiền vừa về (webhook) hoặc đã huỷ rồi → 409 SECURITY_DEPOSIT_NOT_PENDING,
    * không đổi gì. Đơn mẫu: sổ đơn REFUND −484.000 → 0, 1 lệnh chi REFUND 484.000 cho khách,
-   * mọi dòng hoá đơn REFUNDED, khoản bảo đảm + phiên nhận cây CANCELLED.
+   * mọi dòng hoá đơn REFUNDED, khoản bảo đảm + phiên nhận cây + hợp đồng CANCELLED.
    * Hàm này KHÔNG kiểm hạn 2 giờ — nơi gọi tự quyết lúc nào được huỷ.
    * `by` = ai bấm: vườn tự bấm huỷ → PROVIDER; bộ quét hết 2 giờ → SYSTEM. Cả hai đều ghi mã DEPOSIT_UNPAID
    * và cộng một lần "nhận đơn rồi bỏ" cho vườn.
@@ -686,6 +704,12 @@ export class HandoverService {
     await manager.save(locked);
     // Đề xuất add-on tạo lúc khám cây (chỉ có thể còn PENDING, chưa có tiền) → đóng ORDER_CANCELLED.
     await closeAddonsForCancel(manager, orderId, now);
+    // Đơn huỷ thì hợp đồng cũng huỷ (giống closeOrder, declineHandover) — không để "đã ký" trên đơn đã huỷ.
+    await manager.update(
+      ServiceAgreement,
+      { serviceOrderId: orderId },
+      { status: 'CANCELLED' },
+    );
 
     await refundCancelledOrder(
       manager,
@@ -1020,6 +1044,16 @@ export class HandoverService {
       if (!taken) return code;
     }
     throw new InternalServerErrorException('DEPOSIT_CODE_GENERATION_FAILED');
+  }
+
+  /**
+   * Quá giờ hẹn 24 giờ: đơn thuộc về bộ quét (PROVIDER_NO_SHOW, hoàn khách 100%) — vườn không mở phiên,
+   * khám cây, chốt biên bản hay báo khách vắng được nữa. Gọi SAU khi khoá đơn.
+   */
+  private assertBeforeNoShowCutoff(order: ServiceOrder, now: Date): void {
+    if (isPastDue(noShowAutoCancelAt(order.scheduledPickupAt), now)) {
+      throw new ConflictException('ORDER_DEADLINE_PASSED');
+    }
   }
 
   // Phiên IN_PROGRESS đúng chiều phải tồn tại khi đơn đang ở chặng đó — lệch là lỗi hệ thống.

@@ -9,16 +9,21 @@ import {
   type CancelCode,
   type CancelRefund,
   NO_SHOW_AUTO_CANCEL_MS,
+  SYSTEM_CANCEL_REASONS,
 } from './cancel-rules';
 import { DisputesService } from './disputes.service';
 import { Dispute } from './entities/dispute.entity';
 import { Handover } from './entities/handover.entity';
 import { ServiceOrder } from './entities/service-order.entity';
 import { HandoverService } from './handover.service';
-import { OrderCancelService } from './order-cancel.service';
+import {
+  OrderCancelService,
+  orderExpiredNotice,
+  systemCancelledNotice,
+} from './order-cancel.service';
 import { OrderStateService } from './order-state.service';
 
-// Mỗi lượt quét chỉ lấy tối đa 50 dòng cho mỗi loại hạn: lượt sau (5 phút nữa) lấy tiếp, không để một
+// Mỗi lượt quét chỉ lấy tối đa 50 dòng cho mỗi loại hạn: lượt sau (1 phút nữa) lấy tiếp, không để một
 // lượt ôm cả nghìn transaction. Dòng tới hạn sớm nhất được xử trước.
 export const SWEEP_BATCH_SIZE = 50;
 
@@ -26,18 +31,8 @@ export const SWEEP_BATCH_SIZE = 50;
 export const UNPAID_DEPOSIT_EXPIRED_REASON =
   'Hết hạn 2 giờ vườn chưa nộp tiền bảo đảm — hệ thống tự huỷ đơn';
 
-// Lý do ghi vào đơn khi hệ thống tự đóng (cancel_reason); mã cố định nằm ở cancel_code.
-export const SYSTEM_CANCEL_REASONS = {
-  SIGN_TIMEOUT: 'Quá hạn ký hợp đồng — hệ thống tự huỷ đơn',
-  PAYMENT_TIMEOUT: 'Quá hạn thanh toán — hệ thống tự huỷ đơn',
-  PROVIDER_NO_SHOW:
-    'Quá giờ hẹn lấy cây 24 giờ, vườn chưa chốt biên bản nhận cây — hệ thống tự huỷ đơn',
-  CONFIRM_TIMEOUT:
-    'Hết hạn 2 giờ khách chưa trả lời biên bản nhận cây — hệ thống tự huỷ đơn',
-} as const;
-
 /**
- * Bộ quét hạn tự chạy (5 phút/lần). Ba hạn có từ 14/11:
+ * Bộ quét hạn tự chạy (1 phút/lần). Ba hạn có từ 14/11:
  *   1. vườn không nộp tiền bảo đảm trong 2 giờ → huỷ đơn, hoàn khách 100%;
  *   2. khách im lặng 48 giờ sau khi vườn chốt trả cây → đơn tự hoàn tất, chia tiền như đơn bình thường;
  *   3. hai bên không thoả thuận xong trong 3 ngày → tranh chấp chuyển admin.
@@ -46,7 +41,7 @@ export const SYSTEM_CANCEL_REASONS = {
  *   5. quá hạn ký → CANCELLED;  6. quá hạn thanh toán → CANCELLED (cả hai chưa có tiền);
  *   7. quá giờ hẹn 24 giờ mà vườn chưa chốt biên bản (chưa tới, hoặc mở phiên rồi bỏ dở) → huỷ, hoàn khách 100%;
  *   8. khách không trả lời biên bản nhận cây trong 2 giờ → huỷ như khách không giao cây (vườn giữ phí lấy cây).
- * Hạn 7 và 8 chỉ xét đơn có `payment_due_at` (đơn đi qua bước ký SAU khi có luật hạn) — đơn cũ không bị tự huỷ.
+ * Hạn 7 và 8 áp cho mọi đơn (từ 03/12 cột payment_due_at không còn được dùng làm dấu "đơn đời mới").
  * Nguyên tắc: MỖI dòng một transaction riêng; trong transaction khoá dòng rồi KIỂM LẠI trạng thái + hạn
  * (câu lọc ban đầu chạy ngoài transaction nên chỉ là danh sách ứng viên). Người dùng bấm cùng lúc hoặc hai
  * lượt quét chồng nhau → chỉ một bên thắng, bên kia bỏ qua êm. Lỗi ở một dòng chỉ ghi log rồi đi tiếp.
@@ -80,7 +75,7 @@ export class OrderDeadlinesService {
    * Một lượt quét. Ba hạn độc lập: hạn này lỗi (kể cả lỗi câu lọc) không chặn hạn kia.
    * Trả `null` khi bỏ qua vì lượt trước còn đang chạy.
    */
-  @Cron(CronExpression.EVERY_5_MINUTES)
+  @Cron(CronExpression.EVERY_MINUTE)
   async sweep(now: Date = new Date()): Promise<{
     expiredDeposits: number;
     autoConfirmedReturns: number;
@@ -349,14 +344,7 @@ export class OrderDeadlinesService {
         }
         await this.orderState.apply(manager, order, 'EXPIRED');
         return async () => {
-          const payload = {
-            type: 'ORDER_EXPIRED' as const,
-            title: `Đơn ${order.orderCode} đã hết hạn phản hồi`,
-            body: `Đơn ${order.orderCode} đã hết hạn do nhà vườn không phản hồi đúng thời gian quy định.`,
-            refEntity: 'ORDER' as const,
-            refId: order.id,
-            metadata: { orderId: order.id, orderCode: order.orderCode },
-          };
+          const payload = orderExpiredNotice(order);
           await this.notifications?.notifyOrderPartiesSafe(order, {
             customer: payload,
             provider: payload,
@@ -403,8 +391,6 @@ export class OrderDeadlinesService {
         statuses: ['PAID', 'HANDOVER_IN_PROGRESS'],
       })
       .andWhere('o.scheduledPickupAt <= :cutoff', { cutoff })
-      // Đơn cũ (thanh toán trước khi có luật hạn) không có hạn thanh toán → không tự huỷ.
-      .andWhere('o.paymentDueAt IS NOT NULL')
       .orderBy('o.scheduledPickupAt', 'ASC')
       .limit(SWEEP_BATCH_SIZE)
       .getMany();
@@ -456,8 +442,6 @@ export class OrderDeadlinesService {
       .andWhere('o.status = :orderStatus', {
         orderStatus: 'HANDOVER_AWAITING_CONFIRM',
       })
-      // Đơn cũ (biên bản chốt theo hạn 48 giờ trước khi có luật mới) không tự huỷ.
-      .andWhere('o.paymentDueAt IS NOT NULL')
       .orderBy('h.customerConfirmDueAt', 'ASC')
       .limit(SWEEP_BATCH_SIZE)
       .getMany();
@@ -577,7 +561,7 @@ export class OrderDeadlinesService {
 
   /**
    * Mỗi dòng một transaction. `work` trả true = đã xử lý, false = bỏ qua êm (bên khác đã làm trước).
-   * Ném lỗi → transaction của RIÊNG dòng đó huỷ, ghi log kèm id rồi đi tiếp dòng sau; lượt quét 5 phút
+   * Ném lỗi → transaction của RIÊNG dòng đó huỷ, ghi log kèm id rồi đi tiếp dòng sau; lượt quét 1 phút
    * sau sẽ thử lại dòng lỗi (ví dụ sổ lệch tiền → ESCROW_BALANCE_INSUFFICIENT, chờ admin xử tay).
    */
   private async notifyOrderSystemCancelled(
@@ -585,19 +569,7 @@ export class OrderDeadlinesService {
     cancelCode: CancelCode,
     reason: string,
   ): Promise<void> {
-    const payload = {
-      type: 'ORDER_CANCELLED' as const,
-      title: `Đơn ${order.orderCode} đã tự động huỷ`,
-      body: reason,
-      refEntity: 'ORDER' as const,
-      refId: order.id,
-      metadata: {
-        orderId: order.id,
-        orderCode: order.orderCode,
-        cancelCode,
-        cancelledBy: 'SYSTEM',
-      },
-    };
+    const payload = systemCancelledNotice(order, cancelCode, reason);
     await this.notifications?.notifyOrderPartiesSafe(order, {
       customer: payload,
       provider: payload,

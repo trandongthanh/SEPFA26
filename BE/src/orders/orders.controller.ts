@@ -53,6 +53,11 @@ export class OrdersController {
   @Post()
   @ApiOperation({ summary: 'Khách tạo đơn nháp (DRAFT) — server tự tính phí' })
   @ApiResponse({
+    status: 400,
+    description:
+      'PICKUP_TIME_IN_PAST | PICKUP_TOO_SOON (giờ hẹn còn không quá 3 giờ) | scheduledPickupAt sai định dạng hoặc không phải ngày giờ có thật',
+  })
+  @ApiResponse({
     status: 403,
     description:
       'PROFILE_NOT_APPROVED (khách chưa được duyệt hoặc chưa có SĐT)',
@@ -170,7 +175,7 @@ export class OrdersController {
   @ApiResponse({
     status: 200,
     description:
-      'Khách: { status, cancelCode, refundAmount, declaredDepositReturned }. Vườn: { status, cancelCode }. cancelCode: CUSTOMER_WITHDREW | CUSTOMER_CANCELLED_FREE | CUSTOMER_CANCELLED_LATE | PROVIDER_NO_SHOW | PROVIDER_CANCELLED',
+      'Khách: { status, cancelCode, refundAmount, declaredDepositReturned }. Vườn: { status, cancelCode }. cancelCode: CUSTOMER_WITHDREW | CUSTOMER_CANCELLED_FREE | CUSTOMER_CANCELLED_LATE | PROVIDER_NO_SHOW | PROVIDER_CANCELLED. Đơn đã quá hạn chờ mà hệ thống chưa kịp đóng → đóng ngay như hệ thống: status EXPIRED + cancelCode null (khách huỷ đơn chờ vườn trả lời), hoặc status CANCELLED + cancelCode SIGN_TIMEOUT | PAYMENT_TIMEOUT (không tiền, refundAmount "0")',
   })
   @ApiResponse({ status: 403, description: 'PROFILE_NOT_APPROVED' })
   @ApiResponse({ status: 404, description: 'ORDER_NOT_FOUND' })
@@ -193,6 +198,11 @@ export class OrdersController {
   @ApiOperation({
     summary: 'Vườn mở phiên bàn giao (PAID → HANDOVER_IN_PROGRESS)',
   })
+  @ApiResponse({
+    status: 409,
+    description:
+      'INVALID_STATE_TRANSITION | ORDER_DEADLINE_PASSED (quá giờ hẹn 24 giờ — đơn chờ hệ thống tự huỷ vì vườn không tới)',
+  })
   startHandover(
     @CurrentUser() user: CurrentUserData,
     @Param('orderId', ParseUUIDPipe) orderId: string,
@@ -210,6 +220,11 @@ export class OrdersController {
     status: 400,
     description:
       'HIGH_RISK_FLAG_MISMATCH | decision không hợp lệ (ADJUST đã bỏ) | thiếu ảnh',
+  })
+  @ApiResponse({
+    status: 409,
+    description:
+      'INVALID_STATE_TRANSITION | ORDER_DEADLINE_PASSED (quá giờ hẹn 24 giờ — đơn chờ hệ thống tự huỷ vì vườn không tới)',
   })
   assessPlant(
     @CurrentUser() user: CurrentUserData,
@@ -237,7 +252,11 @@ export class OrdersController {
     description:
       'UNASSESSED_PLANTS | ALL_PLANTS_REJECTED | body có field lạ (proposedFinalTotal đã bỏ)',
   })
-  @ApiResponse({ status: 409, description: 'INVALID_STATE_TRANSITION' })
+  @ApiResponse({
+    status: 409,
+    description:
+      'INVALID_STATE_TRANSITION | ORDER_DEADLINE_PASSED (quá giờ hẹn 24 giờ — đơn chờ hệ thống tự huỷ vì vườn không tới)',
+  })
   completeHandover(
     @CurrentUser() user: CurrentUserData,
     @Param('orderId', ParseUUIDPipe) orderId: string,
@@ -307,7 +326,7 @@ export class OrdersController {
   @ApiResponse({
     status: 409,
     description:
-      'SECURITY_DEPOSIT_NOT_PENDING (khách chưa đồng ý biên bản, khoản đã nộp hoặc đã huỷ)',
+      'SECURITY_DEPOSIT_NOT_PENDING (khách chưa đồng ý biên bản, khoản đã nộp hoặc đã huỷ) | CUSTOMER_ABSENT_TOO_EARLY | ORDER_DEADLINE_PASSED (báo khách vắng sau giờ hẹn 24 giờ)',
   })
   @ApiResponse({ status: 500, description: 'ESCROW_BALANCE_INSUFFICIENT' })
   cancelHandover(
@@ -473,7 +492,7 @@ export class OrdersController {
   @ApiResponse({
     status: 200,
     description:
-      '{ data: [{ ...đơn, customer, provider, servicePackageName, customerName, gardenName, plantNames, handoverStatus, deadlines }], total, page, limit, statusCounts: { PENDING_PROVIDER: 3, ... } }',
+      '{ data: [{ ...đơn, customer, provider, servicePackageName, customerName, gardenName, plantNames, handoverStatus, deadlines, isOverdue }], total, page, limit, statusCounts: { PENDING_PROVIDER: 3, ... } }. isOverdue = đơn đã qua hạn mà hệ thống (1 phút/lần) chưa kịp xử → hiện "Đã hết hạn – đang xử lý", khoá nút.',
   })
   listOrders(
     @CurrentUser() user: CurrentUserData,
@@ -488,7 +507,8 @@ export class OrdersController {
     summary: 'Chi tiết đơn kèm cây + ảnh + negotiation',
     description:
       'Khách gọi thì có thêm customerDisbursements (ngang hàng settlement): các lệnh chi trả về khách của đơn ' +
-      '{ id, type, amount, status, eligibleAt, paidAt, receiptUrl }, xếp theo lúc tạo; chưa có → []. Vườn gọi không có khoá này.',
+      '{ id, type, amount, status, eligibleAt, paidAt, receiptUrl }, xếp theo lúc tạo; chưa có → []. Vườn gọi không có khoá này. ' +
+      'isOverdue (cả hai vai): đơn đã qua một trong 8 hạn mà hệ thống chưa kịp xử → hiện "Đã hết hạn – đang xử lý", khoá nút.',
   })
   getOrderDetail(
     @CurrentUser() user: CurrentUserData,
