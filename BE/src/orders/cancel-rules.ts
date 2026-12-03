@@ -55,6 +55,17 @@ export const CANCEL_LABELS: Record<CancelCode, string> = {
   CONFIRM_TIMEOUT: 'khách không trả lời biên bản nhận cây trong 2 giờ',
 };
 
+// Lý do ghi vào đơn khi hệ thống tự đóng (cancel_reason); mã cố định nằm ở cancel_code.
+// Dùng chung cho bộ quét hạn và route huỷ khi người dùng bấm vào đơn đã quá hạn chờ.
+export const SYSTEM_CANCEL_REASONS = {
+  SIGN_TIMEOUT: 'Quá hạn ký hợp đồng — hệ thống tự huỷ đơn',
+  PAYMENT_TIMEOUT: 'Quá hạn thanh toán — hệ thống tự huỷ đơn',
+  PROVIDER_NO_SHOW:
+    'Quá giờ hẹn lấy cây 24 giờ, vườn chưa chốt biên bản nhận cây — hệ thống tự huỷ đơn',
+  CONFIRM_TIMEOUT:
+    'Hết hạn 2 giờ khách chưa trả lời biên bản nhận cây — hệ thống tự huỷ đơn',
+} as const;
+
 export const CANCELLED_BY = ['CUSTOMER', 'PROVIDER', 'SYSTEM'] as const;
 // Ai BẤM huỷ (không phải lỗi của ai — lỗi của ai đọc ở cancel_code). Hệ thống tự làm → SYSTEM.
 export type CancelledBy = (typeof CANCELLED_BY)[number];
@@ -242,4 +253,104 @@ export function distanceToPickupMeters(
   return Math.round(
     haversineMeters(photo.gpsLat, photo.gpsLng, pickupLat, pickupLng),
   );
+}
+
+/** Ba hạn chờ trước thanh toán và mã đóng đơn tương ứng của bộ quét. */
+export type WaitTimeout = 'EXPIRED' | 'SIGN_TIMEOUT' | 'PAYMENT_TIMEOUT';
+
+/**
+ * Đơn đang ở một bước chờ và đã quá hạn bước đó chưa — nếu rồi thì trả mã bộ quét sẽ dùng để đóng:
+ *   chờ vườn trả lời quá hạn → EXPIRED · chờ ký quá hạn → SIGN_TIMEOUT · chờ thanh toán quá hạn → PAYMENT_TIMEOUT.
+ * Route huỷ dùng hàm này để đóng đơn giống hệt bộ quét thay vì tính như một lần huỷ thường.
+ */
+export function waitTimeoutOf(
+  order: {
+    status: OrderStatus;
+    providerRespondDueAt: Date | null;
+    agreementDueAt: Date | null;
+    paymentDueAt: Date | null;
+  },
+  now: Date,
+): WaitTimeout | null {
+  if (
+    order.status === 'PENDING_PROVIDER' &&
+    isPastDue(order.providerRespondDueAt, now)
+  ) {
+    return 'EXPIRED';
+  }
+  if (
+    order.status === 'AGREEMENT_PENDING' &&
+    isPastDue(order.agreementDueAt, now)
+  ) {
+    return 'SIGN_TIMEOUT';
+  }
+  if (
+    order.status === 'AWAITING_PAYMENT' &&
+    isPastDue(order.paymentDueAt, now)
+  ) {
+    return 'PAYMENT_TIMEOUT';
+  }
+  return null;
+}
+
+interface ConfirmWindow {
+  status: HandoverStatus;
+  customerConfirmDueAt: Date | null;
+}
+
+/** Dữ liệu cần để biết đơn đã quá một hạn tự chạy chưa (các phần phụ chỉ cần ở trạng thái liên quan). */
+export interface OverdueFacts {
+  status: OrderStatus;
+  scheduledPickupAt: Date;
+  providerRespondDueAt: Date | null;
+  agreementDueAt: Date | null;
+  paymentDueAt: Date | null;
+  inHandover?: ConfirmWindow | null;
+  outHandover?: ConfirmWindow | null;
+  securityDeposit?: {
+    status: 'PENDING' | 'PAID' | 'CANCELLED';
+    dueAt: Date | null;
+  } | null;
+  dispute?: { status: string; negotiationDueAt: Date | null } | null;
+}
+
+/**
+ * Cờ `isOverdue` của API đơn: đơn đã qua một trong 8 hạn bộ quét tự xử nhưng bộ quét (1 phút/lần) chưa
+ * kịp đóng. Client thấy true thì hiện "Đã hết hạn – đang xử lý" và khoá nút. Chỉ đọc, không ghi DB.
+ *   chờ vườn trả lời / ký / thanh toán quá hạn                         (hạn 4, 5, 6)
+ *   đã thanh toán hoặc đang mở phiên nhận cây, quá giờ hẹn 24 giờ        (hạn 7)
+ *   chờ khách trả lời biên bản nhận cây quá 2 giờ                       (hạn 8)
+ *   khách đã đồng ý biên bản, vườn quá hạn nộp tiền bảo đảm             (hạn 1)
+ *   chờ khách xác nhận nhận lại cây quá hạn                            (hạn 2)
+ *   tranh chấp đang thương lượng quá hạn                               (hạn 3)
+ */
+export function isOrderOverdue(facts: OverdueFacts, now: Date): boolean {
+  switch (facts.status) {
+    case 'PENDING_PROVIDER':
+    case 'AGREEMENT_PENDING':
+    case 'AWAITING_PAYMENT':
+      return waitTimeoutOf(facts, now) !== null;
+    case 'PAID':
+    case 'HANDOVER_IN_PROGRESS':
+      return isPastDue(noShowAutoCancelAt(facts.scheduledPickupAt), now);
+    case 'HANDOVER_AWAITING_CONFIRM':
+      return (
+        (facts.inHandover?.status === 'AWAITING_CUSTOMER' &&
+          isPastDue(facts.inHandover.customerConfirmDueAt, now)) ||
+        (facts.securityDeposit?.status === 'PENDING' &&
+          isPastDue(facts.securityDeposit.dueAt, now))
+      );
+    case 'RETURN_AWAITING_CONFIRM':
+      return (
+        facts.outHandover?.status === 'AWAITING_CUSTOMER' &&
+        isPastDue(facts.outHandover.customerConfirmDueAt, now)
+      );
+    case 'DISPUTED':
+      return (
+        facts.dispute?.status === 'NEGOTIATING' &&
+        isPastDue(facts.dispute.negotiationDueAt, now)
+      );
+    default:
+      return false;
+  }
 }
