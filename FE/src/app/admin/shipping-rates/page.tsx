@@ -209,9 +209,9 @@ export default function AdminShippingRatesPage() {
   }
 
   return (
-    <div className="min-h-screen bg-[#F8F9FA] flex">
+    <div className="h-screen overflow-hidden bg-[#F8F9FA] flex">
       <AdminSidebar />
-      <div className="flex-1 flex flex-col min-w-0">
+      <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
         <AdminHeader />
 
         <main className="flex-1 p-6 flex flex-col gap-6 *:shrink-0 overflow-y-auto">
