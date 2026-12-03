@@ -1362,8 +1362,14 @@ function OrdersPageContent() {
                             </Button>
                           )}
 
+                          {order.isOverdue && (
+                            <Tag color="error" className="!h-9 !px-3 !rounded-xl flex items-center font-semibold text-xs sm:ml-auto">
+                              Đã quá hạn · Hệ thống đang tự xử lý
+                            </Tag>
+                          )}
+
                           {/* Huỷ ở chặng nhận cây — hộp thoại tự tải chi tiết đơn để biết đúng bước của phiên nhận cây. */}
-                          {HANDOVER_CANCEL_ORDER_STATUSES.includes(order.status) && (
+                          {!order.isOverdue && HANDOVER_CANCEL_ORDER_STATUSES.includes(order.status) && (
                             <Button
                               danger
                               icon={<StopOutlined />}
@@ -1374,7 +1380,7 @@ function OrdersPageContent() {
                             </Button>
                           )}
 
-                          {order.status === 'HANDOVER_AWAITING_CONFIRM' && order.handoverStatus !== 'AWAITING_DEPOSIT' && (
+                          {!order.isOverdue && order.status === 'HANDOVER_AWAITING_CONFIRM' && order.handoverStatus !== 'AWAITING_DEPOSIT' && (
                             <Tag color="volcano" className="!h-9 !px-3 !rounded-xl flex items-center font-semibold text-xs">
                               Chờ khách xác nhận bàn giao
                             </Tag>
@@ -1382,7 +1388,7 @@ function OrdersPageContent() {
 
                           {/* Khách đã đồng ý biên bản → vườn có 2 giờ nộp tiền bảo đảm (quá hạn đơn tự huỷ).
                               QR nộp tiền nằm ở trang chi tiết đơn. */}
-                          {order.status === 'HANDOVER_AWAITING_CONFIRM' && order.handoverStatus === 'AWAITING_DEPOSIT' && (
+                          {!order.isOverdue && order.status === 'HANDOVER_AWAITING_CONFIRM' && order.handoverStatus === 'AWAITING_DEPOSIT' && (
                             <Button
                               type="primary"
                               icon={<DollarOutlined />}
@@ -1400,7 +1406,7 @@ function OrdersPageContent() {
                           )}
 
                           {/* Primary Right-aligned CTA */}
-                          {order.status === 'PENDING_PROVIDER' && (
+                          {!order.isOverdue && order.status === 'PENDING_PROVIDER' && (
                             <Button
                               type="primary"
                               icon={<CheckCircleOutlined />}
@@ -1412,7 +1418,7 @@ function OrdersPageContent() {
                             </Button>
                           )}
 
-                          {order.status === 'AGREEMENT_PENDING' && (
+                          {!order.isOverdue && order.status === 'AGREEMENT_PENDING' && (
                             <Button
                               type="primary"
                               icon={<FileProtectOutlined />}
@@ -1424,7 +1430,7 @@ function OrdersPageContent() {
                             </Button>
                           )}
 
-                          {order.status === 'PAID' && (
+                          {!order.isOverdue && order.status === 'PAID' && (
                             <Button
                               type="primary"
                               icon={<EnvironmentOutlined />}
@@ -1436,7 +1442,7 @@ function OrdersPageContent() {
                             </Button>
                           )}
 
-                          {order.status === 'HANDOVER_IN_PROGRESS' && (
+                          {!order.isOverdue && order.status === 'HANDOVER_IN_PROGRESS' && (
                             <Button
                               type="primary"
                               icon={<AuditOutlined />}

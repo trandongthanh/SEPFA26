@@ -178,7 +178,9 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({ navigation, route })
     // nộp tiền bảo đảm), chỉ phiên nhận cây sang AWAITING_DEPOSIT — giống màn chi tiết (OrderDetailScreen).
     const isAwaitingDeposit =
       item.status === 'HANDOVER_AWAITING_CONFIRM' && item.handoverStatus === 'AWAITING_DEPOSIT';
-    const statusInfo = isAwaitingDeposit
+    const statusInfo = item.isOverdue
+      ? { label: 'Đã quá hạn', color: '#C53030', bg: '#FED7D7' }
+      : isAwaitingDeposit
       ? { label: 'Chờ vườn nộp tiền bảo lãnh', color: '#2563EB', bg: '#EFF6FF' }
       : STATUS_MAP[item.status] || {
           label: item.status,

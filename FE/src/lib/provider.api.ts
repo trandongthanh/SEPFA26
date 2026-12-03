@@ -115,6 +115,8 @@ export interface OrderItem {
   agreementDueAt?: string | null;
   paymentDueAt?: string | null;
   careDueAt?: string | null;
+  /** Cờ chỉ đọc từ BE: đơn đã quá hạn xử lý, đang chờ bộ quét tự đóng (1 phút/lần). */
+  isOverdue?: boolean;
   careReportSchedule?: CareReportSchedule | null;
   handoverStatus?: string | null;
   plants?: OrderPlantSummary[];

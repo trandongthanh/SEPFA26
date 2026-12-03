@@ -117,6 +117,8 @@ export interface OrderItem {
     }>;
   } | null;
   isReturnOverdue?: boolean;
+  /** Cờ chỉ đọc từ BE: đơn đã quá hạn xử lý, đang chờ bộ quét tự đóng (1 phút/lần). */
+  isOverdue?: boolean;
   careReportSchedule?: CareReportSchedule | null;
   declaredDepositTotal?: string;
   settlement?: CustomerSettlement | null;
