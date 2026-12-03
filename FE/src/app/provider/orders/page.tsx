@@ -1067,7 +1067,8 @@ function OrdersPageContent() {
           </Tag>
         );
       default:
-        return <Tag color="blue">{status}</Tag>;
+        // Trạng thái mới BE thêm mà FE chưa có nhãn → không hiện mã tiếng Anh.
+        return <Tag color="default">Đang cập nhật</Tag>;
     }
   };
 
@@ -1363,7 +1364,7 @@ function OrdersPageContent() {
                           )}
 
                           {order.isOverdue && (
-                            <Tag color="error" className="!h-9 !px-3 !rounded-xl flex items-center font-semibold text-xs sm:ml-auto">
+                            <Tag color="error" className="!h-9 !px-3 !m-0 !rounded-xl !inline-flex items-center font-semibold text-xs sm:ml-auto">
                               Đã quá hạn · Hệ thống đang tự xử lý
                             </Tag>
                           )}
@@ -1381,7 +1382,7 @@ function OrdersPageContent() {
                           )}
 
                           {!order.isOverdue && order.status === 'HANDOVER_AWAITING_CONFIRM' && order.handoverStatus !== 'AWAITING_DEPOSIT' && (
-                            <Tag color="volcano" className="!h-9 !px-3 !rounded-xl flex items-center font-semibold text-xs">
+                            <Tag color="volcano" className="!h-9 !px-3 !m-0 !rounded-xl !inline-flex items-center font-semibold text-xs">
                               Chờ khách xác nhận bàn giao
                             </Tag>
                           )}
@@ -1400,7 +1401,7 @@ function OrdersPageContent() {
                           )}
 
                           {order.status === 'RETURN_AWAITING_CONFIRM' && (
-                            <Tag color="gold" className="!h-9 !px-3 !rounded-xl flex items-center font-semibold text-xs sm:ml-auto">
+                            <Tag color="gold" className="!h-9 !px-3 !m-0 !rounded-xl !inline-flex items-center font-semibold text-xs sm:ml-auto">
                               Chờ khách xác nhận nhận lại cây
                             </Tag>
                           )}
@@ -2005,8 +2006,9 @@ function OrdersPageContent() {
             return (
               <div className="bg-white p-6 sm:p-8 rounded-2xl border border-gray-200 text-[#1E1B2E] space-y-6">
                 {/* Header Quốc hiệu & Tiêu ngữ */}
-                <div className="text-center pb-6 border-b-2 border-double border-[#6027D2]/30">
-                  <h4 className="text-xs font-bold tracking-widest text-[#1E1B2E] uppercase">
+                <div className="text-center pb-6 border-b-2 border-double border-[#6027D2]/30 [container-type:inline-size]">
+                  {/* Quốc hiệu luôn 1 dòng: cỡ chữ co theo bề ngang khung hợp đồng (cqi), tối đa 12px. */}
+                  <h4 className="font-bold tracking-wider text-[#1E1B2E] uppercase whitespace-nowrap text-[min(0.75rem,4cqi)]">
                     CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM
                   </h4>
                   <p className="text-xs font-semibold text-[#1E1B2E] mt-1">
@@ -2354,7 +2356,11 @@ function OrdersPageContent() {
               loading={actionLoading === orderToSign?.id}
               disabled={!hasAgreedTerms}
               onClick={handleConfirmSignAgreement}
-              className="!rounded-xl !bg-[#6027D2] hover:!bg-[#4E1BA8] !font-semibold text-white shadow-md shadow-[#6027D2]/30"
+              className={
+                hasAgreedTerms
+                  ? '!rounded-xl !bg-[#6027D2] hover:!bg-[#4E1BA8] !font-semibold !text-white shadow-md shadow-[#6027D2]/30'
+                  : '!rounded-xl !bg-[#EDEAF5] !border-[#DDD6FE] !text-[#8B86A4] !font-semibold !shadow-none'
+              }
             >
               Xác nhận & Ký điện tử ngay
             </Button>

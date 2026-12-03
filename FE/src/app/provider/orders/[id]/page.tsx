@@ -664,8 +664,21 @@ export default function ProviderOrderDetailPage() {
             Đã hủy
           </Tag>
         );
+      case 'REJECTED':
+        return (
+          <Tag color="default" icon={<CloseCircleOutlined />}>
+            Đã từ chối
+          </Tag>
+        );
+      case 'EXPIRED':
+        return (
+          <Tag color="default" icon={<ClockCircleOutlined />}>
+            Quá hạn phản hồi
+          </Tag>
+        );
       default:
-        return <Tag color="default">{status}</Tag>;
+        // Trạng thái mới BE thêm mà FE chưa có nhãn → không hiện mã tiếng Anh.
+        return <Tag color="default">Đang cập nhật</Tag>;
     }
   };
 

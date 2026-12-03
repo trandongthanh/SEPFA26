@@ -98,7 +98,6 @@ export default function CancelledOrderInfo({ order }: { order: CancelledOrderSou
   const meta = [
     order.cancelledAt ? dayjs(order.cancelledAt).format('HH:mm DD/MM/YYYY') : null,
     order.cancelledBy ? WHO[order.cancelledBy] : null,
-    code || null,
   ].filter(Boolean);
   // Câu hệ thống ghi đã có trong tiêu đề → chỉ hiện ghi chú người bấm huỷ tự gõ.
   const note = order.cancelledBy && order.cancelledBy !== 'SYSTEM' ? order.cancelReason?.trim() : null;

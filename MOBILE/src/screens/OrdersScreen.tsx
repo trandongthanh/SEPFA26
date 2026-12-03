@@ -183,7 +183,7 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({ navigation, route })
       : isAwaitingDeposit
       ? { label: 'Chờ vườn nộp tiền bảo lãnh', color: '#2563EB', bg: '#EFF6FF' }
       : STATUS_MAP[item.status] || {
-          label: item.status,
+          label: 'Đang cập nhật',
           color: '#4A5568',
           bg: '#EDF2F7',
         };

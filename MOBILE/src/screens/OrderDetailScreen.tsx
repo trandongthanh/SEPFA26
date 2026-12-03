@@ -783,7 +783,7 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
   }
 
   let statusInfo = STATUS_MAP[order.status] || {
-    label: order.status,
+    label: 'Đang cập nhật',
     color: '#4A5568',
     bg: '#EDF2F7',
   };
@@ -2318,7 +2318,7 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
                     {/* Header Quốc hiệu & Tiêu ngữ */}
                     <View style={styles.contractCard}>
                       <View style={styles.nationHeaderBox}>
-                        <Text style={styles.nationTitle}>CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM</Text>
+                        <Text style={styles.nationTitle} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM</Text>
                         <Text style={styles.nationSubtitle}>Độc lập – Tự do – Hạnh phúc</Text>
                         <View style={styles.nationDivider} />
                       </View>
