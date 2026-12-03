@@ -40,11 +40,14 @@ import { videoCallApi } from '@/lib/video-call.api';
 import ProviderHeader from '../../components/ProviderHeader';
 import ProviderSidebar from '../../components/ProviderSidebar';
 import HandoverCancelModal, { canCancelHandover } from '../../components/HandoverCancelModal';
+import HandoverAssessModal from '../../components/HandoverAssessModal';
 import OrderDeadline from '../../components/OrderDeadline';
 import CancelledOrderInfo from '../../components/CancelledOrderInfo';
 import OrderCancelModal, { PROVIDER_CANCELLABLE_STATUSES } from '../../components/OrderCancelModal';
 import RefundAddonModal from '../../components/RefundAddonModal';
 import PaymentClaimsModal from '../../components/PaymentClaimsModal';
+import { useReadToEnd } from '../../components/useReadToEnd';
+import { useOrderLiveRefresh } from '@/lib/useOrderLiveRefresh';
 import dayjs from 'dayjs';
 
 const CALL_ELIGIBLE_STATUSES = new Set([
@@ -73,6 +76,8 @@ export default function ProviderOrderDetailPage() {
   const [cancelOrderOpen, setCancelOrderOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [actionLoading, setActionLoading] = useState<string | null>(null);
+  // Đơn đang mở hộp thẩm định & bàn giao nhận cây (components/HandoverAssessModal).
+  const [handoverOrderId, setHandoverOrderId] = useState<string | null>(null);
   const [videoCallLoading, setVideoCallLoading] = useState(false);
 
   // Addons state
@@ -107,6 +112,8 @@ export default function ProviderOrderDetailPage() {
   const [contractData, setContractData] = useState<any | null>(null);
   const [signingContract, setSigningContract] = useState(false);
   const [confirmSignChecked, setConfirmSignChecked] = useState(false);
+  // Phải lướt hết hợp đồng mới được tick đồng ý / bấm ký; mở lại hoặc tải xong thì đặt lại.
+  const contractRead = useReadToEnd(`${contractModalOpen}-${contractLoading}`);
 
   // State for Return Handover Modal
   const [returnModalOpen, setReturnModalOpen] = useState(false);
@@ -267,9 +274,10 @@ export default function ProviderOrderDetailPage() {
     }
   }, [mounted, isAuthenticated, router]);
 
-  const loadData = async () => {
+  // silent = tải lại ngầm (sau thao tác / khi socket báo đơn đổi), không che cả trang bằng vòng xoay.
+  const loadData = async (silent = false) => {
     if (!orderId) return;
-    setLoading(true);
+    if (!silent) setLoading(true);
     setAddonsLoading(true);
     try {
       const [profData, orderData, addonList] = await Promise.all([
@@ -295,6 +303,9 @@ export default function ProviderOrderDetailPage() {
     }
   }, [mounted, isAuthenticated, orderId]);
 
+  // Đơn này đổi trạng thái (socket / quá hạn / quay lại tab) → tải lại ngầm, không cần F5.
+  useOrderLiveRefresh(orderId, () => loadData(true), mounted && isAuthenticated && !!orderId);
+
   const handleRespondOrder = async (action: 'ACCEPT' | 'REJECT') => {
     if (!order) return;
     setActionLoading(action);
@@ -304,6 +315,29 @@ export default function ProviderOrderDetailPage() {
       await loadData();
     } catch (err: any) {
       message.error(err?.response?.data?.message || 'Thao tác thất bại.');
+    } finally {
+      setActionLoading(null);
+    }
+  };
+
+  // Bắt đầu phiên bàn giao (PAID → HANDOVER_IN_PROGRESS) rồi mở luôn hộp thẩm định.
+  const handleStartHandover = async () => {
+    if (!order) return;
+    setActionLoading('START_HANDOVER');
+    try {
+      await providerApi.startHandover(order.id);
+      message.success('Đã mở phiên tiếp nhận bàn giao cây! Vui lòng tiến hành thẩm định từng cây.');
+      await loadData(true);
+      setHandoverOrderId(order.id);
+    } catch (err: any) {
+      const raw = err?.response?.data?.message || err?.message || 'Không thể bắt đầu bàn giao.';
+      const text = Array.isArray(raw) ? raw.join(', ') : String(raw);
+      if (text.includes('INVALID_STATE_TRANSITION')) {
+        message.warning('Trạng thái đơn hàng vừa thay đổi. Đang làm mới...');
+        loadData(true);
+      } else {
+        message.error(text);
+      }
     } finally {
       setActionLoading(null);
     }
@@ -466,6 +500,7 @@ export default function ProviderOrderDetailPage() {
   // === Contract methods ===
   const handleOpenContractModal = async () => {
     if (!order) return;
+    setConfirmSignChecked(false);
     setContractModalOpen(true);
     setContractLoading(true);
     try {
@@ -481,6 +516,10 @@ export default function ProviderOrderDetailPage() {
 
   const handleSignContract = async () => {
     if (!order) return;
+    if (!contractRead.reachedEnd) {
+      message.warning('Vui lòng lướt hết hợp đồng tới cuối trước khi ký.');
+      return;
+    }
     if (!confirmSignChecked) {
       message.warning('Vui lòng xác nhận bạn đã đọc và đồng ý các điều khoản.');
       return;
@@ -493,6 +532,8 @@ export default function ProviderOrderDetailPage() {
       await loadData();
     } catch (err: any) {
       message.error(err?.response?.data?.message || 'Ký hợp đồng thất bại.');
+      // Quá hạn ký: đóng hộp, trang tự tải lại (lib/api.ts phát orderChanged) để hiện trạng thái quá hạn.
+      if (err?.response?.data?.rawCode === 'ORDER_DEADLINE_PASSED') setContractModalOpen(false);
     } finally {
       setSigningContract(false);
     }
@@ -701,6 +742,15 @@ export default function ProviderOrderDetailPage() {
     );
   }
 
+  // Vườn còn phải ký hợp đồng (ký online lần 1): đơn chờ ký, chưa quá hạn, chưa có chữ ký của vườn.
+  const providerSignedContract = [
+    ...((order as any).agreement?.signatures ?? []),
+    ...(contractData?.signatures ?? []),
+  ].some(
+    (s: any) => (s.signerRole === 'PROVIDER' || s.role === 'PROVIDER') && (s.signedAt || s.signatureHash),
+  );
+  const canProviderSign = order.status === 'AGREEMENT_PENDING' && !order.isOverdue && !providerSignedContract;
+
   return (
     <div className="flex h-screen bg-[#F6F4FC] font-sans antialiased text-[#1E1B2E] overflow-hidden">
       {/* Sidebar */}
@@ -730,15 +780,25 @@ export default function ProviderOrderDetailPage() {
 
             {/* Top Quick Actions */}
             <div className="flex items-center gap-2 flex-wrap">
-              {order.agreement && (
-                <Button
-                  icon={<FileProtectOutlined />}
-                  onClick={handleOpenContractModal}
-                  className="!h-9 !px-3.5 !rounded-xl !bg-white !border-[#ECE7FA] !text-[#1E1B2E] hover:!bg-[#F8F6FC] font-semibold text-xs shadow-xs"
-                >
-                  Xem Hợp đồng
-                </Button>
-              )}
+              {order.agreement &&
+                (canProviderSign ? (
+                  <Button
+                    type="primary"
+                    icon={<FormOutlined />}
+                    onClick={handleOpenContractModal}
+                    className="!h-9 !px-4 !rounded-xl !bg-[#6027D2] hover:!bg-[#4E1BA8] !border-none font-semibold text-xs shadow-xs"
+                  >
+                    Xem & Ký hợp đồng
+                  </Button>
+                ) : (
+                  <Button
+                    icon={<FileProtectOutlined />}
+                    onClick={handleOpenContractModal}
+                    className="!h-9 !px-3.5 !rounded-xl !bg-white !border-[#ECE7FA] !text-[#1E1B2E] hover:!bg-[#F8F6FC] font-semibold text-xs shadow-xs"
+                  >
+                    Xem Hợp đồng
+                  </Button>
+                ))}
 
               {CALL_ELIGIBLE_STATUSES.has(order.status) && (
                 <Button
@@ -810,6 +870,30 @@ export default function ProviderOrderDetailPage() {
                   className="!h-9 !px-4 !rounded-xl font-semibold text-xs"
                 >
                   Không nhận được cây
+                </Button>
+              )}
+
+              {/* Bàn giao nhận cây — cùng nút và cùng hộp thẩm định với trang danh sách. */}
+              {!order.isOverdue && order.status === 'PAID' && (
+                <Button
+                  type="primary"
+                  icon={<EnvironmentOutlined />}
+                  loading={actionLoading === 'START_HANDOVER'}
+                  onClick={handleStartHandover}
+                  className="!h-9 !px-4 !rounded-xl !bg-[#6027D2] hover:!bg-[#4E1BA8] !border-none font-semibold text-xs shadow-xs"
+                >
+                  Bắt đầu bàn giao cây
+                </Button>
+              )}
+
+              {!order.isOverdue && order.status === 'HANDOVER_IN_PROGRESS' && (
+                <Button
+                  type="primary"
+                  icon={<AuditOutlined />}
+                  onClick={() => setHandoverOrderId(order.id)}
+                  className="!h-9 !px-4 !rounded-xl !bg-[#6027D2] hover:!bg-[#4E1BA8] !border-none font-semibold text-xs shadow-xs"
+                >
+                  Thẩm định & Bàn giao cây
                 </Button>
               )}
 
@@ -1663,6 +1747,13 @@ export default function ProviderOrderDetailPage() {
           onClose={() => setCancelHandoverOpen(false)}
           onCancelled={() => loadData()}
         />
+
+        {/* Thẩm định & bàn giao nhận cây — dùng chung với trang danh sách */}
+        <HandoverAssessModal
+          orderId={handoverOrderId}
+          onClose={() => setHandoverOrderId(null)}
+          onChanged={() => loadData(true)}
+        />
       </div>
 
       {/* Modal: Trả lại add-on đã thanh toán */}
@@ -1973,14 +2064,46 @@ export default function ProviderOrderDetailPage() {
         width={840}
         centered
         footer={
-          <div className="flex items-center justify-between pt-2">
-            <span className="text-xs text-[#8B86A4]">
-              Trạng thái: <strong>{contractData?.status || 'Chưa xác định'}</strong>
-            </span>
-            <Button onClick={() => setContractModalOpen(false)} className="!rounded-xl">
-              Đóng
-            </Button>
-          </div>
+          canProviderSign && contractData && !contractLoading ? (
+            <div className="flex items-center justify-between gap-3 pt-2 flex-wrap">
+              <Checkbox
+                checked={confirmSignChecked}
+                disabled={!contractRead.reachedEnd}
+                onChange={(e) => setConfirmSignChecked(e.target.checked)}
+                className="text-xs"
+              >
+                {contractRead.reachedEnd ? (
+                  'Tôi đã đọc và đồng ý toàn bộ điều khoản hợp đồng.'
+                ) : (
+                  <span className="text-[#B45309]">Lướt hết hợp đồng tới cuối để có thể ký.</span>
+                )}
+              </Checkbox>
+              <div className="flex items-center gap-2">
+                <Button onClick={() => setContractModalOpen(false)} className="!rounded-xl">
+                  Đóng
+                </Button>
+                <Button
+                  type="primary"
+                  icon={<FormOutlined />}
+                  loading={signingContract}
+                  disabled={!contractRead.reachedEnd || !confirmSignChecked}
+                  onClick={handleSignContract}
+                  className="!rounded-xl !font-semibold"
+                >
+                  Ký hợp đồng
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <div className="flex items-center justify-between pt-2">
+              <span className="text-xs text-[#8B86A4]">
+                Trạng thái: <strong>{contractData?.status || 'Chưa xác định'}</strong>
+              </span>
+              <Button onClick={() => setContractModalOpen(false)} className="!rounded-xl">
+                Đóng
+              </Button>
+            </div>
+          )
         }
       >
         {contractLoading ? (
@@ -2030,7 +2153,11 @@ export default function ProviderOrderDetailPage() {
               Boolean(providerSig?.signedAt || providerSig?.signatureHash) || isSignedStatus;
 
             return (
-              <div className="space-y-4 max-h-[70vh] overflow-y-auto pr-1 text-xs text-[#4B4764] leading-relaxed">
+              <div
+                ref={contractRead.ref}
+                onScroll={contractRead.onScroll}
+                className="space-y-4 max-h-[70vh] overflow-y-auto pr-1 text-xs text-[#4B4764] leading-relaxed"
+              >
                 <div className="bg-[#FAF8FE] p-4 rounded-2xl border border-[#ECE7FA]">
                   <h4 className="font-bold text-sm text-[#1E1B2E] text-center uppercase tracking-wider mb-2">
                     HỢP ĐỒNG DỊCH VỤ CHĂM SÓC HOA LAN ĐIỆN TỬ

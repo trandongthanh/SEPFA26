@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -63,6 +63,8 @@ const TONES = {
 interface Props {
   order: OrderItem;
   onChanged: () => void;
+  /** Tăng số này để mở hộp từ nơi khác (vd nút "Không giao cây" trong biên bản nhận cây). */
+  openSignal?: number;
 }
 
 const kindOf = (order: OrderItem): Kind | null => {
@@ -83,13 +85,17 @@ const kindOf = (order: OrderItem): Kind | null => {
   return null;
 };
 
-export const CustomerCancelSection: React.FC<Props> = ({ order, onChanged }) => {
+export const CustomerCancelSection: React.FC<Props> = ({ order, onChanged, openSignal }) => {
   const [visible, setVisible] = useState(false);
   const [opening, setOpening] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [reason, setReason] = useState('');
   const [preview, setPreview] = useState<CancelPreview | null>(order.cancelPreview ?? null);
   const [declinePrev, setDeclinePrev] = useState<DeclinePreview | null>(order.declinePreview ?? null);
+  const openRef = useRef<() => void>(() => {});
+  useEffect(() => {
+    if (openSignal) openRef.current();
+  }, [openSignal]);
 
   const kind = kindOf(order);
   if (!kind) return null;
@@ -121,6 +127,7 @@ export const CustomerCancelSection: React.FC<Props> = ({ order, onChanged }) => 
     }
     setVisible(true);
   };
+  openRef.current = open;
 
   const submit = async () => {
     const trimmed = reason.trim();
@@ -137,13 +144,23 @@ export const CustomerCancelSection: React.FC<Props> = ({ order, onChanged }) => 
       setVisible(false);
       const refund = toNumber(res.refundAmount);
       const declared = toNumber(res.declaredDepositReturned);
+      // Đơn đã quá hạn chờ: BE đóng như bộ quét (status EXPIRED / cancelCode *_TIMEOUT), không phải bạn rút.
+      const code = 'cancelCode' in res ? res.cancelCode : undefined;
       let msg = kind === 'withdraw' ? 'Đã rút đơn.' : 'Đã huỷ đơn.';
+      const timedOut = res.status === 'EXPIRED' || code === 'SIGN_TIMEOUT' || code === 'PAYMENT_TIMEOUT';
+      if (res.status === 'EXPIRED') {
+        msg = 'Đơn đã quá hạn chờ vườn trả lời nên tự chuyển sang Hết hạn. Bạn không mất tiền.';
+      } else if (code === 'SIGN_TIMEOUT') {
+        msg = 'Đơn đã quá hạn ký hợp đồng nên hệ thống đã huỷ. Bạn không mất tiền.';
+      } else if (code === 'PAYMENT_TIMEOUT') {
+        msg = 'Đơn đã quá hạn thanh toán nên hệ thống đã huỷ. Bạn không mất tiền.';
+      }
       if (refund > 0 || declared > 0) {
         msg += `\nBạn nhận lại ${formatVnd(refund)}`;
         if (declared > 0) msg += ` và ${formatVnd(declared)} tiền bảo đảm khai giá`;
         msg += '.';
       }
-      Alert.alert('Thành công', msg);
+      Alert.alert(timedOut ? 'Đơn đã quá hạn' : 'Thành công', msg);
       onChanged();
     } catch (err: any) {
       const m = err?.response?.data?.message || err?.message || 'Không huỷ được đơn.';

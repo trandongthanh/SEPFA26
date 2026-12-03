@@ -41,6 +41,9 @@ import ListToolbar, { NoResults } from '../components/ListToolbar';
 import Highlight from '../components/Highlight';
 import HandoverCancelModal, { HANDOVER_CANCEL_ORDER_STATUSES } from '../components/HandoverCancelModal';
 import OrderDeadline from '../components/OrderDeadline';
+import HandoverAssessModal from '../components/HandoverAssessModal';
+import { useReadToEnd } from '../components/useReadToEnd';
+import { useOrderLiveRefresh } from '@/lib/useOrderLiveRefresh';
 import dayjs from 'dayjs';
 import OrderCancelModal, { PROVIDER_CANCELLABLE_STATUSES } from '../components/OrderCancelModal';
 import RefundAddonModal from '../components/RefundAddonModal';
@@ -76,28 +79,8 @@ function OrdersPageContent() {
   const [cancelOrderTarget, setCancelOrderTarget] = useState<{ id: string; orderCode: string; status: string } | null>(null);
   const [activeTab, setActiveTab] = useState<string>('ALL');
 
-  // State for Handover Assessment Modal
-  const [handoverModalOpen, setHandoverModalOpen] = useState(false);
-  const [handoverLoading, setHandoverLoading] = useState(false);
-  const [handoverOrder, setHandoverOrder] = useState<any | null>(null);
-  const [handoverTargetOrderId, setHandoverTargetOrderId] = useState<string | null>(null);
-  const [handoverError, setHandoverError] = useState<string | null>(null);
-  const [plantForms, setPlantForms] = useState<
-    Record<
-      string,
-      {
-        decision: 'ACCEPT' | 'ACCEPT_HIGH_RISK' | 'ADJUST' | 'REJECT';
-        isHighRisk: boolean;
-        note: string;
-        photoUrl: string;
-        caption: string;
-        saved?: boolean;
-      }
-    >
-  >({});
-  const [savingPlantId, setSavingPlantId] = useState<string | null>(null);
-  const [uploadingPlantId, setUploadingPlantId] = useState<string | null>(null);
-  const [completingHandover, setCompletingHandover] = useState(false);
+  // Đơn đang mở hộp thẩm định & bàn giao nhận cây (components/HandoverAssessModal).
+  const [handoverOrderId, setHandoverOrderId] = useState<string | null>(null);
 
   // State for Return Handover Modal (IN_CARE -> RETURN_IN_PROGRESS -> RETURN_AWAITING_CONFIRM)
   const [returnModalOpen, setReturnModalOpen] = useState(false);
@@ -126,6 +109,8 @@ function OrdersPageContent() {
   const [contractModalOpen, setContractModalOpen] = useState(false);
   const [contractLoading, setContractLoading] = useState(false);
   const [contractData, setContractData] = useState<any | null>(null);
+  // Phải lướt hết hợp đồng mới cho bấm ký; mở lại / tải xong thì đặt lại.
+  const contractRead = useReadToEnd(`${contractModalOpen}-${contractLoading}`);
   const [currentContractOrderId, setCurrentContractOrderId] = useState<string | null>(null);
 
   // State for Sign Confirmation Modal
@@ -530,6 +515,9 @@ function OrdersPageContent() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mounted, isAuthenticated, activeTab, debouncedQuery, sortBy, currentPage]);
 
+  // Đơn nào đổi trạng thái (socket / quá hạn / quay lại tab) → tải lại trang đang xem, không cần F5.
+  useOrderLiveRefresh(null, () => loadOrders(), mounted && isAuthenticated);
+
   // "Tất cả" = tổng mọi trạng thái (kể cả đơn đã huỷ / tranh chấp không có tab riêng).
   const tabCounts = ORDER_TABS.reduce<Record<string, number>>((acc, tab) => {
     acc[tab.value] =
@@ -615,6 +603,7 @@ function OrdersPageContent() {
       await providerApi.startHandover(orderId);
       message.success('Đã mở phiên tiếp nhận bàn giao cây! Vui lòng tiến hành thẩm định từng cây.');
       loadData();
+      setHandoverOrderId(orderId); // mở luôn hộp thẩm định
     } catch (err: any) {
       const rawMsg = err?.response?.data?.message || err?.message || 'Không thể bắt đầu bàn giao.';
       const msgText = Array.isArray(rawMsg) ? rawMsg.join(', ') : String(rawMsg);
@@ -629,128 +618,8 @@ function OrdersPageContent() {
     }
   };
 
-  // Mở modal thẩm định bàn giao
-  const handleOpenHandoverModal = async (orderId: string) => {
-    setHandoverTargetOrderId(orderId);
-    setHandoverModalOpen(true);
-    setHandoverLoading(true);
-    setHandoverError(null);
-    try {
-      const detail = await providerApi.getOrderDetail(orderId);
-      setHandoverOrder(detail);
-      const forms: Record<string, any> = {};
-      // Lần thẩm định đã lưu gần nhất của từng cây (BE trả bản mới nhất mỗi cây trong handover.assessments).
-      const savedAssessments: any[] = (detail as any).handover?.assessments ?? [];
-      detail.plants?.forEach((p: any) => {
-        const saved = savedAssessments.find((a: any) => a.plantId === p.id);
-        forms[p.id] = {
-          decision: p.handoverDecision || 'ACCEPT',
-          isHighRisk: p.isHighRisk || false,
-          note: saved?.note || p.handoverNote || '',
-          // Ảnh thẩm định là ảnh VƯỜN tự chụp lúc nhận cây — không lấy sẵn ảnh khách chụp lúc gửi
-          // (trước đây điền sẵn ảnh của khách → biên bản chỉ còn 1 ảnh, mất bằng chứng phía vườn).
-          photoUrl: saved?.photos?.[0]?.photoUrl || '',
-          caption: 'Ảnh thẩm định hiện trạng tại vườn',
-          saved: !!p.handoverDecision,
-        };
-      });
-      setPlantForms(forms);
-    } catch (err: any) {
-      const errMsg = err?.response?.data?.message || err?.message || 'Không thể tải chi tiết đơn hàng để thẩm định.';
-      const msgStr = Array.isArray(errMsg) ? errMsg.join(', ') : String(errMsg);
-      setHandoverError(msgStr);
-      message.error(msgStr);
-    } finally {
-      setHandoverLoading(false);
-    }
-  };
-
-  // Tải ảnh thẩm định lên Cloudinary (không hiển thị URL thô cho người dùng)
-  const handleUploadAssessmentPhoto = async (plantId: string, file?: File) => {
-    if (!file) return;
-    setUploadingPlantId(plantId);
-    try {
-      const uploaded = await providerApi.uploadDocument(file);
-      setPlantForms((prev) => ({
-        ...prev,
-        [plantId]: {
-          ...prev[plantId],
-          photoUrl: uploaded.url,
-          saved: false,
-        },
-      }));
-      message.success('Đã tải ảnh thẩm định thành công!');
-    } catch (err: any) {
-      const msg = err?.response?.data?.message || err?.message || 'Không thể tải ảnh lên.';
-      message.error(msg);
-    } finally {
-      setUploadingPlantId(null);
-    }
-  };
-
-  // Lưu thẩm định cho 1 cây
-  const handleSavePlantAssessment = async (plantId: string) => {
-    if (!handoverOrder) return;
-    const form = plantForms[plantId];
-    if (!form) return;
-    if (!form.photoUrl || !form.photoUrl.trim()) {
-      message.warning('Vui lòng tải lên ảnh hiện trạng thẩm định.');
-      return;
-    }
-
-    setSavingPlantId(plantId);
-    try {
-      await providerApi.assessPlant(handoverOrder.id, plantId, {
-        checklist: {
-          visualCheck: 'PASSED',
-          rootCondition: 'CHECKED',
-        },
-        decision: form.decision,
-        isHighRisk: form.decision === 'ACCEPT_HIGH_RISK',
-        note: form.note || undefined,
-        photos: [
-          {
-            photoUrl: form.photoUrl.trim(),
-            caption: form.caption || 'Ảnh thẩm định hiện trạng tại vườn',
-          },
-        ],
-      });
-      message.success('Đã lưu kết quả thẩm định chậu cây này!');
-      setPlantForms((prev) => ({
-        ...prev,
-        [plantId]: { ...prev[plantId], saved: true },
-      }));
-    } catch (err: any) {
-      const msg = err?.response?.data?.message || err?.message || 'Không thể lưu thẩm định cây.';
-      message.error(Array.isArray(msg) ? msg.join(', ') : msg);
-    } finally {
-      setSavingPlantId(null);
-    }
-  };
-
-  // Hoàn tất thẩm định và bàn giao (HANDOVER_IN_PROGRESS -> HANDOVER_AWAITING_CONFIRM)
-  const handleCompleteHandover = async () => {
-    if (!handoverOrder) return;
-    setCompletingHandover(true);
-    try {
-      await providerApi.completeHandover(handoverOrder.id);
-      message.success('Đã hoàn tất thẩm định! Đơn hàng đang chờ khách hàng xác nhận bàn giao.');
-      setHandoverModalOpen(false);
-      loadData();
-    } catch (err: any) {
-      const rawMsg = err?.response?.data?.message || err?.message || 'Không thể hoàn tất thẩm định bàn giao.';
-      const msgText = Array.isArray(rawMsg) ? rawMsg.join(', ') : String(rawMsg);
-      if (msgText.includes('INVALID_STATE_TRANSITION')) {
-        message.warning('Trạng thái đơn hàng vừa thay đổi. Đang làm mới dữ liệu...');
-        setHandoverModalOpen(false);
-        loadData();
-      } else {
-        message.error(msgText);
-      }
-    } finally {
-      setCompletingHandover(false);
-    }
-  };
+  // Mở hộp thẩm định bàn giao (components/HandoverAssessModal tự tải chi tiết đơn).
+  const handleOpenHandoverModal = (orderId: string) => setHandoverOrderId(orderId);
 
   // === Trả cây (IN_CARE -> RETURN_IN_PROGRESS -> RETURN_AWAITING_CONFIRM) ===
   const handleStartReturn = async (orderId: string) => {
@@ -1514,295 +1383,12 @@ function OrdersPageContent() {
         />
       </div>
 
-      {/* Handover Assessment Modal */}
-      <Modal
-        title={
-          <div className="flex items-center gap-2 text-base font-bold text-[#1E1B2E]">
-            <AuditOutlined className="text-[#2563EB]" />
-            <span>
-              Thẩm định hiện trạng & Bàn giao nhận cây{' '}
-              {handoverOrder?.orderCode ? `- ${handoverOrder.orderCode}` : ''}
-            </span>
-          </div>
-        }
-        open={handoverModalOpen}
-        onCancel={() => setHandoverModalOpen(false)}
-        width={820}
-        centered
-        footer={
-          <div className="flex items-center justify-between pt-3 border-t border-[#ECE7FA]">
-            <span className="text-xs text-[#6E6A8A]">
-              * Bấm <strong>"Lưu thẩm định chậu này"</strong> cho từng cây trước khi hoàn tất.
-            </span>
-            <div className="flex items-center gap-2">
-              <Button onClick={() => setHandoverModalOpen(false)} className="!rounded-xl">
-                Đóng
-              </Button>
-              <Button
-                type="primary"
-                onClick={handleCompleteHandover}
-                loading={completingHandover}
-                disabled={!handoverOrder || !handoverOrder.plants?.length}
-                className="!rounded-xl !bg-[#2563EB] hover:!bg-[#1D4ED8] !font-bold disabled:!opacity-50"
-              >
-                Hoàn tất thẩm định & Chốt bàn giao
-              </Button>
-            </div>
-          </div>
-        }
-      >
-        {handoverLoading ? (
-          <div className="py-16 text-center">
-            <Spin size="large" />
-            <p className="mt-3 text-sm text-[#6E6A8A]">Đang tải danh sách cây cần bàn giao...</p>
-          </div>
-        ) : !handoverOrder ? (
-          <div className="py-12 text-center space-y-4">
-            <Empty
-              description={
-                <div className="space-y-1">
-                  <p className="text-sm font-semibold text-[#1E1B2E]">
-                    {handoverError || 'Không thể tải chi tiết chậu cây của đơn hàng.'}
-                  </p>
-                  <p className="text-xs text-[#6E6A8A]">
-                    Vui lòng kiểm tra lại kết nối mạng hoặc thử tải lại.
-                  </p>
-                </div>
-              }
-            />
-            {handoverTargetOrderId && (
-              <Button
-                type="primary"
-                onClick={() => handleOpenHandoverModal(handoverTargetOrderId)}
-                className="!rounded-xl !bg-[#2563EB]"
-              >
-                Thử tải lại
-              </Button>
-            )}
-          </div>
-        ) : (
-          <div className="space-y-5 max-h-[72vh] overflow-y-auto pr-1">
-            {/* Guide Banner */}
-            <div className="bg-[#EFF6FF] border border-[#BFDBFE] rounded-2xl p-4">
-              <div className="flex items-start gap-3">
-                <SafetyCertificateOutlined className="text-[#2563EB] text-lg mt-0.5" />
-                <div>
-                  <h4 className="font-bold text-[#1E3A8A] text-sm">Quy trình thẩm định tiếp nhận tại vườn</h4>
-                  <p className="text-xs text-[#3B82F6] mt-0.5 leading-relaxed">
-                    Nhà vườn đối chiếu hiện trạng thực tế của từng chậu cây lúc nhận từ shipper/khách hàng. 
-                    Mỗi chậu cây <strong>bắt buộc có ít nhất 1 ảnh chụp thẩm định</strong> làm bằng chứng pháp lý khi trách nhiệm chuyển giao sang nhà vườn.
-                  </p>
-                </div>
-              </div>
-            </div>
-
-            {/* Plants Assessment List */}
-            <div className="space-y-4">
-              {handoverOrder.plants?.map((plant: any, idx: number) => {
-                const form = plantForms[plant.id] || {
-                  decision: 'ACCEPT',
-                  isHighRisk: false,
-                  note: '',
-                  photoUrl: '',
-                  caption: '',
-                };
-
-                return (
-                  <div
-                    key={plant.id}
-                    className={`p-4 rounded-2xl border transition-all ${
-                      form.saved
-                        ? 'bg-[#F0FDF4] border-[#BBF7D0]'
-                        : 'bg-white border-[#ECE7FA]'
-                    }`}
-                  >
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3 pb-3 border-b border-[#F1F5F9]">
-                      <div className="flex items-center gap-2">
-                        <span className="w-6 h-6 rounded-full bg-[#2563EB] text-white flex items-center justify-center text-xs font-bold">
-                          {idx + 1}
-                        </span>
-                        <h5 className="font-bold text-sm text-[#1E1B2E]">
-                          {plant.name} {plant.speciesName ? `(${plant.speciesName})` : ''}
-                        </h5>
-                        {plant.isValueDeclared && plant.declaredValue && (
-                          <Tag color="gold" className="!rounded-md text-[11px]">
-                            Giá trị khai báo: {Number(plant.declaredValue).toLocaleString('vi-VN')} VNĐ
-                          </Tag>
-                        )}
-                      </div>
-
-                      {form.saved ? (
-                        <Tag color="success" icon={<CheckCircleOutlined />} className="!rounded-md">
-                          Đã lưu thẩm định
-                        </Tag>
-                      ) : (
-                        <Tag color="warning" icon={<ClockCircleOutlined />} className="!rounded-md">
-                          Chưa lưu thẩm định
-                        </Tag>
-                      )}
-                    </div>
-
-                    <div className="space-y-3">
-                      {/* Decision Radio Group */}
-                      <div>
-                        <label className="block text-xs font-bold text-[#4B4764] mb-1.5">
-                          Quyết định thẩm định tiếp nhận:
-                        </label>
-                        <Radio.Group
-                          value={form.decision}
-                          onChange={(e) =>
-                            setPlantForms((prev) => ({
-                              ...prev,
-                              [plant.id]: {
-                                ...prev[plant.id],
-                                decision: e.target.value,
-                                saved: false,
-                              },
-                            }))
-                          }
-                          size="small"
-                          className="flex flex-wrap gap-2"
-                        >
-                          <Radio.Button value="ACCEPT" className="!rounded-lg">
-                            <span className="inline-flex items-center gap-1.5">
-                              <CheckCircleOutlined className="text-emerald-600" />
-                              <span>Đồng ý nhận (Bình thường)</span>
-                            </span>
-                          </Radio.Button>
-                          <Radio.Button value="ACCEPT_HIGH_RISK" className="!rounded-lg">
-                            <span className="inline-flex items-center gap-1.5">
-                              <WarningOutlined className="text-amber-500" />
-                              <span>Nhận (Rủi ro cao)</span>
-                            </span>
-                          </Radio.Button>
-                          <Radio.Button value="REJECT" className="!rounded-lg">
-                            <span className="inline-flex items-center gap-1.5">
-                              <CloseCircleOutlined className="text-rose-500" />
-                              <span>Từ chối chậu này</span>
-                            </span>
-                          </Radio.Button>
-                        </Radio.Group>
-                      </div>
-
-                      {/* Ảnh khách chụp lúc gửi — chỉ để đối chiếu, không dùng làm ảnh thẩm định của vườn */}
-                      {(plant.initialPhotos?.length ?? 0) > 0 && (
-                        <div>
-                          <label className="block text-xs font-bold text-[#4B4764] mb-1.5">
-                            Ảnh khách chụp lúc gửi (để đối chiếu):
-                          </label>
-                          <Image.PreviewGroup>
-                            <div className="flex flex-wrap gap-2">
-                              {plant.initialPhotos.map((ph: any, i: number) => (
-                                <Image
-                                  key={ph.id || i}
-                                  src={ph.photoUrl}
-                                  alt="Ảnh khách chụp"
-                                  width={64}
-                                  height={64}
-                                  className="rounded-lg object-cover border border-[#ECE7FA]"
-                                />
-                              ))}
-                            </div>
-                          </Image.PreviewGroup>
-                        </div>
-                      )}
-
-                      {/* Ảnh chụp thẩm định hiện trạng (chỉ upload & xem trước, không hiện URL thô) */}
-                      <div>
-                        <label className="block text-xs font-bold text-[#4B4764] mb-1.5">
-                          Ảnh nhà vườn chụp khi nhận cây (bắt buộc, chụp mới):
-                        </label>
-                        {form.photoUrl ? (
-                          <div className="flex items-center gap-3 flex-wrap">
-                            <Image
-                              src={form.photoUrl}
-                              alt="Ảnh thẩm định"
-                              width={84}
-                              height={84}
-                              className="rounded-xl object-cover border border-[#ECE7FA]"
-                              fallback="https://placehold.co/84x84?text=Ảnh+lỗi"
-                            />
-                            <div className="flex items-center gap-2">
-                              <label className="cursor-pointer inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-[#DDD6FE] text-xs font-semibold text-[#6027D2] hover:bg-[#EDE9FE]">
-                                {uploadingPlantId === plant.id ? <Spin size="small" /> : <UploadOutlined />}
-                                <span>Đổi ảnh khác</span>
-                                <input
-                                  type="file"
-                                  accept="image/jpeg,image/png,image/webp"
-                                  style={{ display: 'none' }}
-                                  onChange={(e) => handleUploadAssessmentPhoto(plant.id, e.target.files?.[0])}
-                                />
-                              </label>
-                              <Button
-                                size="small"
-                                danger
-                                onClick={() =>
-                                  setPlantForms((prev) => ({
-                                    ...prev,
-                                    [plant.id]: { ...prev[plant.id], photoUrl: '', saved: false },
-                                  }))
-                                }
-                              >
-                                Xóa ảnh
-                              </Button>
-                            </div>
-                          </div>
-                        ) : (
-                          <label className="cursor-pointer inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white border border-dashed border-[#C4B5FD] text-xs font-semibold text-[#6027D2] hover:bg-[#F5F3FF]">
-                            {uploadingPlantId === plant.id ? <Spin size="small" /> : <UploadOutlined />}
-                            <span>Chọn & tải ảnh hiện trạng lên</span>
-                            <input
-                              type="file"
-                              accept="image/jpeg,image/png,image/webp"
-                              className="hidden"
-                              onChange={(e) => handleUploadAssessmentPhoto(plant.id, e.target.files?.[0])}
-                            />
-                          </label>
-                        )}
-                      </div>
-
-                      {/* Note */}
-                      <div>
-                        <label className="block text-xs font-bold text-[#4B4764] mb-1">
-                          Ghi chú thẩm định hiện trạng cây (lá, ngọn, rễ, giá thể):
-                        </label>
-                        <Input.TextArea
-                          rows={2}
-                          value={form.note}
-                          onChange={(e) =>
-                            setPlantForms((prev) => ({
-                              ...prev,
-                              [plant.id]: {
-                                ...prev[plant.id],
-                                note: e.target.value,
-                                saved: false,
-                              },
-                            }))
-                          }
-                          placeholder="Ví dụ: Rễ khỏe, lá dưới hơi vàng đã xử lý, giá thể ẩm tốt..."
-                          className="!rounded-xl text-xs"
-                        />
-                      </div>
-
-                      <div className="flex justify-end pt-1">
-                        <Button
-                          type="primary"
-                          size="small"
-                          onClick={() => handleSavePlantAssessment(plant.id)}
-                          loading={savingPlantId === plant.id}
-                          className="!rounded-xl !bg-[#6027D2] !font-semibold text-xs"
-                        >
-                          Lưu thẩm định chậu #{idx + 1}
-                        </Button>
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        )}
-      </Modal>
+      {/* Thẩm định & bàn giao nhận cây — dùng chung với trang chi tiết đơn */}
+      <HandoverAssessModal
+        orderId={handoverOrderId}
+        onClose={() => setHandoverOrderId(null)}
+        onChanged={() => loadData()}
+      />
 
       {/* Trả lại add-on đã thanh toán */}
       <RefundAddonModal
@@ -1844,7 +1430,6 @@ function OrdersPageContent() {
         onCancel={() => setContractModalOpen(false)}
         width={860}
         centered
-        styles={{ body: { maxHeight: '78vh', overflowY: 'auto', paddingRight: '6px' } }}
         footer={
           (() => {
             const contractOrderStatus = orders.find((o) => o.id === currentContractOrderId)?.status || '';
@@ -1870,6 +1455,9 @@ function OrdersPageContent() {
                   <span>Xác thực & Bảo mật bởi LanCare Hub</span>
                 </div>
                 <div className="flex items-center gap-2">
+                  {contractData && canProviderSign && !contractRead.reachedEnd && (
+                    <span className="text-xs text-[#B45309]">Lướt hết hợp đồng tới cuối để có thể ký.</span>
+                  )}
                   <Button onClick={() => setContractModalOpen(false)} className="!rounded-xl">
                     Đóng
                   </Button>
@@ -1877,6 +1465,7 @@ function OrdersPageContent() {
                     <Button
                       type="primary"
                       icon={<FormOutlined />}
+                      disabled={!contractRead.reachedEnd}
                       onClick={() => {
                         const ordId = currentContractOrderId || contractData.orderSummary?.orderId || contractData.serviceOrderId;
                         if (ordId) {
@@ -1894,6 +1483,12 @@ function OrdersPageContent() {
           })()
         }
       >
+        {/* Khung cuộn riêng để biết vườn đã lướt hết hợp đồng chưa (bắt buộc trước khi ký). */}
+        <div
+          ref={contractRead.ref}
+          onScroll={contractRead.onScroll}
+          style={{ maxHeight: '78vh', overflowY: 'auto', paddingRight: 6 }}
+        >
         {contractLoading ? (
           <div className="py-20 text-center">
             <Spin size="large" />
@@ -2318,6 +1913,7 @@ function OrdersPageContent() {
             );
           })()
         ) : null}
+        </div>
       </Modal>
 
       {/* Sign Confirmation Modal */}

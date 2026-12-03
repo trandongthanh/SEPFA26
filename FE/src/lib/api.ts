@@ -1,6 +1,7 @@
 import axios from 'axios';
 import type { AxiosError, InternalAxiosRequestConfig } from 'axios';
 import { useAuthStore } from './auth.store';
+import { emitOrderChanged, orderIdFromUrl } from './order-events';
 
 // ===== Kiểu dữ liệu khớp với BE DTO =====
 
@@ -287,11 +288,36 @@ function sanitizeFeErrorMessage(raw: unknown): string {
   return text;
 }
 
+/**
+ * BE trả cùng mã ORDER_DEADLINE_PASSED cho nhiều bước (orders.service / handover.service / payments.service) —
+ * đoán bước theo API vừa gọi để nói rõ quá hạn gì, hệ thống sẽ làm gì, tiền ra sao (web nhà vườn).
+ */
+function deadlinePassedMessage(url = ''): string {
+  if (/\/negotiation\/respond/.test(url)) {
+    return 'Đã quá hạn trả lời đơn. Đơn sẽ tự chuyển sang Hết hạn trong khoảng 1 phút, không tính lỗi cho vườn.';
+  }
+  if (/\/agreement\/sign/.test(url)) {
+    return 'Đã quá hạn ký hợp đồng. Hệ thống sẽ tự huỷ đơn trong khoảng 1 phút. Không ai mất tiền và không tính lỗi cho vườn.';
+  }
+  if (/\/handover\/cancel/.test(url)) {
+    return 'Đã quá giờ hẹn 24 giờ nên không báo khách vắng được nữa. Hệ thống sẽ tự huỷ đơn: hoàn khách 100%, vườn bị tính 1 lần bỏ đơn.';
+  }
+  if (/\/handover\/(start|complete|plants\/)/.test(url)) {
+    return 'Đã quá giờ hẹn 24 giờ nên không bàn giao được nữa. Hệ thống sẽ tự huỷ đơn: hoàn khách 100%, vườn bị tính 1 lần bỏ đơn.';
+  }
+  return 'Đơn đã quá hạn ở bước này. Hệ thống sẽ tự cập nhật trong khoảng 1 phút. Tải lại trang để xem trạng thái mới.';
+}
+
 function attachFriendlyError(error: AxiosError): AxiosError {
   const data = error.response?.data as Record<string, any> | undefined;
   if (data && typeof data === 'object' && data.message) {
     const rawMsg = data.message;
-    if (rawMsg !== 'GOOGLE_ACCOUNT_NOT_REGISTERED' && rawMsg !== 'INVALID_STATE_TRANSITION') {
+    if (rawMsg === 'ORDER_DEADLINE_PASSED') {
+      data.rawCode = rawMsg;
+      data.message = deadlinePassedMessage(error.config?.url);
+      // Màn đơn đang mở tự tải lại để hiện nhãn "Đã quá hạn · Hệ thống đang tự xử lý" và khoá nút.
+      emitOrderChanged(orderIdFromUrl(error.config?.url));
+    } else if (rawMsg !== 'GOOGLE_ACCOUNT_NOT_REGISTERED' && rawMsg !== 'INVALID_STATE_TRANSITION') {
       data.rawCode = rawMsg;
       data.message = sanitizeFeErrorMessage(rawMsg);
     }

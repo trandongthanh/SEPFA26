@@ -13,6 +13,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
 import { OrderItem, orderService } from '../services/orderService';
+import { useOrderLiveRefresh } from '../hooks/useOrderLiveRefresh';
 import {
   videoCallService,
   CALLABLE_ORDER_STATUSES,
@@ -161,6 +162,9 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({ navigation, route })
       fetchOrders(targetTab);
     }, [activeTab, route?.params?.initialTab])
   );
+
+  // Đơn nào đổi trạng thái (socket / quá hạn / mở lại app) → tải lại tab đang xem, không cần kéo làm mới.
+  useOrderLiveRefresh(null, () => fetchOrders(activeTab));
 
   const handleTabChange = (tabKey: string) => {
     setActiveTab(tabKey);
