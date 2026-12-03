@@ -6,11 +6,14 @@ import {
   BankOutlined,
   CheckCircleOutlined,
   ClockCircleOutlined,
+  CopyOutlined,
   DollarOutlined,
   FileImageOutlined,
+  InfoCircleOutlined,
   ReloadOutlined,
   SendOutlined,
   UploadOutlined,
+  WarningOutlined,
 } from '@ant-design/icons';
 import {
   App,
@@ -47,17 +50,33 @@ const normalizeBankKey = (v?: string | null) =>
     .toLowerCase()
     .replace(/[^a-z0-9]/g, '');
 
-function resolveDisbursementQrUrl(
-  item: DisbursementItem,
-  banks: BankItem[],
-): string | null {
-  if (item.qrImageUrl) return item.qrImageUrl;
-  if (item.status !== 'PENDING' || !item.isEligible || !item.bank) return null;
+// Kết quả dựng VietQR cho 1 lệnh chi:
+// - url: ảnh QR (null = không tạo được).
+// - guessedBank: ngân hàng FE tự đoán theo tên (lệnh cũ thiếu BIN) → giao diện nhắc admin kiểm tra.
+// - missingReason: lý do không có QR, chỉ khi lệnh đang chờ chi, đã tới hạn và có tài khoản.
+interface DisbursementQr {
+  url: string | null;
+  guessedBank: BankItem | null;
+  missingReason: string | null;
+}
+
+const NO_QR: DisbursementQr = { url: null, guessedBank: null, missingReason: null };
+
+function resolveDisbursementQr(item: DisbursementItem, banks: BankItem[]): DisbursementQr {
+  if (item.qrImageUrl) return { ...NO_QR, url: item.qrImageUrl };
+  if (item.status !== 'PENDING' || !item.isEligible || !item.bank) return NO_QR;
 
   const account = (item.bank.bankAccount || '').replace(/\s+/g, '');
-  if (!account || !/^[A-Za-z0-9]+$/.test(account)) return null;
+  if (!account || !/^[A-Za-z0-9]+$/.test(account)) {
+    return { ...NO_QR, missingReason: 'Số tài khoản có ký tự không hợp lệ nên không tạo được QR.' };
+  }
 
   let bin = item.bank.bankBin || '';
+  let guessedBank: BankItem | null = null;
+  // Có BIN nhưng không thuộc danh sách ngân hàng (dữ liệu cũ) → không vẽ QR với BIN lạ.
+  if (bin && banks.length > 0 && !banks.some((b) => b.bin === bin)) {
+    return { ...NO_QR, missingReason: 'Mã ngân hàng (BIN) của lệnh không hợp lệ nên không tạo được QR.' };
+  }
   if (!bin && item.bank.bankName && banks.length > 0) {
     const target = normalizeBankKey(item.bank.bankName);
     const matched = banks.find(
@@ -68,19 +87,30 @@ function resolveDisbursementQrUrl(
         normalizeBankKey(b.shortName).includes(target) ||
         target.includes(normalizeBankKey(b.shortName)),
     );
-    if (matched) bin = matched.bin;
+    if (matched) {
+      bin = matched.bin;
+      guessedBank = matched;
+    }
   }
-  if (!bin) return null;
+  if (!bin) {
+    return {
+      ...NO_QR,
+      missingReason: 'Thiếu mã ngân hàng (BIN), không nhận ra ngân hàng theo tên nên không tạo được QR.',
+    };
+  }
 
   const amount = Math.round(Number(item.amount || 0));
   const addInfo = item.orderCode ? `${item.orderCode} GIAI NGAN` : 'LANCARE GIAI NGAN';
   const holder = item.bank.bankHolder || '';
-  return (
-    `https://img.vietqr.io/image/${encodeURIComponent(bin)}-${encodeURIComponent(account)}-compact2.png` +
-    `?amount=${encodeURIComponent(String(amount))}` +
-    `&addInfo=${encodeURIComponent(addInfo)}` +
-    `&accountName=${encodeURIComponent(holder)}`
-  );
+  return {
+    url:
+      `https://img.vietqr.io/image/${encodeURIComponent(bin)}-${encodeURIComponent(account)}-compact2.png` +
+      `?amount=${encodeURIComponent(String(amount))}` +
+      `&addInfo=${encodeURIComponent(addInfo)}` +
+      `&accountName=${encodeURIComponent(holder)}`,
+    guessedBank,
+    missingReason: null,
+  };
 }
 
 type FilterStatus = 'ALL' | DisbursementStatus;
@@ -260,6 +290,24 @@ export default function AdminDisbursementsPage() {
     }
   };
 
+  const handleCopyAccount = async (account: string) => {
+    try {
+      await navigator.clipboard.writeText(account);
+      message.success('Đã sao chép số tài khoản.');
+    } catch {
+      message.error('Không sao chép được, hãy bôi đen số tài khoản để sao chép.');
+    }
+  };
+
+  const renderMissingBank = (record: DisbursementItem) => (
+    <div className="flex flex-col items-start gap-1">
+      <Tag color="orange" className="!m-0 !rounded-lg text-[11px]">
+        ⚠ {MISSING_BANK[recipientOf(record)].label}
+      </Tag>
+      <span className="text-[11px] text-[#6E6A8A]">{MISSING_BANK[recipientOf(record)].hint}</span>
+    </div>
+  );
+
   const pendingEligibleCount = items.filter(
     (i) => i.status === 'PENDING' && i.isEligible
   ).length;
@@ -312,13 +360,15 @@ export default function AdminDisbursementsPage() {
     {
       title: 'Tài khoản ngân hàng',
       key: 'bank',
-      render: (_, record) =>
-        record.bank ? (
+      render: (_, record) => {
+        if (!record.bank) return renderMissingBank(record);
+        const qr = resolveDisbursementQr(record, banks);
+        return (
           <div className="text-xs leading-snug">
             <div className="font-semibold text-[#1E1B2E] flex items-center gap-1 flex-wrap">
               <BankOutlined className="text-[#6027D2]" />
               <span>{record.bank.bankName}</span>
-              {resolveDisbursementQrUrl(record, banks) && (
+              {qr.url && (
                 <button
                   type="button"
                   onClick={() => handleOpenPayModal(record)}
@@ -328,20 +378,36 @@ export default function AdminDisbursementsPage() {
                   Xem VietQR
                 </button>
               )}
+              {qr.guessedBank && (
+                <Tooltip title={`QR dùng ngân hàng ${qr.guessedBank.shortName} (BIN ${qr.guessedBank.bin}), đoán từ tên "${record.bank.bankName}"`}>
+                  <span className="inline-flex items-center gap-0.5 px-1.5 py-px rounded border border-[#F5D39A] bg-[#FFF7E6] text-[#8A4B08] text-[10px] font-bold">
+                    <WarningOutlined /> Kiểm tra NH
+                  </span>
+                </Tooltip>
+              )}
+              {qr.missingReason && (
+                <span className="inline-flex items-center gap-1 px-1.5 py-px rounded border border-dashed border-[#B9B4CC] bg-[#F1F0F5] text-[#4B4764] text-[10px] font-semibold">
+                  <InfoCircleOutlined /> Chưa có VietQR
+                </span>
+              )}
             </div>
             <div className="font-mono text-[#4B4764]">{record.bank.bankAccount}</div>
             <div className="text-[11px] text-[#6E6A8A] uppercase">
               {record.bank.bankHolder}
             </div>
+            {qr.guessedBank && (
+              <div className="text-[11px] text-[#8A4B08] mt-0.5">
+                QR tạo theo tên ngân hàng (lệnh cũ thiếu mã BIN) — xem kỹ ngân hàng trên QR trước khi chuyển.
+              </div>
+            )}
+            {qr.missingReason && (
+              <div className="text-[11px] text-[#8A4B08] mt-0.5">
+                {qr.missingReason} Chuyển tay theo số tài khoản.
+              </div>
+            )}
           </div>
-        ) : (
-          <div className="flex flex-col items-start gap-1">
-            <Tag color="orange" className="!m-0 !rounded-lg text-[11px]">
-              ⚠ {MISSING_BANK[recipientOf(record)].label}
-            </Tag>
-            <span className="text-[11px] text-[#6E6A8A]">{MISSING_BANK[recipientOf(record)].hint}</span>
-          </div>
-        ),
+        );
+      },
     },
     {
       title: 'Ngày đủ điều kiện',
@@ -429,9 +495,9 @@ export default function AdminDisbursementsPage() {
 
         if (!record.bank) {
           return (
-            <Tooltip title={`${MISSING_BANK[recipientOf(record)].hint}, rồi mới xác nhận được.`}>
+            <Tooltip title={`${MISSING_BANK[recipientOf(record)].hint}, rồi mới chuyển khoản được.`}>
               <Button size="small" disabled icon={<SendOutlined />} className="!rounded-xl !text-xs whitespace-nowrap">
-                Xác nhận đã chuyển
+                Chuyển khoản
               </Button>
             </Tooltip>
           );
@@ -445,7 +511,7 @@ export default function AdminDisbursementsPage() {
             onClick={() => handleOpenPayModal(record)}
             className="!rounded-xl !bg-[#6027D2] hover:!bg-[#4E1BA8] !border-none !font-semibold text-xs whitespace-nowrap"
           >
-            Xác nhận đã chuyển
+            Chuyển khoản
           </Button>
         );
       },
@@ -461,9 +527,9 @@ export default function AdminDisbursementsPage() {
   }
 
   return (
-    <div className="min-h-screen bg-[#F8F9FA] flex">
+    <div className="h-screen overflow-hidden bg-[#F8F9FA] flex">
       <AdminSidebar />
-      <div className="flex-1 flex flex-col min-w-0">
+      <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
         <AdminHeader />
 
         <main className="flex-1 p-6 space-y-6 overflow-y-auto">
@@ -557,7 +623,7 @@ export default function AdminDisbursementsPage() {
       <Modal
         title={
           <span className="font-bold text-[#1E1B2E]">
-            Xác nhận đã chuyển khoản — {selectedItem ? orderLabelOf(selectedItem) : ''}
+            Chuyển khoản — {selectedItem ? orderLabelOf(selectedItem) : ''}
           </span>
         }
         open={payModalOpen}
@@ -605,20 +671,71 @@ export default function AdminDisbursementsPage() {
             </div>
 
             {(() => {
-              const qrUrl = resolveDisbursementQrUrl(selectedItem, banks);
-              if (!qrUrl) return null;
-              return (
-                <div className="p-3.5 rounded-xl bg-white border border-[#DDD6FE] flex flex-col items-center text-center gap-2">
-                  <div className="text-xs font-semibold text-[#6027D2]">
-                    Quét mã VietQR để chuyển khoản nhanh
+              const qr = resolveDisbursementQr(selectedItem, banks);
+              const bank = selectedItem.bank;
+              if (qr.missingReason && bank) {
+                return (
+                  <div
+                    role="note"
+                    className="p-3.5 rounded-xl border border-dashed border-[#D9C7A6] bg-[#FFFBF2] text-[#5A3B06] text-xs leading-relaxed flex gap-2.5"
+                  >
+                    <InfoCircleOutlined className="text-[#B26A00] text-base mt-0.5 shrink-0" />
+                    <div className="flex flex-col gap-1.5">
+                      <b>Chưa tạo được mã VietQR cho lệnh này</b>
+                      <span>{qr.missingReason} Vui lòng chuyển khoản tay theo số tài khoản ở trên.</span>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="font-mono bg-white border border-[#EAD9B8] rounded-md px-2 py-1">
+                          {bank.bankAccount}
+                        </span>
+                        <Button
+                          size="small"
+                          icon={<CopyOutlined />}
+                          onClick={() => handleCopyAccount(bank.bankAccount)}
+                          className="!rounded-lg !text-xs !text-[#6027D2] !border-[#DDD6FE]"
+                        >
+                          Sao chép số TK
+                        </Button>
+                      </div>
+                    </div>
                   </div>
-                  <img
-                    src={qrUrl}
-                    alt="Mã VietQR chuyển khoản lệnh chi"
-                    className="w-56 max-w-full rounded-lg border border-gray-100"
-                  />
-                  <div className="text-[11px] text-[#6E6A8A]">
-                    Đã điền sẵn số tài khoản, số tiền và nội dung chuyển khoản. Sau khi chuyển xong, nhập mã giao dịch bên dưới.
+                );
+              }
+              if (!qr.url) return null;
+              return (
+                <div className="rounded-xl bg-white border border-[#DDD6FE] overflow-hidden">
+                  {qr.guessedBank && bank && (
+                    <div
+                      role="note"
+                      className="px-3.5 py-2.5 bg-[#FFF7E6] border-b border-[#F5D39A] text-[#5A3B06] text-xs leading-relaxed flex gap-2.5"
+                    >
+                      <WarningOutlined className="text-[#B26A00] text-base mt-0.5 shrink-0" />
+                      <div>
+                        <b>Mã QR này do hệ thống đoán ngân hàng theo tên.</b>
+                        <br />
+                        Lệnh chi cũ không lưu mã ngân hàng, nên &quot;{bank.bankName}&quot; được hiểu là{' '}
+                        <b>
+                          {qr.guessedBank.shortName} (BIN {qr.guessedBank.bin})
+                        </b>
+                        . Khi quét, kiểm tra app ngân hàng hiện đúng{' '}
+                        <b>
+                          {qr.guessedBank.shortName} · {bank.bankHolder}
+                        </b>{' '}
+                        rồi mới chuyển.
+                      </div>
+                    </div>
+                  )}
+                  <div className="p-3.5 flex flex-col items-center text-center gap-2">
+                    <div className="text-xs font-semibold text-[#6027D2]">
+                      Quét mã VietQR để chuyển khoản nhanh
+                    </div>
+                    <img
+                      src={qr.url}
+                      alt="Mã VietQR chuyển khoản lệnh chi"
+                      className="w-56 max-w-full rounded-lg border border-gray-100"
+                    />
+                    <div className="text-[11px] text-[#6E6A8A]">
+                      Đã điền sẵn số tài khoản, số tiền và nội dung chuyển khoản. Sau khi chuyển xong, nhập mã giao dịch bên dưới.
+                    </div>
                   </div>
                 </div>
               );

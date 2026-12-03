@@ -37,8 +37,19 @@ export default function OrderCancelModal({ order, onClose, onCancelled }: Props)
     if (!order || !trimmed) return;
     setSubmitting(true);
     try {
-      await providerApi.cancelOrder(order.id, trimmed);
-      message.success(paid ? 'Đã huỷ đơn. Khách sẽ được hoàn lại toàn bộ tiền.' : 'Đã huỷ đơn.');
+      const res = await providerApi.cancelOrder(order.id, trimmed);
+      // Đơn đã quá hạn chờ: BE đóng như bộ quét (không phải vườn huỷ) → báo đúng, vườn không bị tính lỗi.
+      if (res?.cancelCode === 'SIGN_TIMEOUT') {
+        message.info('Đơn đã quá hạn ký hợp đồng nên hệ thống đã huỷ. Không ai mất tiền, không tính lỗi cho vườn.');
+      } else if (res?.cancelCode === 'PAYMENT_TIMEOUT') {
+        message.info('Đơn đã quá hạn thanh toán nên hệ thống đã huỷ. Không ai mất tiền, không tính lỗi cho vườn.');
+      } else {
+        message.success(
+          paid
+            ? 'Đã huỷ đơn. Khách được hoàn lại toàn bộ tiền, vườn bị tính 1 lần bỏ đơn.'
+            : 'Đã huỷ đơn. Vườn bị tính 1 lần bỏ đơn.',
+        );
+      }
       onCancelled();
       onClose();
     } catch (err: any) {

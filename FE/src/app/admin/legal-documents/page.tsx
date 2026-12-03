@@ -277,12 +277,13 @@ export default function AdminLegalDocumentsPage() {
   if (!mounted) return null;
 
   return (
-    <div className="min-h-screen bg-[#F6F4FC] flex">
+    <div className="h-screen overflow-hidden bg-[#F6F4FC] flex">
       <AdminSidebar />
-      <div className="flex-1 flex flex-col min-w-0">
+      <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
         <AdminHeader searchPlaceholder="Quản lý điều khoản & chính sách..." />
 
-        <main className="flex-1 p-4 lg:p-6 max-w-5xl w-full mx-auto space-y-5">
+        <main className="flex-1 overflow-y-auto">
+          <div className="p-4 lg:p-6 max-w-5xl w-full mx-auto space-y-5">
           {/* Header */}
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
             <div>
@@ -512,6 +513,7 @@ export default function AdminLegalDocumentsPage() {
               </div>
             </>
           )}
+          </div>
         </main>
       </div>
 

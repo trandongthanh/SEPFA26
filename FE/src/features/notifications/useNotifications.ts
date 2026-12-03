@@ -6,6 +6,7 @@ import { notification as antdNotification } from 'antd';
 import { useAuthStore } from '@/lib/auth.store';
 import { openRealtimeSocket } from '@/lib/realtime-socket';
 import { isEmbeddedInApp } from '@/lib/embedded';
+import { emitOrderChanged } from '@/lib/order-events';
 import {
   NotificationItem,
   notificationsApi,
@@ -128,6 +129,11 @@ export function useNotifications() {
     socket.on('notification.new', (payload: { notification: NotificationItem; unreadCount: number }) => {
       setNotifications((prev) => [payload.notification, ...prev]);
       setUnreadCount(payload.unreadCount);
+
+      // Thông báo gắn với đơn (BE gửi mỗi lần đơn đổi trạng thái) → màn đơn đang mở tự tải lại.
+      const n = payload.notification;
+      const changedOrderId = n.metadata?.orderId ?? (n.refEntity === 'ORDER' ? n.refId : null);
+      if (changedOrderId) emitOrderChanged(String(changedOrderId));
 
       // Hiển thị toast thông báo góc màn hình
       antdNotification.info({

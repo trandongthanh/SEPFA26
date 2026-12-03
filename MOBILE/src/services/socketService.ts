@@ -6,7 +6,8 @@ import {
   VideoCallMovedPayload,
   VideoCallEndedPayload,
 } from './videoCallService';
-import { NotificationItem } from './notificationService';
+import { NotificationItem, getNotificationOrderId } from './notificationService';
+import { emitOrderChanged } from './orderEvents';
 import { storage } from '../utils/storage';
 
 export interface NotificationNewPayload {
@@ -162,6 +163,9 @@ class SocketService {
     // 5. Thông báo mới
     s.on('notification.new', (data: NotificationNewPayload) => {
       console.log('[SocketService] Event notification.new:', data);
+      // Thông báo gắn với đơn (BE gửi mỗi lần đơn đổi trạng thái) → màn đơn đang mở tự tải lại.
+      const changedOrderId = data?.notification ? getNotificationOrderId(data.notification) : null;
+      if (changedOrderId) emitOrderChanged(changedOrderId);
       this.notificationNewListeners.forEach((listener) => {
         try {
           listener(data);

@@ -2,6 +2,7 @@ import axios from 'axios';
 import { Platform } from 'react-native';
 import { storage, onTokenChange } from '../utils/storage';
 import { navigationRef } from '../navigation/navigationRef';
+import { emitOrderChanged, orderIdFromUrl } from '../services/orderEvents';
 
 // @ts-ignore
 import Constants from 'expo-constants';
@@ -265,6 +266,23 @@ export function toFriendlyUserMessage(raw: unknown): string {
   return text;
 }
 
+/**
+ * BE trả cùng mã ORDER_DEADLINE_PASSED cho nhiều bước — đoán bước theo API vừa gọi để nói rõ quá hạn gì,
+ * hệ thống sẽ làm gì, tiền ra sao (app khách).
+ */
+function deadlinePassedMessage(url = ''): string {
+  if (/\/agreement\/sign/.test(url)) {
+    return 'Đã quá hạn ký hợp đồng. Hệ thống sẽ tự huỷ đơn trong khoảng 1 phút. Bạn chưa thanh toán nên không mất tiền.';
+  }
+  if (/\/orders\/[^/]+\/payment\/qr/.test(url)) {
+    return 'Đã quá hạn thanh toán. Hệ thống sẽ tự huỷ đơn trong khoảng 1 phút. Đừng chuyển khoản vào đơn này. Nếu đã lỡ chuyển, hãy gửi phiếu báo chuyển tiền để admin hoàn lại.';
+  }
+  if (/\/handover\/(confirm|decline)/.test(url)) {
+    return 'Đã quá 2 giờ để trả lời biên bản nhận cây. Hệ thống sẽ tự huỷ đơn: vườn giữ phí lấy cây, phần còn lại hoàn cho bạn.';
+  }
+  return 'Đơn đã quá hạn ở bước này. Hệ thống sẽ tự cập nhật trong khoảng 1 phút. Kéo xuống để làm mới.';
+}
+
 apiClient.interceptors.response.use(
   (response) => response,
   async (error) => {
@@ -310,7 +328,12 @@ apiClient.interceptors.response.use(
     // Làm sạch thông báo lỗi trước khi trả về cho các màn hình hiển thị
     if (error?.response?.data && typeof error.response.data === 'object') {
       const rawMsg = error.response.data.message;
-      if (rawMsg && rawMsg !== 'GOOGLE_ACCOUNT_NOT_REGISTERED') {
+      if (rawMsg === 'ORDER_DEADLINE_PASSED') {
+        error.response.data.rawCode = rawMsg;
+        error.response.data.message = deadlinePassedMessage(originalRequest?.url);
+        // Màn đơn đang mở tự tải lại để hiện trạng thái quá hạn và ẩn nút.
+        emitOrderChanged(orderIdFromUrl(originalRequest?.url));
+      } else if (rawMsg && rawMsg !== 'GOOGLE_ACCOUNT_NOT_REGISTERED') {
         error.response.data.rawCode = rawMsg;
         error.response.data.message = toFriendlyUserMessage(rawMsg);
       }
