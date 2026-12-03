@@ -41,6 +41,7 @@ import {
 import { providerService } from '../services/providerService';
 import { calculateRoadDistanceKm } from '../utils/distance';
 import { CustomerCancelSection } from '../components/order/CustomerCancelSection';
+import { PickupScheduleNotice } from '../components/order/PickupScheduleNotice';
 import { CancelledOrderCard } from '../components/order/CancelledOrderCard';
 import { DisputeResultCard } from '../components/order/DisputeResultCard';
 import { SettlementCard, isSettlementShown } from '../components/order/SettlementCard';
@@ -847,11 +848,15 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
           </Text>
         </View>
 
+        {/* Lịch lấy cây: giờ hẹn, hạn tự huỷ (hẹn + 24 giờ) — chỉ đơn đã thanh toán / đang bàn giao */}
+        <PickupScheduleNotice order={order} />
+
         {/* Đơn đã huỷ: vì sao, ai huỷ, được hoàn bao nhiêu — tự ẩn với trạng thái khác */}
         <CancelledOrderCard order={order} />
 
-        {/* Đơn đã quá hạn xử lý (chờ bộ quét 1 phút ở BE đóng đơn) */}
-        {order.isOverdue && (
+        {/* Đơn đã quá hạn xử lý (chờ bộ quét 1 phút ở BE đóng đơn). Đơn đã thanh toán / đang bàn giao thì thẻ
+            "Lịch lấy cây" ở trên đã báo "đang huỷ đơn" nên không lặp lại. */}
+        {order.isOverdue && order.status !== 'PAID' && order.status !== 'HANDOVER_IN_PROGRESS' && (
           <View style={[styles.actionBannerCard, { borderColor: '#E53E3E', backgroundColor: '#FFF5F5' }]}>
             <View style={styles.actionBannerHeader}>
               <View style={[styles.actionIconCircle, { backgroundColor: '#FED7D7' }]}>

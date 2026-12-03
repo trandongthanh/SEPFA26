@@ -1066,7 +1066,7 @@ export default function ProviderOrderDetailPage() {
                       <p className="text-[11.5px] text-[#6E6A8A] flex items-center gap-1">
                         <CalendarOutlined className="text-[#6027D2]" /> Hẹn tiếp nhận:{' '}
                         <strong className="text-[#1E1B2E]">
-                          {new Date(order.scheduledPickupAt).toLocaleDateString('vi-VN')}
+                          {dayjs(order.scheduledPickupAt).format('HH:mm D/M/YYYY')}
                         </strong>
                       </p>
                     )}

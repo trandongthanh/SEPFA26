@@ -41,6 +41,7 @@ import ListToolbar, { NoResults } from '../components/ListToolbar';
 import Highlight from '../components/Highlight';
 import HandoverCancelModal, { HANDOVER_CANCEL_ORDER_STATUSES } from '../components/HandoverCancelModal';
 import OrderDeadline from '../components/OrderDeadline';
+import dayjs from 'dayjs';
 import OrderCancelModal, { PROVIDER_CANCELLABLE_STATUSES } from '../components/OrderCancelModal';
 import RefundAddonModal from '../components/RefundAddonModal';
 import { useUrlParam } from '@/lib/search';
@@ -1261,7 +1262,7 @@ function OrdersPageContent() {
                               </span>
                               <span className="block text-xs font-bold text-[#1E1B2E] truncate mt-0.5">
                                 {order.scheduledPickupAt
-                                  ? new Date(order.scheduledPickupAt).toLocaleDateString('vi-VN')
+                                  ? dayjs(order.scheduledPickupAt).format('HH:mm D/M/YYYY')
                                   : 'Chưa hẹn'}
                               </span>
                             </div>

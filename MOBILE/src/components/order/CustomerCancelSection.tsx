@@ -157,22 +157,8 @@ export const CustomerCancelSection: React.FC<Props> = ({ order, onChanged }) => 
   let hint: React.ReactNode = null;
   if (kind === 'withdraw') {
     hint = <Text style={styles.note}>Bạn chưa thanh toán nên rút đơn không mất tiền.</Text>;
-  } else if (kind === 'paid') {
-    const code = order.cancelPreview?.cancelCode;
-    if (code === 'CUSTOMER_CANCELLED_LATE') {
-      hint = (
-        <Box tone="warn">
-          Đã qua {formatDateTime(order.deadlines?.freeCancelUntil)}. Huỷ lúc này vườn giữ phí lấy cây.
-        </Box>
-      );
-    } else if (code === 'PROVIDER_NO_SHOW') {
-      hint = <Box tone="bad">Đã quá giờ hẹn 30 phút mà vườn chưa bắt đầu nhận cây.</Box>;
-    } else if (order.deadlines?.freeCancelUntil) {
-      hint = (
-        <Text style={styles.note}>Huỷ miễn phí tới {formatDateTime(order.deadlines.freeCancelUntil)}.</Text>
-      );
-    }
-  } else {
+  } else if (kind === 'decline') {
+    // Đơn đã thanh toán: giờ hẹn, mốc huỷ miễn phí, hạn tự huỷ nằm ở thẻ "Lịch lấy cây" (PickupScheduleNotice).
     hint = order.handover?.customerConfirmDueAt ? (
       <Text style={styles.note}>
         Hạn trả lời biên bản: {formatDateTime(order.handover.customerConfirmDueAt)}. Không giao cây thì vườn giữ
