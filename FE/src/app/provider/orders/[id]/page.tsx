@@ -738,7 +738,13 @@ export default function ProviderOrderDetailPage() {
                 </Button>
               )}
 
-              {order.status === 'PENDING_PROVIDER' && (
+              {order.isOverdue && (
+                <Tag color="error" className="!h-9 !px-3 !rounded-xl flex items-center font-semibold text-xs !m-0">
+                  Đã quá hạn · Hệ thống đang tự xử lý
+                </Tag>
+              )}
+
+              {!order.isOverdue && order.status === 'PENDING_PROVIDER' && (
                 <>
                   <Button
                     onClick={() => handleRespondOrder('REJECT')}
@@ -759,7 +765,7 @@ export default function ProviderOrderDetailPage() {
               )}
 
               {/* Khoản bảo đảm chỉ có sau khi khách đồng ý biên bản (phiên nhận cây sang AWAITING_DEPOSIT). */}
-              {order.status === 'HANDOVER_AWAITING_CONFIRM' && order.handoverStatus === 'AWAITING_DEPOSIT' && (
+              {!order.isOverdue && order.status === 'HANDOVER_AWAITING_CONFIRM' && order.handoverStatus === 'AWAITING_DEPOSIT' && (
                 <Button
                   type="primary"
                   icon={<DollarOutlined />}
@@ -783,7 +789,7 @@ export default function ProviderOrderDetailPage() {
               )}
 
               {/* Huỷ ở chặng nhận cây (POST /orders/:id/handover/cancel) — theo trạng thái phiên nhận cây. */}
-              {canCancelHandover(order) && (
+              {!order.isOverdue && canCancelHandover(order) && (
                 <Button
                   danger
                   icon={<StopOutlined />}
@@ -794,7 +800,7 @@ export default function ProviderOrderDetailPage() {
                 </Button>
               )}
 
-              {order.status === 'HANDOVER_IN_PROGRESS' && (
+              {!order.isOverdue && order.status === 'HANDOVER_IN_PROGRESS' && (
                 <Button
                   icon={<AppstoreAddOutlined />}
                   onClick={handleOpenAddonModal}

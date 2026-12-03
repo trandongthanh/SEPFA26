@@ -850,8 +850,27 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
         {/* Đơn đã huỷ: vì sao, ai huỷ, được hoàn bao nhiêu — tự ẩn với trạng thái khác */}
         <CancelledOrderCard order={order} />
 
+        {/* Đơn đã quá hạn xử lý (chờ bộ quét 1 phút ở BE đóng đơn) */}
+        {order.isOverdue && (
+          <View style={[styles.actionBannerCard, { borderColor: '#E53E3E', backgroundColor: '#FFF5F5' }]}>
+            <View style={styles.actionBannerHeader}>
+              <View style={[styles.actionIconCircle, { backgroundColor: '#FED7D7' }]}>
+                <Ionicons name="time-outline" size={22} color="#C53030" />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.actionBannerTitle, { color: '#C53030' }]}>
+                  Đơn hàng đã quá hạn xử lý
+                </Text>
+                <Text style={styles.actionBannerSub}>
+                  Hệ thống đang tự động cập nhật trạng thái đơn này (trong vòng 1 phút). Kéo xuống để làm mới.
+                </Text>
+              </View>
+            </View>
+          </View>
+        )}
+
         {/* Dynamic Action Section based on Order Status */}
-        {order.status === 'AGREEMENT_PENDING' && (
+        {!order.isOverdue && order.status === 'AGREEMENT_PENDING' && (
           <View style={[styles.actionBannerCard, { borderColor: '#DD6B20', backgroundColor: '#FFFAF0' }]}>
             <View style={styles.actionBannerHeader}>
               <View style={[styles.actionIconCircle, { backgroundColor: '#FEEBC8' }]}>
@@ -877,7 +896,7 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
           </View>
         )}
 
-        {order.status === 'AWAITING_PAYMENT' && (
+        {!order.isOverdue && order.status === 'AWAITING_PAYMENT' && (
           <View style={[styles.actionBannerCard, { borderColor: '#3182CE', backgroundColor: '#F7FAFC' }]}>
             <View style={styles.actionBannerHeader}>
               <View style={[styles.actionIconCircle, { backgroundColor: '#EBF8FF' }]}>
@@ -920,7 +939,7 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
           </View>
         )}
 
-        {order.status === 'HANDOVER_AWAITING_CONFIRM' && (
+        {!order.isOverdue && order.status === 'HANDOVER_AWAITING_CONFIRM' && (
           isAwaitingDeposit ? (
             <View style={[styles.actionBannerCard, { borderColor: '#3B82F6', backgroundColor: '#EFF6FF' }]}>
               <View style={styles.actionBannerHeader}>

@@ -213,6 +213,9 @@ const FE_ERROR_CODE_MAP: Record<string, string> = {
   EKYC_AI_SERVICE_TIMEOUT: 'Hệ thống nhận diện đang xử lý lâu hơn bình thường. Vui lòng thử lại sau giây lát.',
   SHIPPING_RATE_NOT_CONFIGURED: 'Hệ thống chưa cấu hình bảng phí lấy cây. Vui lòng thử lại sau hoặc liên hệ quản trị viên.',
   PICKUP_TOO_FAR: 'Địa chỉ lấy cây vượt quá phạm vi khoảng cách hỗ trợ.',
+  PICKUP_TIME_IN_PAST: 'Thời gian hẹn lấy cây phải lớn hơn thời điểm hiện tại.',
+  PICKUP_TOO_SOON: 'Thời gian hẹn lấy cây phải cách hiện tại hơn 3 giờ.',
+  ORDER_DEADLINE_PASSED: 'Đơn hàng đã quá hạn xử lý. Hệ thống sẽ tự động cập nhật trạng thái đơn này.',
   SHIPPING_RATE_NO_ACTIVE_TIER: 'Bảng phí phải có ít nhất một bậc đang bật.',
   SHIPPING_RATE_MUST_START_AT_ZERO: 'Bậc đầu tiên đang bật phải bắt đầu từ 0 km.',
 };
