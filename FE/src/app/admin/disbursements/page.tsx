@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   BankOutlined,
@@ -126,7 +126,7 @@ const TYPE_LABELS: Record<DisbursementType, string> = {
   REFUND: 'Hoàn tiền công cho khách',
   COMPENSATION: 'Đền giá trị cây cho khách',
   DECLARED_RETURN: 'Trả lại tiền khai giá cho khách',
-  // Hai loại chi ngay (không chờ 3 ngày): thối tiền chuyển dư và hoàn khoản tiền chưa khớp.
+  // Hai loại chi ngay (không chờ đối soát): thối tiền chuyển dư và hoàn khoản tiền chưa khớp.
   OVERPAY_RETURN: 'Trả lại tiền chuyển dư',
   UNMATCHED_REFUND: 'Hoàn tiền chưa khớp',
 };
@@ -144,12 +144,23 @@ const MISSING_BANK = {
 } as const;
 
 const MARK_PAID_ERRORS: Record<string, string> = {
-  DISBURSEMENT_NOT_ELIGIBLE: 'Chưa hết thời gian chờ 3 ngày khiếu nại nên chưa thể giải ngân.',
+  // Thời gian chờ do BE đặt (env DISBURSE_HOLD_MINUTES, mặc định 3 ngày) → không ghi cứng số ngày.
+  DISBURSEMENT_NOT_ELIGIBLE: 'Chưa hết thời gian chờ khiếu nại nên chưa thể giải ngân.',
   DISBURSEMENT_BANK_INFO_MISSING:
     'Khách chưa khai tài khoản ngân hàng nên chưa thể xác nhận đã chuyển. Đợi khách bổ sung trên app rồi thử lại.',
   PROVIDER_BANK_INFO_MISSING:
     'Nhà vườn chưa khai tài khoản ngân hàng nên chưa thể xác nhận đã chuyển. Nhắc nhà vườn bổ sung ở trang Hồ sơ rồi thử lại.',
-  DISBURSEMENT_ALREADY_PAID: 'Lệnh chi này đã được xác nhận thanh toán trước đó.',
+};
+
+// Ngân hàng (webhook SePay tiền ra) tự xác nhận khoảng 15 giây sau khi chuyển → hỏi lại mỗi 3 giây khi đang mở QR.
+const BANK_CONFIRM_POLL_MS = 3000;
+
+// "Còn 5 phút" / "Còn 3 giờ" / "Còn 2 ngày" tới lúc đủ điều kiện chi (thời gian chờ đổi theo env của BE).
+const remainingLabel = (eligibleAt: string) => {
+  const minutes = Math.max(1, Math.ceil(dayjs(eligibleAt).diff(dayjs(), 'minute', true)));
+  if (minutes < 60) return `${minutes} phút`;
+  const hours = Math.ceil(minutes / 60);
+  return hours < 24 ? `${hours} giờ` : `${Math.ceil(hours / 24)} ngày`;
 };
 
 const recipientOf = (record: DisbursementItem) =>
@@ -225,6 +236,68 @@ export default function AdminDisbursementsPage() {
     }
   }, [mounted, isAuthenticated, user, page, statusFilter, fetchDisbursements]);
 
+  // Đóng hộp chuyển khoản khi lệnh đã được xác nhận (bởi ngân hàng hoặc ai khác) và báo cho admin.
+  const finishAsPaid = useCallback(
+    (item: DisbursementItem, source: 'BANK' | 'ADMIN' | null | undefined) => {
+      const target = item.orderCode ? ` cho đơn #${item.orderCode}` : '';
+      message.success(
+        source === 'BANK'
+          ? `Ngân hàng đã xác nhận chuyển khoản${target}.`
+          : `Lệnh chi${target} đã được xác nhận chuyển khoản.`,
+      );
+      setPayModalOpen(false);
+      setSelectedItem(null);
+      form.resetFields();
+    },
+    [message, form],
+  );
+
+  // Khi đang mở QR: hỏi lại danh sách mỗi 3 giây (chạy ngầm, không hiện vòng xoay / lỗi) để thấy
+  // ngân hàng tự xác nhận. Không có API lấy 1 lệnh nên đọc lại đúng trang + bộ lọc đang xem.
+  const pollState = useRef({ page, statusFilter, submitting, selected: selectedItem, inFlight: false });
+  pollState.current.page = page;
+  pollState.current.statusFilter = statusFilter;
+  pollState.current.submitting = submitting;
+  pollState.current.selected = selectedItem;
+  const watchedId = payModalOpen && selectedItem?.status === 'PENDING' ? selectedItem.id : null;
+
+  useEffect(() => {
+    if (!watchedId) return;
+    let stopped = false;
+    const tick = async () => {
+      const s = pollState.current;
+      if (s.inFlight || s.submitting || document.visibilityState !== 'visible') return;
+      s.inFlight = true;
+      try {
+        const res = await adminApi.listDisbursements({
+          status: s.statusFilter === 'ALL' ? undefined : s.statusFilter,
+          page: s.page,
+          limit,
+        });
+        if (stopped) return;
+        const rows = res.data || [];
+        setItems(rows);
+        setTotal(res.total || 0);
+        const fresh = rows.find((r) => r.id === watchedId);
+        if (fresh?.status === 'PAID') {
+          finishAsPaid(fresh, fresh.paidSource);
+        } else if (!fresh && s.statusFilter === 'PENDING' && s.selected?.id === watchedId) {
+          // Đang lọc "Chờ chuyển" mà lệnh biến khỏi danh sách → đã chuyển sang PAID.
+          finishAsPaid(s.selected, null);
+        }
+      } catch {
+        // Lỗi mạng tạm thời: bỏ qua, lần hỏi sau thử lại.
+      } finally {
+        s.inFlight = false;
+      }
+    };
+    const timer = window.setInterval(tick, BANK_CONFIRM_POLL_MS);
+    return () => {
+      stopped = true;
+      window.clearInterval(timer);
+    };
+  }, [watchedId, limit, finishAsPaid]);
+
   const handleOpenPayModal = (record: DisbursementItem) => {
     setSelectedItem(record);
     setReceiptUrl(null);
@@ -277,6 +350,13 @@ export default function AdminDisbursementsPage() {
       if (err?.errorFields) return;
       // Interceptor đã đổi data.message thành câu tiếng Việt → rẽ nhánh theo mã gốc (rawCode).
       const code = getApiErrorCode(err);
+      // Lệnh đã được xác nhận trước khi admin bấm tay (thường là ngân hàng tự xác nhận) → tiền đã đi đúng,
+      // coi như thành công rồi tải lại; cột Trạng thái sẽ cho biết ai xác nhận.
+      if (code === 'DISBURSEMENT_ALREADY_PAID') {
+        finishAsPaid(selectedItem, null);
+        await fetchDisbursements(page, statusFilter);
+        return;
+      }
       const friendly =
         (code && MARK_PAID_ERRORS[code]) ||
         err?.response?.data?.message ||
@@ -430,7 +510,7 @@ export default function AdminDisbursementsPage() {
               color={record.isEligible ? 'purple' : 'default'}
               className="!mt-1 !rounded-md text-[10px]"
             >
-              {record.isEligible ? 'Đủ điều kiện chi' : 'Đang chờ 3 ngày'}
+              {record.isEligible ? 'Đủ điều kiện chi' : 'Đang chờ khiếu nại'}
             </Tag>
           )}
         </div>
@@ -499,14 +579,12 @@ export default function AdminDisbursementsPage() {
           );
         }
 
-        // Chưa đủ 3 ngày chờ khiếu nại: hiện số ngày còn lại thay cho nút bị khoá (nút tím khoá rất khó đọc).
+        // Chưa hết thời gian chờ khiếu nại (BE đặt, mặc định 3 ngày): hiện thời gian còn lại thay cho nút bị khoá.
         if (!record.isEligible) {
-          const hoursLeft = Math.max(1, dayjs(record.eligibleAt).diff(dayjs(), 'hour'));
-          const remaining = hoursLeft < 24 ? `${hoursLeft} giờ` : `${Math.ceil(hoursLeft / 24)} ngày`;
           return (
-            <Tooltip title={`Chưa hết 3 ngày chờ khiếu nại · đủ điều kiện lúc ${dayjs(record.eligibleAt).format('DD/MM/YYYY HH:mm')}`}>
+            <Tooltip title={`Chưa hết thời gian chờ khiếu nại · đủ điều kiện lúc ${dayjs(record.eligibleAt).format('DD/MM/YYYY HH:mm')}`}>
               <Tag icon={<ClockCircleOutlined />} className="!rounded-lg !m-0 !text-xs !bg-[#F3F2F7] !border-[#E2DFEC] !text-[#4B4764]">
-                Còn {remaining}
+                Còn {remainingLabel(record.eligibleAt)}
               </Tag>
             </Tooltip>
           );
@@ -558,7 +636,8 @@ export default function AdminDisbursementsPage() {
                 Quản lý giải ngân (Payout)
               </h1>
               <p className="text-xs text-[#6E6A8A] mt-1">
-                Lệnh chi khi đơn hoàn tất: tiền cho khách chi ngay, tiền cho nhà vườn chi sau 3 ngày chờ khiếu nại.
+                Lệnh chi khi đơn hoàn tất: tiền cho khách chi ngay, tiền cho nhà vườn chi sau thời gian chờ khiếu nại
+                (xem cột Ngày đủ điều kiện).
                 Tiền chuyển dư và tiền chưa khớp được hoàn cũng hiện ở đây, chi ngay.
               </p>
             </div>
@@ -719,6 +798,12 @@ export default function AdminDisbursementsPage() {
             {selectedItem.transferContent && (
               <div className="px-3 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-[11px] text-emerald-800 leading-relaxed">
                 Giữ nguyên nội dung <b>{selectedItem.transferContent}</b> khi chuyển khoản — ngân hàng (SePay) sẽ tự động xác nhận <b>Đã chuyển</b> mà không cần nhập mã giao dịch tay.
+                {watchedId && (
+                  <div className="flex items-center gap-2 mt-1.5 font-semibold" role="status" aria-live="polite">
+                    <Spin size="small" />
+                    Đang chờ ngân hàng xác nhận… Trang tự cập nhật, không cần tải lại.
+                  </div>
+                )}
               </div>
             )}
 
@@ -786,7 +871,8 @@ export default function AdminDisbursementsPage() {
                       className="w-56 max-w-full rounded-lg border border-gray-100"
                     />
                     <div className="text-[11px] text-[#6E6A8A]">
-                      Đã điền sẵn số tài khoản, số tiền và nội dung chuyển khoản. Sau khi chuyển xong, nhập mã giao dịch bên dưới.
+                      Đã điền sẵn số tài khoản, số tiền và nội dung chuyển khoản. Chuyển xong, ngân hàng tự xác nhận trong
+                      khoảng 15 giây; chỉ nhập mã giao dịch bên dưới nếu chờ lâu mà không thấy.
                     </div>
                   </div>
                 </div>
@@ -794,6 +880,10 @@ export default function AdminDisbursementsPage() {
             })()}
 
             <Form form={form} layout="vertical">
+              <div className="text-xs text-[#6E6A8A] -mt-1 mb-3">
+                <b className="text-[#1E1B2E]">Xác nhận tay (dự phòng)</b> — chỉ dùng khi đã chuyển mà ngân hàng chưa tự
+                xác nhận, hoặc đã chuyển không theo nội dung ở trên.
+              </div>
               <Form.Item
                 name="transferCode"
                 label="Mã giao dịch chuyển khoản ngân hàng"
