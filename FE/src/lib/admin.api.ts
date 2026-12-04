@@ -442,6 +442,15 @@ export interface DisputeHandoverView {
   }[];
 }
 
+// Khối "khách lấy cây về sớm" BE trả trong chi tiết tranh chấp (disputes.service getDetail).
+export interface DisputeEarlyReturn {
+  serviceEndAt: string;
+  usedDays: number;
+  durationDays: number;
+  usedAmount: string;
+  refundPerPlant: string;
+}
+
 export interface AdminDisputeDetail {
   id: string;
   orderId: string;
@@ -484,6 +493,10 @@ export interface AdminDisputeDetail {
     pickupFee: string | null;
     careStartedAt: string | null;
     careDueAt: string | null;
+    // null = đơn thường (mỗi cây lỗi hoàn trọn basePrice). Có giá trị = khách lấy cây về sớm: mỗi cây lỗi
+    // chỉ hoàn refundPerPlant (phần công ĐÃ DÙNG); mọi cây đang chăm đều lỗi → hoàn trọn usedAmount.
+    // Phần công chưa dùng hệ thống tự hoàn riêng lúc chia tiền, không nằm trong tranh chấp.
+    earlyReturn?: DisputeEarlyReturn | null;
   };
   customer: { id: string; fullName: string | null; lostDisputeCount: number };
   provider: { id: string; displayName: string | null };
