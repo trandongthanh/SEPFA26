@@ -100,9 +100,6 @@ export class ServiceOrder extends BaseEntity {
   @Column({ type: 'bigint', name: 'final_total', nullable: true })
   finalTotal!: string | null;
 
-  @Column({ type: 'timestamptz', name: 'final_locked_at', nullable: true })
-  finalLockedAt!: Date | null;
-
   @Column({ type: 'timestamptz', name: 'care_started_at', nullable: true })
   careStartedAt!: Date | null;
 

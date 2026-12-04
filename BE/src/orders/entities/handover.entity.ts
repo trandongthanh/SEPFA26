@@ -70,9 +70,6 @@ export class Handover extends BaseEntity {
   @Column({ type: 'timestamptz', name: 'confirmed_at', nullable: true })
   confirmedAt!: Date | null;
 
-  @Column({ type: 'timestamptz', name: 'locked_at', nullable: true })
-  lockedAt!: Date | null;
-
   // Lý do huỷ phiên: vườn huỷ phiên trả cây (khách vắng nhà, hẹn lại), khách không giao cây,
   // vườn không nộp tiền bảo đảm.
   @Column({ type: 'text', nullable: true })
