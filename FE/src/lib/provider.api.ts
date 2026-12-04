@@ -554,6 +554,14 @@ export const providerApi = {
   },
 
   // Huỷ phiên trả để hẹn lại (POST /api/v1/orders/:orderId/return/cancel)
+  // Đơn Admin chốt "khách bỏ cây": vườn ghi khách đã tới lấy cây (409 NOT_ABANDONED | ALREADY_COLLECTED).
+  markPlantsCollected: async (orderId: string) => {
+    const res = await api.post<{ orderId: string; plantsCollectedAt: string }>(
+      `/api/v1/orders/${orderId}/plants-collected`,
+    );
+    return res.data;
+  },
+
   // reasonCode bỏ trống = OTHER (hẹn lại). CUSTOMER_ABSENT: bắt buộc 1–5 ảnh, ít nhất 1 ảnh cách nhà khách ≤ 500 m.
   cancelReturn: async (orderId: string, payload: CancelReturnPayload) => {
     const res = await api.post(`/api/v1/orders/${orderId}/return/cancel`, payload);

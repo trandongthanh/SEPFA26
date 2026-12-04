@@ -45,6 +45,11 @@ import OrderDeadline from '../../components/OrderDeadline';
 import CancelledOrderInfo from '../../components/CancelledOrderInfo';
 import ReturnCancelModal from '../../components/ReturnCancelModal';
 import ReturnSchedulePanel, { returnStartBlockedReason } from '../../components/ReturnSchedulePanel';
+import EarlyReturnInfo from '../../components/EarlyReturnInfo';
+import AbandonedOrderInfo from '../../components/AbandonedOrderInfo';
+
+// Khách đã bấm lấy cây về sớm / vườn đã báo khách vắng → BE chặn đề xuất add-on (409 ADDON_BLOCKED_RETURNING).
+const isAddonBlocked = (o: any) => !!o?.serviceEndAt || (o?.customerAbsentCount ?? 0) > 0;
 import OrderCancelModal, { PROVIDER_CANCELLABLE_STATUSES } from '../../components/OrderCancelModal';
 import RefundAddonModal from '../../components/RefundAddonModal';
 import PaymentClaimsModal from '../../components/PaymentClaimsModal';
@@ -912,13 +917,15 @@ export default function ProviderOrderDetailPage() {
 
               {order.status === 'IN_CARE' && (
                 <>
-                  <Button
-                    icon={<AppstoreAddOutlined />}
-                    onClick={handleOpenAddonModal}
-                    className="!h-9 !px-4 !rounded-xl !bg-[#F5F3FF] !border !border-[#DDD6FE] !text-[#6027D2] hover:!bg-[#EDE9FE] font-semibold text-xs"
-                  >
-                    + Đề xuất dịch vụ thêm
-                  </Button>
+                  {!isAddonBlocked(order) && (
+                    <Button
+                      icon={<AppstoreAddOutlined />}
+                      onClick={handleOpenAddonModal}
+                      className="!h-9 !px-4 !rounded-xl !bg-[#F5F3FF] !border !border-[#DDD6FE] !text-[#6027D2] hover:!bg-[#EDE9FE] font-semibold text-xs"
+                    >
+                      + Đề xuất dịch vụ thêm
+                    </Button>
+                  )}
                   <Button
                     icon={<FormOutlined />}
                     onClick={() => router.push(`/provider/reports?orderId=${order.id}`)}
@@ -1006,6 +1013,12 @@ export default function ProviderOrderDetailPage() {
 
           {/* Chặng trả cây: hạn chốt biên bản 24 giờ, khách vắng, chờ Admin xét (BE returnSchedule) */}
           <ReturnSchedulePanel order={order} />
+
+          {/* Khách lấy cây về sớm: số ngày đã chăm, tiền công vườn được tính (BE earlyReturn) */}
+          <EarlyReturnInfo order={order} />
+
+          {/* Admin chốt khách bỏ cây: vườn giữ cây 14 ngày, bấm khi khách tới lấy (BE abandonment) */}
+          <AbandonedOrderInfo order={order} onChanged={() => loadData(true)} />
 
           {/* Đơn đã huỷ: lý do, ai huỷ, có tính lỗi cho vườn không, tiền đi đâu — tự ẩn với trạng thái khác */}
           <CancelledOrderInfo order={order} />
@@ -1105,6 +1118,10 @@ export default function ProviderOrderDetailPage() {
                     <CopyOutlined />
                   </button>
                   {getStatusBadge(order.status, order.handoverStatus)}
+                  {order.serviceEndAt && !order.abandonment && (
+                    <Tag color="purple" className="!rounded-md">Khách lấy cây về sớm</Tag>
+                  )}
+                  {order.abandonment && <Tag color="error" className="!rounded-md">Khách bỏ cây</Tag>}
                 </div>
                 <p className="text-xs text-[#8B86A4] mt-1">
                   Khởi tạo lúc: {order.createdAt ? new Date(order.createdAt).toLocaleString('vi-VN') : '--'}
@@ -1394,7 +1411,7 @@ export default function ProviderOrderDetailPage() {
                 </Button>
               )}
 
-              {order.status === 'IN_CARE' && (
+              {order.status === 'IN_CARE' && !isAddonBlocked(order) && (
                 <Button
                   type="primary"
                   icon={<AppstoreAddOutlined />}
@@ -1403,6 +1420,13 @@ export default function ProviderOrderDetailPage() {
                 >
                   + Đề xuất dịch vụ thêm
                 </Button>
+              )}
+              {order.status === 'IN_CARE' && isAddonBlocked(order) && (
+                <span className="text-xs text-[#6E6A8A] max-w-xs">
+                  {order.serviceEndAt
+                    ? 'Khách đã bấm lấy cây về sớm, không đề xuất thêm dịch vụ được nữa.'
+                    : 'Vườn đã báo khách vắng, không đề xuất thêm dịch vụ được nữa.'}
+                </span>
               )}
             </div>
 
