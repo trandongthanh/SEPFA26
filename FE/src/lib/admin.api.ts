@@ -299,6 +299,10 @@ export interface DisbursementItem {
   } | null;
   // Ảnh VietQR để admin quét chuyển khoản (chỉ có khi PENDING và có bankBin).
   qrImageUrl?: string | null;
+  // Mã lệnh chi riêng (GIAINGAN + 8 hex) và nội dung CK chuẩn để webhook SePay tiền ra tự xác nhận.
+  payoutCode?: string | null;
+  transferContent?: string | null;
+  paidSource?: 'BANK' | 'ADMIN' | null;
   transferCode: string | null;
   paidAt: string | null;
   note: string | null;
