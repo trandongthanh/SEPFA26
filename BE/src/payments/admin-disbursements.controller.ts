@@ -48,7 +48,7 @@ export class AdminDisbursementsController {
     summary:
       'Admin xem danh sách lệnh chi (tiền phải chuyển cho vườn hoặc hoàn cho khách, xem field recipient), lệnh tới hạn sớm nhất lên đầu',
     description:
-      'Mỗi lệnh có qrImageUrl: ảnh VietQR (số tiền + nội dung "<mã đơn> <NHÃN>" hoặc "LANCARE <NHÃN>") để admin quét chuyển khoản. Null khi: lệnh đã PAID; chưa tới hạn chi (isEligible = false); chưa có tài khoản nhận; tài khoản thiếu bankBin (lệnh đã chụp tài khoản thì chỉ dùng BIN trong bản chụp, không lấy BIN từ hồ sơ); BIN không thuộc GET /banks hoặc số tài khoản có ký tự ngoài chữ-số (dữ liệu cũ) — khi đó admin chuyển tay theo field bank.',
+      'Mỗi lệnh có payoutCode (mã riêng GIAINGAN + 8 hex), transferContent (nội dung chuyển khoản "<payoutCode> <NHÃN>"; lệnh cũ chưa có mã: "<mã đơn> <NHÃN>" hoặc "LANCARE <NHÃN>"), paidSource (BANK = ngân hàng tự xác nhận qua webhook SePay tiền ra, ADMIN = bấm tay, null = chưa chuyển) và qrImageUrl: ảnh VietQR (số tiền + transferContent) để admin quét chuyển khoản. Quét QR xong khoảng 15 giây SePay báo tiền ra, lệnh tự chuyển PAID — FE hỏi lại danh sách mỗi 3 giây khi đang mở QR. Null khi: lệnh đã PAID; chưa tới hạn chi (isEligible = false); chưa có tài khoản nhận; tài khoản thiếu bankBin (lệnh đã chụp tài khoản thì chỉ dùng BIN trong bản chụp, không lấy BIN từ hồ sơ); BIN không thuộc GET /banks hoặc số tài khoản có ký tự ngoài chữ-số (dữ liệu cũ) — khi đó admin chuyển tay theo field bank.',
   })
   @ApiResponse({
     status: 400,
@@ -102,9 +102,9 @@ export class AdminDisbursementsController {
   @HttpCode(200)
   @ApiOperation({
     summary:
-      'Admin xác nhận đã chuyển khoản cho vườn hoặc cho khách (bấm "Đã chuyển")',
+      'Admin xác nhận tay đã chuyển khoản (dự phòng khi ngân hàng chưa tự xác nhận)',
     description:
-      'Trả lệnh chi cùng hình dạng với danh sách; lệnh đã PAID nên qrImageUrl = null.',
+      'Trả lệnh chi cùng hình dạng với danh sách (paidSource = ADMIN); lệnh đã PAID nên qrImageUrl = null. Ngân hàng đã tự xác nhận trước đó thì trả 409 DISBURSEMENT_ALREADY_PAID — FE coi như thành công và tải lại.',
   })
   @ApiResponse({
     status: 400,
@@ -116,7 +116,7 @@ export class AdminDisbursementsController {
   @ApiResponse({
     status: 409,
     description:
-      'DISBURSEMENT_NOT_ELIGIBLE (chưa tới ngày được chi: lệnh của vườn chờ 3 ngày đối soát)',
+      'DISBURSEMENT_NOT_ELIGIBLE (chưa tới ngày được chi: lệnh của vườn chờ đối soát, mặc định 3 ngày — env DISBURSE_HOLD_MINUTES)',
   })
   @ApiResponse({
     status: 409,

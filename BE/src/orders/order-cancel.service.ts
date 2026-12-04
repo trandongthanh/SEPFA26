@@ -5,6 +5,7 @@ import {
   NotFoundException,
   Optional,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, EntityManager, In, Repository } from 'typeorm';
 import { CustomerProfile } from '../customers/entities/customer-profile.entity';
@@ -14,6 +15,7 @@ import {
   computeCancelRefund,
   refundCancelledOrder,
 } from '../payments/cancel-order-refund';
+import { disburseHoldMs } from '../payments/settle-order';
 import { PaymentComponent } from '../payments/entities/payment-component.entity';
 import { ProviderProfile } from '../providers/entities/provider-profile.entity';
 import { closeAddonsForCancel } from './addon-expiry';
@@ -95,6 +97,7 @@ export class OrderCancelService {
     private readonly providerRepo: Repository<ProviderProfile>,
     private readonly dataSource: DataSource,
     private readonly orderState: OrderStateService,
+    private readonly config: ConfigService,
     @Optional() private readonly notifications?: NotificationsService,
   ) {}
 
@@ -105,7 +108,7 @@ export class OrderCancelService {
    *   khách, đơn đã thanh toán          → trước giờ hẹn 3 giờ: 100% · 3 giờ cuối tới hết ân hạn 30 phút:
    *                                       vườn giữ phí lấy cây · sau ân hạn (vườn không tới): 100%, vườn +1 lần huỷ;
    *   vườn, đơn đã nhận (chờ ký / chờ trả / đã thanh toán) → khách nhận lại 100% nếu đã trả, vườn +1 lần huỷ.
-   * Đơn mẫu 484.000: 100% = 484.000; vườn giữ phí lấy cây = khách 424.000, vườn 60.000 (chờ 3 ngày).
+   * Đơn mẫu 484.000: 100% = 484.000; vườn giữ phí lấy cây = khách 424.000, vườn 60.000 (chờ đối soát).
    * Vườn vừa mở phiên cùng lúc → hai bên xếp hàng trên khoá dòng đơn, bên sau nhận 409.
    * Đơn đã QUÁ HẠN CHỜ mà bộ quét chưa kịp đóng (chờ ký / chờ thanh toán; với khách thêm chờ vườn trả lời)
    * → đóng ngay đúng như bộ quét: EXPIRED, hoặc CANCELLED do SYSTEM với SIGN_TIMEOUT / PAYMENT_TIMEOUT,
@@ -299,6 +302,7 @@ export class OrderCancelService {
         manager,
         locked,
         options.now,
+        disburseHoldMs(this.config),
         options.refund,
         CANCEL_LABELS[options.code],
       );

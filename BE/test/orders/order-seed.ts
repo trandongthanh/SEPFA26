@@ -203,6 +203,36 @@ export class OrderSeed {
       });
   }
 
+  /**
+   * Gửi webhook SePay TIỀN RA (admin vừa chuyển từ tài khoản nền tảng). Nội dung mặc định theo đúng kiểu MB
+   * gửi về ở chiều ra (thử thật 04/12): "<nội dung admin> - Ma giao dich/ Trace 577093".
+   */
+  webhookOut(
+    content: string,
+    amount: string | number,
+    opts: { id?: number; referenceCode?: string; accountNumber?: string } = {},
+  ) {
+    const config = this.ctx.app.get(ConfigService);
+    const id = opts.id ?? ++this.webhookSeq;
+    return request(this.http)
+      .post(`${API}/webhooks/sepay`)
+      .set('Authorization', `Apikey ${config.get<string>('SEPAY_WEBHOOK_KEY')}`)
+      .send({
+        id,
+        gateway: 'MBBank',
+        transactionDate: '2026-12-04 14:55:00',
+        accountNumber:
+          opts.accountNumber ?? config.get<string>('BANK_ACCOUNT_NUMBER'),
+        code: null,
+        content: `${content} - Ma giao dich/ Trace 577093`,
+        transferType: 'out',
+        transferAmount: Number(amount),
+        accumulated: 0,
+        subAccount: null,
+        referenceCode: opts.referenceCode ?? `FT${id}`,
+      });
+  }
+
   /** Khoản tiền bảo đảm đang chờ vườn nộp của đơn (sinh lúc khách đồng ý biên bản nhận cây). */
   async pendingSecurityDeposit(orderId: string) {
     const [deposit] = (await this.ctx.dataSource.query(

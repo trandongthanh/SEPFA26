@@ -14,12 +14,11 @@ import {
   type BankInfo,
 } from '../common/bank-info';
 import { isKnownBankBin } from '../common/banks';
-import { CustomerProfile } from '../customers/entities/customer-profile.entity';
 import { formatVnd } from '../notifications/notification.constants';
 import { NotificationsService } from '../notifications/notifications.service';
-import { ProviderProfile } from '../providers/entities/provider-profile.entity';
 import { MarkDisbursementPaidDto } from './dto/mark-disbursement-paid.dto';
 import { QueryDisbursementDto } from './dto/query-disbursement.dto';
+import { snapshotBankIfMissing } from './bank-payout';
 import { Disbursement } from './entities/disbursement.entity';
 
 // Nhãn nội dung chuyển khoản theo loại lệnh chi — không dấu, viết hoa (app ngân hàng hay cắt dấu).
@@ -34,12 +33,30 @@ export const DISBURSEMENT_QR_LABELS: Record<Disbursement['type'], string> = {
   DECLARED_FORFEIT: 'BAO DAM KHAI GIA',
 };
 
-/** Nội dung chuyển khoản: "<mã đơn> <NHÃN>"; lệnh không gắn đơn thì "LANCARE <NHÃN>". */
+/**
+ * Nội dung chuyển khoản CŨ: "<mã đơn> <NHÃN>"; lệnh không gắn đơn thì "LANCARE <NHÃN>".
+ * Chỉ còn dùng cho lệnh tạo trước khi có `payout_code` (không tự khớp được, admin bấm tay).
+ */
 export function disbursementAddInfo(
   type: Disbursement['type'],
   orderCode: string | null,
 ): string {
   return `${orderCode ?? 'LANCARE'} ${DISBURSEMENT_QR_LABELS[type]}`;
+}
+
+/**
+ * Nội dung chuyển khoản admin dùng (in vào QR, trả cho FE để chép khi phải gõ tay):
+ * có mã lệnh → "<payoutCode> <NHÃN>" (mã ĐẦU chuỗi: ngân hàng có cắt đuôi vẫn khớp được webhook tiền ra);
+ * lệnh cũ chưa có mã → nội dung cũ.
+ */
+export function disbursementTransferContent(
+  type: Disbursement['type'],
+  payoutCode: string | null,
+  orderCode: string | null,
+): string {
+  return payoutCode
+    ? `${payoutCode} ${DISBURSEMENT_QR_LABELS[type]}`
+    : disbursementAddInfo(type, orderCode);
 }
 
 /**
@@ -57,6 +74,7 @@ export function disbursementQrUrl(input: {
   type: Disbursement['type'];
   amount: string;
   orderCode: string | null;
+  payoutCode: string | null;
   bank: BankInfo | null;
 }): string | null {
   const { bank } = input;
@@ -74,7 +92,11 @@ export function disbursementQrUrl(input: {
     bin,
     account: bank.bankAccount,
     amount: input.amount,
-    addInfo: disbursementAddInfo(input.type, input.orderCode),
+    addInfo: disbursementTransferContent(
+      input.type,
+      input.payoutCode,
+      input.orderCode,
+    ),
     accountName: bank.bankHolder,
   });
 }
@@ -142,41 +164,20 @@ export class DisbursementsService {
         throw new ConflictException('DISBURSEMENT_ALREADY_PAID');
       }
       const now = new Date();
-      // Chưa tới ngày được chi (lệnh của vườn chờ 3 ngày đối soát) thì chưa được bấm.
+      // Chưa tới ngày được chi (lệnh của vườn chờ đối soát, env DISBURSE_HOLD_MINUTES) thì chưa được bấm.
       if (disbursement.eligibleAt.getTime() > now.getTime()) {
         throw new ConflictException('DISBURSEMENT_NOT_ELIGIBLE');
       }
 
-      if (!pickBank(disbursement)) {
-        // Lúc tạo lệnh người nhận chưa khai ngân hàng → chụp bù từ hồ sơ hiện tại của ĐÚNG người
-        // nhận. Lệnh của khách không bao giờ lấy tài khoản vườn (và ngược lại): lấy nhầm là tiền
-        // hoàn của khách chạy vào tài khoản vườn.
-        if (disbursement.customerId) {
-          const customer = await manager.findOne(CustomerProfile, {
-            where: { id: disbursement.customerId },
-          });
-          const bank = customer ? pickBank(customer) : null;
-          if (!bank) {
-            throw new ConflictException('DISBURSEMENT_BANK_INFO_MISSING');
-          }
-          Object.assign(disbursement, bank);
-        } else if (disbursement.providerId) {
-          const provider = await manager.findOne(ProviderProfile, {
-            where: { id: disbursement.providerId },
-          });
-          const bank = provider ? pickBank(provider) : null;
-          if (!bank) {
-            throw new ConflictException('PROVIDER_BANK_INFO_MISSING');
-          }
-          Object.assign(disbursement, bank);
-        } else {
-          // Lệnh không gắn người nhận (UNMATCHED_REFUND, admin nhập TK đích) mà thiếu tài khoản — không đoán hộ.
-          // Trước đây nhánh này lấy vườn theo id undefined → có thể chụp nhầm tài khoản người khác.
-          throw new ConflictException('DISBURSEMENT_BANK_INFO_MISSING');
-        }
+      // Lúc tạo lệnh người nhận chưa khai ngân hàng → chụp bù từ hồ sơ hiện tại của ĐÚNG người nhận
+      // (bank-payout.ts). Vẫn thiếu thì không cho bấm — mã lỗi theo người nhận.
+      const missing = await snapshotBankIfMissing(manager, disbursement);
+      if (missing) {
+        throw new ConflictException(missing);
       }
 
       disbursement.status = 'PAID';
+      disbursement.paidSource = 'ADMIN';
       disbursement.paidAt = now;
       disbursement.paidByAccountId = adminAccountId;
       disbursement.transferCode = dto.transferCode;
@@ -187,6 +188,15 @@ export class DisbursementsService {
       await manager.save(disbursement);
     });
 
+    return this.notifyPaid(disbursementId);
+  }
+
+  /**
+   * Báo người nhận lệnh vừa chuyển và trả lệnh theo hình dạng danh sách. Gọi SAU commit — từ nút
+   * "Đã chuyển" của admin hoặc từ webhook SePay tiền ra (paid_source = BANK). Lệnh không gắn khách / vườn
+   * (UNMATCHED_REFUND admin nhập TK đích) thì không có ai để báo.
+   */
+  async notifyPaid(disbursementId: string) {
     const saved = await this.disbursementRepo.findOneOrFail({
       where: { id: disbursementId },
       relations: {
@@ -199,9 +209,10 @@ export class DisbursementsService {
       saved.customer?.accountId ?? saved.provider?.accountId;
     if (recipientAccountId) {
       const orderCode = saved.serviceOrder?.orderCode ?? null;
+      const who = saved.paidSource === 'BANK' ? 'Nền tảng' : 'Quản trị viên';
       const body = orderCode
-        ? `Quản trị viên đã chuyển khoản ${formatVnd(saved.amount)}đ cho đơn ${orderCode} (mã GD: ${saved.transferCode}).`
-        : `Quản trị viên đã chuyển khoản ${formatVnd(saved.amount)}đ (mã GD: ${saved.transferCode}).`;
+        ? `${who} đã chuyển khoản ${formatVnd(saved.amount)}đ cho đơn ${orderCode} (mã GD: ${saved.transferCode}).`
+        : `${who} đã chuyển khoản ${formatVnd(saved.amount)}đ (mã GD: ${saved.transferCode}).`;
       await this.notifications?.sendSafe({
         accountId: recipientAccountId,
         type: 'DISBURSEMENT_PAID',
@@ -225,9 +236,12 @@ export class DisbursementsService {
   private toView(row: Disbursement, now: Date) {
     const toCustomer = row.customerId !== null;
     const toProvider = row.providerId !== null;
-    // Hồ sơ hiện tại của người nhận — gợi ý tài khoản khi lệnh chi chưa có bản chụp.
+    // Hồ sơ hiện tại của người nhận — gợi ý tài khoản khi lệnh chi PENDING chưa có bản chụp. Lệnh đã PAID
+    // chỉ hiện bản chụp (ngân hàng xác nhận được cả lệnh thiếu TK): lấy hồ sơ sửa về sau là sai chứng từ.
     const profile = toCustomer ? row.customer : row.provider;
-    const bank = pickBank(row) ?? (profile ? pickBank(profile) : null);
+    const bank =
+      pickBank(row) ??
+      (row.status === 'PENDING' && profile ? pickBank(profile) : null);
     const orderCode = row.serviceOrder?.orderCode ?? null;
     const isEligible = row.eligibleAt.getTime() <= now.getTime();
     return {
@@ -252,6 +266,14 @@ export class DisbursementsService {
       providerName: row.provider?.displayName ?? null,
       type: row.type,
       amount: row.amount,
+      // Mã riêng của lệnh (đầu nội dung CK) — null với lệnh cũ (chỉ xác nhận tay được).
+      payoutCode: row.payoutCode,
+      // Nội dung chuyển khoản đúng như trong QR — admin phải chuyển tay thì chép đúng chuỗi này.
+      transferContent: disbursementTransferContent(
+        row.type,
+        row.payoutCode,
+        orderCode,
+      ),
       eligibleAt: row.eligibleAt,
       isEligible,
       status: row.status,
@@ -264,8 +286,11 @@ export class DisbursementsService {
         type: row.type,
         amount: row.amount,
         orderCode,
+        payoutCode: row.payoutCode,
         bank,
       }),
+      // BANK = ngân hàng xác nhận qua webhook tiền ra; ADMIN = bấm tay; null khi chưa chuyển.
+      paidSource: row.paidSource,
       transferCode: row.transferCode,
       paidAt: row.paidAt,
       note: row.note,

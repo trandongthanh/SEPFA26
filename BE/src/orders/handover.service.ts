@@ -7,6 +7,7 @@ import {
   NotFoundException,
   Optional,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { createHash } from 'crypto';
 import { DataSource, EntityManager, In, Repository } from 'typeorm';
@@ -16,7 +17,7 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { refundCancelledOrder } from '../payments/cancel-order-refund';
 import { loadCustomerSettlement } from '../payments/customer-settlement';
 import { SecurityDeposit } from '../payments/entities/security-deposit.entity';
-import { settleOrder } from '../payments/settle-order';
+import { disburseHoldMs, settleOrder } from '../payments/settle-order';
 import { agreedServiceTotal } from '../payments/settlement';
 import { ProviderProfile } from '../providers/entities/provider-profile.entity';
 import {
@@ -85,6 +86,7 @@ export class HandoverService {
     private readonly dataSource: DataSource,
     private readonly orderState: OrderStateService,
     private readonly orderCancel: OrderCancelService,
+    private readonly config: ConfigService,
     @Optional() private readonly notifications?: NotificationsService,
   ) {}
 
@@ -509,6 +511,7 @@ export class HandoverService {
         manager,
         locked,
         now,
+        disburseHoldMs(this.config),
         'KEEP_PICKUP_FEE',
         CANCEL_LABELS.CUSTOMER_DECLINED,
       );
@@ -704,6 +707,7 @@ export class HandoverService {
       manager,
       locked,
       now,
+      disburseHoldMs(this.config),
       'FULL',
       CANCEL_LABELS.DEPOSIT_UNPAID,
     );
@@ -947,7 +951,12 @@ export class HandoverService {
         handover.id,
         'CONFIRMED',
       );
-      await settleOrder(manager, locked, completedAt);
+      await settleOrder(
+        manager,
+        locked,
+        completedAt,
+        disburseHoldMs(this.config),
+      );
       // Route của KHÁCH → chỉ trả phần khách được thấy (cùng hình dạng `settlement` trong chi tiết đơn);
       // phí 12%, phí nền tảng, số vườn nhận không trả ở đây.
       const settlement = await loadCustomerSettlement(manager, locked.id);

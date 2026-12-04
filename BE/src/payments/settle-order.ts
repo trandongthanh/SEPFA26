@@ -1,4 +1,5 @@
 import { InternalServerErrorException } from '@nestjs/common';
+import type { ConfigService } from '@nestjs/config';
 import { EntityManager } from 'typeorm';
 import { CustomerProfile } from '../customers/entities/customer-profile.entity';
 import { ServiceOrder } from '../orders/entities/service-order.entity';
@@ -8,13 +9,24 @@ import { type EscrowBook, EscrowLedger } from './entities/escrow-ledger.entity';
 import { PaymentComponent } from './entities/payment-component.entity';
 import { escrowBalance } from './escrow-balance';
 import { returnOverpay } from './overpay';
+import { newPayoutCode } from './payout-code';
 import { computeDisputeSettlement } from './settlement';
 
-// Lệnh chi cho vườn chờ 3 ngày để admin đối soát sổ với tài khoản ngân hàng trước khi chuyển.
+// Lệnh chi cho vườn chờ một khoảng để admin đối soát sổ với tài khoản ngân hàng trước khi chuyển
+// (env DISBURSE_HOLD_MINUTES, mặc định 4320 phút = 3 ngày; máy demo đặt vài phút hoặc 0).
 // KHÔNG phải cửa sổ khiếu nại: khách chỉ khiếu nại được trong 48 giờ sau khi vườn chốt trả cây,
 // tức là TRƯỚC khi đơn COMPLETED — tới đây thì không ai mở tranh chấp được nữa.
-export const DISBURSE_HOLD_DAYS = 3;
-const DAY_MS = 24 * 60 * 60 * 1000;
+// Lệnh cho khách luôn chi được ngay, không dùng khoảng chờ này.
+export const DEFAULT_DISBURSE_HOLD_MINUTES = 4320;
+const MINUTE_MS = 60 * 1000;
+
+/** Khoảng chờ (ms) đọc từ env. Dùng `??` để giá trị 0 (máy demo chi ngay) không bị đổi thành mặc định. */
+export function disburseHoldMs(config: ConfigService): number {
+  const minutes =
+    config.get<number>('DISBURSE_HOLD_MINUTES') ??
+    DEFAULT_DISBURSE_HOLD_MINUTES;
+  return Number(minutes) * MINUTE_MS;
+}
 
 export interface SettleOrderOptions {
   // R — tiền công hoàn cho khách (thoả thuận / admin phân xử). Mặc định 0.
@@ -33,17 +45,17 @@ export interface SettleOrderOptions {
  * Công thức ở `computeDisputeSettlement` (settlement.ts); đơn bình thường là R = 0, C = 0.
  *
  * Đơn mẫu 2 cây × 200.000, phí lấy cây 60.000: sổ 484.000 → PLATFORM_FEE −72.000,
- * PAYOUT −412.000 → 0; hoá đơn RELEASED; 1 lệnh chi PAYOUT 412.000 sau 3 ngày.
+ * PAYOUT −412.000 → 0; hoá đơn RELEASED; 1 lệnh chi PAYOUT 412.000 chờ đối soát (`holdMs`).
  * Có add-on 100.000 đã làm xong: sổ 590.000 → PLATFORM_FEE −90.000, PAYOUT −500.000 → 0.
  * 1 cây bị từ chối lúc nhận: REFUND −212.000 (200.000 + 6%), PLATFORM_FEE −36.000,
  * PAYOUT −236.000 → 0; thêm 1 lệnh chi REFUND 212.000 cho khách, chi được ngay.
  * Sổ bảo đảm (đơn có tiền bảo đảm 3.400.000): không tranh chấp → SECURITY_RETURN −3.400.000 → 0,
- * 1 lệnh chi SECURITY_RETURN cho vườn sau 3 ngày. Có đền C = 3.000.000 → COMPENSATION −3.000.000,
+ * 1 lệnh chi SECURITY_RETURN cho vườn chờ đối soát. Có đền C = 3.000.000 → COMPENSATION −3.000.000,
  * SECURITY_RETURN −400.000 → 0; lệnh chi COMPENSATION cho khách chi được ngay.
  * Đơn cũ không có tiền bảo đảm: số dư sổ bảo đảm = 0 → không ghi dòng nào ở sổ đó, chia như trước.
  * Sổ bảo đảm khai giá (đơn mẫu khách nộp 300.000 cho cây A): bình thường DECLARED_RETURN −300.000 → 0,
  * lệnh chi DECLARED_RETURN cho khách chi được ngay. Admin phán cây A vườn không lỗi (declaredForfeit
- * 300.000) → DECLARED_FORFEIT −300.000 → 0, lệnh chi DECLARED_FORFEIT cho vườn sau 3 ngày.
+ * 300.000) → DECLARED_FORFEIT −300.000 → 0, lệnh chi DECLARED_FORFEIT cho vườn chờ đối soát.
  * Sổ không khớp tiền để chia → 500 ESCROW_BALANCE_INSUFFICIENT, cả transaction huỷ.
  * Cố ý KHÔNG trả về số nào: nơi gọi là route của khách, phần của vườn (phí 12%, số vườn nhận)
  * không được lọt vào response — màn hình đọc qua customer-settlement.ts / chi tiết đơn.
@@ -52,6 +64,8 @@ export async function settleOrder(
   manager: EntityManager,
   order: ServiceOrder,
   now: Date,
+  // Khoảng chờ đối soát của lệnh chi cho vườn — nơi gọi lấy từ `disburseHoldMs(config)`.
+  holdMs: number,
   opts: SettleOrderOptions = {},
 ): Promise<void> {
   // Mọi dòng hoá đơn khách đã trả. Add-on lúc này đều đã làm xong: còn add-on dở thì vườn chưa
@@ -112,7 +126,7 @@ export async function settleOrder(
       {
         type: 'PAYOUT',
         amount: providerReceives,
-        note: `Phải trả vườn cho đơn ${order.orderCode}, chi sau ${DISBURSE_HOLD_DAYS} ngày`,
+        note: `Phải trả vườn cho đơn ${order.orderCode}, chờ đối soát trước khi chi`,
       },
     ],
   );
@@ -137,7 +151,7 @@ export async function settleOrder(
     {
       type: 'SECURITY_RETURN',
       amount: settlement.securityReturn,
-      note: `Trả lại tiền bảo đảm cho vườn đơn ${order.orderCode}, chi sau ${DISBURSE_HOLD_DAYS} ngày`,
+      note: `Trả lại tiền bảo đảm cho vườn đơn ${order.orderCode}, chờ đối soát trước khi chi`,
     },
   ]);
 
@@ -154,7 +168,7 @@ export async function settleOrder(
     {
       type: 'DECLARED_FORFEIT',
       amount: declaredForfeit,
-      note: `Tiền bảo đảm khai giá sang vườn đơn ${order.orderCode} (admin phán vườn không lỗi), chi sau ${DISBURSE_HOLD_DAYS} ngày`,
+      note: `Tiền bảo đảm khai giá sang vườn đơn ${order.orderCode} (admin phán vườn không lỗi), chờ đối soát trước khi chi`,
     },
     {
       type: 'DECLARED_RETURN',
@@ -163,7 +177,7 @@ export async function settleOrder(
     },
   ]);
 
-  const eligibleAt = new Date(now.getTime() + DISBURSE_HOLD_DAYS * DAY_MS);
+  const eligibleAt = new Date(now.getTime() + holdMs);
   await manager.update(
     PaymentComponent,
     { serviceOrderId: order.id, status: 'PAID' },
@@ -191,8 +205,8 @@ export async function settleOrder(
     });
   }
 
-  // Mỗi sổ một dòng lệnh chi để đối soát rõ sổ nào ra sổ đó. Khách được chi ngay (không chờ 3 ngày);
-  // vườn chờ 3 ngày admin đối soát. Dòng 0đ không tạo.
+  // Mỗi sổ một dòng lệnh chi để đối soát rõ sổ nào ra sổ đó. Khách được chi ngay (không chờ đối soát);
+  // vườn chờ `holdMs` để admin đối soát. Dòng 0đ không tạo.
   await createCustomerDisbursement(
     manager,
     order,
@@ -297,6 +311,7 @@ export async function createCustomerDisbursement(
       type,
       amount: amount.toString(),
       eligibleAt,
+      payoutCode: await newPayoutCode(manager),
       bankName: customer?.bankName ?? null,
       bankAccount: customer?.bankAccount ?? null,
       bankHolder: customer?.bankHolder ?? null,
@@ -329,6 +344,7 @@ export async function createProviderDisbursement(
       type,
       amount: amount.toString(),
       eligibleAt,
+      payoutCode: await newPayoutCode(manager),
       bankName: provider?.bankName ?? null,
       bankAccount: provider?.bankAccount ?? null,
       bankHolder: provider?.bankHolder ?? null,
