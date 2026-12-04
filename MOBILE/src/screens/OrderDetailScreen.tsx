@@ -44,6 +44,7 @@ import { CustomerCancelSection } from '../components/order/CustomerCancelSection
 import { PickupScheduleNotice } from '../components/order/PickupScheduleNotice';
 import { CancelledOrderCard } from '../components/order/CancelledOrderCard';
 import { EarlyReturnSection } from '../components/order/EarlyReturnSection';
+import { AbandonedOrderCard } from '../components/order/AbandonedOrderCard';
 import { ReturnAbsenceSection } from '../components/order/ReturnAbsenceSection';
 import { DisputeResultCard } from '../components/order/DisputeResultCard';
 import { SettlementCard, isSettlementShown } from '../components/order/SettlementCard';
@@ -805,6 +806,13 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
     color: '#4A5568',
     bg: '#EDF2F7',
   };
+  // Admin chốt "khách bỏ cây": đơn COMPLETED nhưng khách chưa nhận lại cây → nói rõ trên dải trạng thái.
+  if (order.abandonment) {
+    statusInfo = { label: 'Hoàn thành · Bạn không nhận lại cây', color: '#B42318', bg: '#FEE4E2' };
+  }
+
+  // Khách đã bấm lấy sớm / vườn đã báo vắng → BE chặn đồng ý add-on mới (addon-rules isAddonBlockedByReturn).
+  const addonAcceptBlocked = !!order.serviceEndAt || (order.customerAbsentCount ?? 0) > 0;
 
   // Cây vườn từ chối lúc nhận (handoverDecision = REJECT) không được chăm, không tính tiền.
   const keptPlants = (order.plants || []).filter((p) => p.handoverDecision !== 'REJECT');
@@ -885,6 +893,9 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
 
         {/* Lấy cây về sớm: nút + bảng xem trước khi BE cho phép (earlyReturnPreview), thẻ thông tin sau khi bấm */}
         <EarlyReturnSection order={order} onChanged={() => fetchDetail()} />
+
+        {/* Admin chốt "khách bỏ cây": hạn nhà vườn giữ cây, gọi nhà vườn (BE abandonment) */}
+        <AbandonedOrderCard order={order} />
 
         {/* Đơn đã quá hạn xử lý (chờ bộ quét 1 phút ở BE đóng đơn). Đơn đã thanh toán / đang bàn giao thì thẻ
             "Lịch lấy cây" ở trên đã báo "đang huỷ đơn" nên không lặp lại. */}
@@ -1939,6 +1950,8 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
                               ? 'Chậu cây này không được tiếp nhận khi bàn giao.'
                               : ad.expiredReason === 'ORDER_RETURNING'
                               ? 'Đơn hàng đã chuyển sang giai đoạn trả cây.'
+                              : ad.expiredReason === 'EARLY_RETURN'
+                              ? 'Bạn đã yêu cầu lấy cây về sớm nên đề xuất tự đóng.'
                               : ad.expiredReason === 'NOT_PAID'
                               ? 'Quá hạn thanh toán.'
                               : 'Hết thời gian phản hồi.'}
@@ -1961,6 +1974,13 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
                               Hạn phản hồi: {new Date(ad.respondDueAt).toLocaleString('vi-VN')}
                             </Text>
                           ) : null}
+
+                          {/* Đã lấy sớm / bị báo vắng → BE chặn ĐỒNG Ý (ADDON_BLOCKED_RETURNING), từ chối vẫn được. */}
+                          {addonAcceptBlocked && (
+                            <Text style={{ fontSize: 12, color: '#78350F', backgroundColor: '#FFFBEB', borderRadius: 8, padding: 8, marginBottom: 8, lineHeight: 17 }}>
+                              Cây đang chuẩn bị trả về nên không đồng ý thêm dịch vụ được nữa. Bạn có thể từ chối đề xuất này.
+                            </Text>
+                          )}
 
                           <TextInput
                             value={addonNotes[ad.id] || ''}
@@ -1999,6 +2019,7 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
                               </Text>
                             </TouchableOpacity>
 
+                            {!addonAcceptBlocked && (
                             <TouchableOpacity
                               disabled={isResponding}
                               onPress={() => handleRespondAddon(ad.id, 'ACCEPT')}
@@ -2018,6 +2039,7 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
                                 </Text>
                               )}
                             </TouchableOpacity>
+                            )}
                           </View>
                         </View>
                         )

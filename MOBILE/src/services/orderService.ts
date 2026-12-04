@@ -147,6 +147,8 @@ export interface OrderItem {
   customerAbsentCount?: number;
   absentReportedAt?: string | null;
   redeliveryAt?: string | null;
+  // Đơn vào danh sách Admin xét "khách bỏ cây" (vắng 2 lần / quá 48 giờ không chọn giờ).
+  abandonReviewAt?: string | null;
   abandonedAt?: string | null;
   plantHoldUntil?: string | null;
   plantsCollectedAt?: string | null;
@@ -642,7 +644,8 @@ export interface AddonItem {
   donePhotoUrls: string[] | null;
   doneNote: string | null;
   donePlantHealth?: 'GOOD' | 'AVERAGE' | 'POOR' | null;
-  expiredReason: 'NO_RESPONSE' | 'NOT_PAID' | 'ORDER_RETURNING' | 'ORDER_CANCELLED' | 'PLANT_REJECTED' | null;
+  // EARLY_RETURN: khách bấm lấy cây về sớm khi đề xuất còn chờ đồng ý / chờ thanh toán (BE PR #94).
+  expiredReason: 'NO_RESPONSE' | 'NOT_PAID' | 'ORDER_RETURNING' | 'ORDER_CANCELLED' | 'PLANT_REJECTED' | 'EARLY_RETURN' | null;
   expiredAt: string | null;
   refundedAt?: string | null;
   refundReason?: string | null;
