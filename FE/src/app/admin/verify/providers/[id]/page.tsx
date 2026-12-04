@@ -412,6 +412,12 @@ export default function AdminProviderDetailPage() {
                         </dd>
                         <dt className="text-[#6E6A8A]">Nhận đơn rồi bỏ</dt>
                         <dd className="font-medium text-[#1E1B2E]">{provider.cancelledOrderCount ?? 0} lần</dd>
+                        <dt className="text-[#6E6A8A]">Trả cây trễ hạn</dt>
+                        <dd
+                          className={`font-medium ${(provider.lateReturnCount ?? 0) > 0 ? 'text-[#C0262D]' : 'text-[#1E1B2E]'}`}
+                        >
+                          {provider.lateReturnCount ?? 0} đơn
+                        </dd>
                         <dt className="text-[#6E6A8A]">Ghi chú lần trước</dt>
                         <dd className="font-medium text-[#1E1B2E] break-words">
                           {provider.verificationNote || <span className="italic font-normal text-[#A098C2]">Chưa có</span>}
