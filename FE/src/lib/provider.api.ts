@@ -501,7 +501,8 @@ export const providerApi = {
   // Vườn huỷ đơn trước khi mở phiên nhận cây (POST /api/v1/orders/:orderId/cancel) — body chỉ { reason },
   // mã lý do và tiền hoàn do BE tự quyết theo trạng thái đơn.
   cancelOrder: async (orderId: string, reason: string) => {
-    const res = await api.post<{ status: 'CANCELLED'; cancelCode: string }>(`/api/v1/orders/${orderId}/cancel`, {
+    // Đơn đã quá hạn chờ mà bộ quét chưa đóng → BE đóng như bộ quét: cancelCode SIGN_TIMEOUT / PAYMENT_TIMEOUT.
+    const res = await api.post<{ status: string; cancelCode: string | null }>(`/api/v1/orders/${orderId}/cancel`, {
       reason,
     });
     return res.data;

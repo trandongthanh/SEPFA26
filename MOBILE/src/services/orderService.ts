@@ -100,6 +100,7 @@ export interface OrderItem {
     assessments?: Array<{
       plantId: string;
       note?: string | null;
+      assessedAt?: string;
       photos?: Array<{ photoUrl: string; caption?: string | null }>;
     }>;
   } | null;
@@ -113,6 +114,7 @@ export interface OrderItem {
       plantId: string;
       checklist?: Record<string, any>;
       note?: string | null;
+      assessedAt?: string;
       photos?: Array<{ id?: string; photoUrl: string; caption?: string | null }>;
     }>;
   } | null;
