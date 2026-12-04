@@ -191,7 +191,7 @@ export default function ReturnCancelModal({ order, open, onClose, onCancelled }:
       cancelButtonProps={{ className: '!rounded-xl', disabled: submitting }}
       width={620}
       centered
-      destroyOnClose
+      destroyOnHidden
     >
       <div className="flex flex-col gap-4 pt-1">
         <p className="text-xs text-[#6E6A8A] m-0">Phiên trả hiện tại sẽ bị huỷ, đơn quay về “Đang chăm sóc”.</p>
