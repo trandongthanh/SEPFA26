@@ -184,6 +184,93 @@ export const logoutFromServer = async (refreshToken: string | null): Promise<voi
   }
 };
 
+// ===== Quên mật khẩu bằng OTP (luồng 2 bước của BE, chạy trọn trong app) =====
+// Link trong mail của POST /auth/forgot-password trỏ về trang web, nên app dùng OTP:
+//   1. POST /auth/forgot-password/otp        → gửi mã 6 số (hạn 10 phút, LUÔN 200 kể cả email không tồn tại)
+//   2. POST /auth/forgot-password/verify-otp → đổi mã lấy resetToken (hạn 15 phút, dùng 1 lần)
+//   3. POST /auth/reset-password             → đặt mật khẩu mới, BE đăng xuất MỌI phiên
+
+/** Lấy mã lỗi BE (rawCode nếu có, không thì message). */
+const apiErrorCode = (error: unknown): string | undefined => {
+  if (!axios.isAxiosError(error) || !error.response) return undefined;
+  const data = error.response.data as any;
+  const raw = data?.rawCode ?? data?.message;
+  const code = Array.isArray(raw) ? raw[0] : raw;
+  return typeof code === 'string' ? code : undefined;
+};
+
+const OTP_ERROR_TEXT: Record<string, string> = {
+  OTP_INVALID: 'Mã xác thực không đúng. Vui lòng kiểm tra lại.',
+  OTP_EXPIRED: 'Mã xác thực đã hết hạn. Vui lòng bấm gửi lại mã mới.',
+  OTP_MAX_ATTEMPTS: 'Bạn đã nhập sai quá 5 lần. Vui lòng bấm gửi lại mã mới.',
+  OTP_COOLDOWN: 'Mã vừa được gửi. Vui lòng đợi một chút rồi gửi lại.',
+};
+
+/** Ném lỗi kèm `code` để màn hình phân biệt (VD: RESET_TOKEN_INVALID → quay lại bước nhập email). */
+const throwAuthError = (error: unknown, fallback: string): never => {
+  if (axios.isAxiosError(error)) {
+    if (!error.response) {
+      throw new Error('Không thể kết nối đến máy chủ. Vui lòng kiểm tra kết nối mạng.');
+    }
+    const code = apiErrorCode(error);
+    if (error.response.status === 429 && code !== 'OTP_COOLDOWN') {
+      throw Object.assign(new Error('Bạn thử quá nhiều lần. Vui lòng đợi ít phút rồi thử lại.'), {
+        code: 'TOO_MANY_REQUESTS',
+      });
+    }
+    const text = (code && OTP_ERROR_TEXT[code]) || fallback;
+    throw Object.assign(new Error(text), { code });
+  }
+  if (error instanceof Error) throw error;
+  throw new Error(fallback);
+};
+
+export interface PasswordResetOtpResponse {
+  success: boolean;
+  expiresInSeconds: number;
+  cooldownSeconds: number;
+}
+
+export const requestPasswordResetOtp = async (email: string): Promise<PasswordResetOtpResponse> => {
+  try {
+    const res = await apiClient.post<PasswordResetOtpResponse>('/auth/forgot-password/otp', {
+      email: email.trim().toLowerCase(),
+    });
+    return res.data;
+  } catch (error: unknown) {
+    return throwAuthError(error, 'Không gửi được mã xác thực. Vui lòng thử lại.');
+  }
+};
+
+export const verifyPasswordResetOtp = async (
+  email: string,
+  otp: string
+): Promise<{ resetToken: string; expiresInSeconds: number }> => {
+  try {
+    const res = await apiClient.post<{ verified: boolean; resetToken: string; expiresInSeconds: number }>(
+      '/auth/forgot-password/verify-otp',
+      { email: email.trim().toLowerCase(), otp: otp.trim() }
+    );
+    return { resetToken: res.data.resetToken, expiresInSeconds: res.data.expiresInSeconds };
+  } catch (error: unknown) {
+    return throwAuthError(error, 'Xác thực mã thất bại. Vui lòng thử lại.');
+  }
+};
+
+export const resetPasswordWithToken = async (token: string, newPassword: string): Promise<void> => {
+  try {
+    await apiClient.post('/auth/reset-password', { token, newPassword });
+  } catch (error: unknown) {
+    if (apiErrorCode(error) === 'RESET_TOKEN_INVALID') {
+      throw Object.assign(
+        new Error('Phiên đặt lại mật khẩu đã hết hạn hoặc đã được dùng. Vui lòng nhập email để nhận mã mới.'),
+        { code: 'RESET_TOKEN_INVALID' }
+      );
+    }
+    return throwAuthError(error, 'Không đặt lại được mật khẩu. Vui lòng thử lại.');
+  }
+};
+
 /**
  * Đổi mật khẩu tài khoản đang đăng nhập (PATCH /accounts/me/password).
  * BE thu hồi toàn bộ phiên đăng nhập trên mọi thiết bị sau khi đổi thành công.

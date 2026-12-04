@@ -4,6 +4,9 @@ import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { SplashScreen } from '../screens/SplashScreen';
 import { RegisterScreen } from '../screens/RegisterScreen';
 import { LoginScreen } from '../screens/LoginScreen';
+import { ForgotPasswordScreen } from '../screens/ForgotPasswordScreen';
+import { CheckEmailScreen } from '../screens/CheckEmailScreen';
+import { ResetPasswordScreen } from '../screens/ResetPasswordScreen';
 import { MainTabNavigator } from './MainTabNavigator';
 import { ProviderDetailScreen } from '../screens/ProviderDetailScreen';
 import { CreateOrderScreen } from '../screens/CreateOrderScreen';
@@ -19,6 +22,9 @@ export type RootStackParamList = {
   Splash: undefined;
   Register: undefined;
   Login: undefined;
+  ForgotPassword: { email?: string } | undefined;
+  CheckEmail: { email: string; cooldownSeconds?: number; expiresInSeconds?: number };
+  ResetPassword: { email: string; resetToken: string };
   MainTabs: { screen?: string } | undefined;
   ProviderDetail: { providerId: string };
   CreateOrder: {
@@ -67,6 +73,9 @@ export const AppNavigator: React.FC = () => {
             <Stack.Screen name="Splash" component={SplashScreen} />
             <Stack.Screen name="Login" component={LoginScreen} />
             <Stack.Screen name="Register" component={RegisterScreen} />
+            <Stack.Screen name="ForgotPassword" component={ForgotPasswordScreen} />
+            <Stack.Screen name="CheckEmail" component={CheckEmailScreen} />
+            <Stack.Screen name="ResetPassword" component={ResetPasswordScreen} />
             <Stack.Screen name="MainTabs" component={MainTabNavigator} />
             <Stack.Screen name="ProviderDetail" component={ProviderDetailScreen} />
             <Stack.Screen name="CreateOrder" component={CreateOrderScreen} />
