@@ -1,6 +1,7 @@
 import axios from 'axios';
 import type { AxiosError, InternalAxiosRequestConfig } from 'axios';
 import { useAuthStore } from './auth.store';
+import { emitOrderChanged, orderIdFromUrl } from './order-events';
 
 // ===== Kiểu dữ liệu khớp với BE DTO =====
 
@@ -202,6 +203,8 @@ const FE_ERROR_CODE_MAP: Record<string, string> = {
   ORDER_NOT_CALLABLE: 'Đơn hàng ở trạng thái hiện tại không hỗ trợ gọi video.',
   VIDEO_CALL_IN_PROGRESS: 'Đang có một cuộc gọi video khác diễn ra trên đơn hàng này.',
   VIDEO_CALL_ENDED: 'Cuộc gọi video này đã kết thúc.',
+  CALLEE_BUSY: 'Đối phương hiện đang trong cuộc gọi khác. Vui lòng thử lại sau.',
+  CALLER_BUSY: 'Bạn đang có một cuộc gọi khác đang diễn ra.',
   VIDEO_PROVIDER_UNAVAILABLE: 'Dịch vụ gọi video đang tạm bận. Vui lòng thử lại sau.',
   IMAGE_FILE_REQUIRED: 'Vui lòng chọn tệp hình ảnh.',
   IMAGE_FILE_INVALID: 'Định dạng ảnh không hợp lệ (chỉ hỗ trợ JPG, PNG, WEBP).',
@@ -209,6 +212,13 @@ const FE_ERROR_CODE_MAP: Record<string, string> = {
   CLOUDINARY_NOT_CONFIGURED: 'Dịch vụ lưu trữ hình ảnh đang bảo trì. Vui lòng thử lại sau.',
   EKYC_AI_SERVICE_UNAVAILABLE: 'Dịch vụ nhận diện tự động đang tạm bảo trì. Vui lòng thử lại sau.',
   EKYC_AI_SERVICE_TIMEOUT: 'Hệ thống nhận diện đang xử lý lâu hơn bình thường. Vui lòng thử lại sau giây lát.',
+  SHIPPING_RATE_NOT_CONFIGURED: 'Hệ thống chưa cấu hình bảng phí lấy cây. Vui lòng thử lại sau hoặc liên hệ quản trị viên.',
+  PICKUP_TOO_FAR: 'Địa chỉ lấy cây vượt quá phạm vi khoảng cách hỗ trợ.',
+  PICKUP_TIME_IN_PAST: 'Thời gian hẹn lấy cây phải lớn hơn thời điểm hiện tại.',
+  PICKUP_TOO_SOON: 'Thời gian hẹn lấy cây phải cách hiện tại hơn 3 giờ.',
+  ORDER_DEADLINE_PASSED: 'Đơn hàng đã quá hạn xử lý. Hệ thống sẽ tự động cập nhật trạng thái đơn này.',
+  SHIPPING_RATE_NO_ACTIVE_TIER: 'Bảng phí phải có ít nhất một bậc đang bật.',
+  SHIPPING_RATE_MUST_START_AT_ZERO: 'Bậc đầu tiên đang bật phải bắt đầu từ 0 km.',
 };
 
 function sanitizeFeErrorMessage(raw: unknown): string {
@@ -278,11 +288,36 @@ function sanitizeFeErrorMessage(raw: unknown): string {
   return text;
 }
 
+/**
+ * BE trả cùng mã ORDER_DEADLINE_PASSED cho nhiều bước (orders.service / handover.service / payments.service) —
+ * đoán bước theo API vừa gọi để nói rõ quá hạn gì, hệ thống sẽ làm gì, tiền ra sao (web nhà vườn).
+ */
+function deadlinePassedMessage(url = ''): string {
+  if (/\/negotiation\/respond/.test(url)) {
+    return 'Đã quá hạn trả lời đơn. Đơn sẽ tự chuyển sang Hết hạn trong khoảng 1 phút, không tính lỗi cho vườn.';
+  }
+  if (/\/agreement\/sign/.test(url)) {
+    return 'Đã quá hạn ký hợp đồng. Hệ thống sẽ tự huỷ đơn trong khoảng 1 phút. Không ai mất tiền và không tính lỗi cho vườn.';
+  }
+  if (/\/handover\/cancel/.test(url)) {
+    return 'Đã quá giờ hẹn 24 giờ nên không báo khách vắng được nữa. Hệ thống sẽ tự huỷ đơn: hoàn khách 100%, vườn bị tính 1 lần bỏ đơn.';
+  }
+  if (/\/handover\/(start|complete|plants\/)/.test(url)) {
+    return 'Đã quá giờ hẹn 24 giờ nên không bàn giao được nữa. Hệ thống sẽ tự huỷ đơn: hoàn khách 100%, vườn bị tính 1 lần bỏ đơn.';
+  }
+  return 'Đơn đã quá hạn ở bước này. Hệ thống sẽ tự cập nhật trong khoảng 1 phút. Tải lại trang để xem trạng thái mới.';
+}
+
 function attachFriendlyError(error: AxiosError): AxiosError {
   const data = error.response?.data as Record<string, any> | undefined;
   if (data && typeof data === 'object' && data.message) {
     const rawMsg = data.message;
-    if (rawMsg !== 'GOOGLE_ACCOUNT_NOT_REGISTERED' && rawMsg !== 'INVALID_STATE_TRANSITION') {
+    if (rawMsg === 'ORDER_DEADLINE_PASSED') {
+      data.rawCode = rawMsg;
+      data.message = deadlinePassedMessage(error.config?.url);
+      // Màn đơn đang mở tự tải lại để hiện nhãn "Đã quá hạn · Hệ thống đang tự xử lý" và khoá nút.
+      emitOrderChanged(orderIdFromUrl(error.config?.url));
+    } else if (rawMsg !== 'GOOGLE_ACCOUNT_NOT_REGISTERED' && rawMsg !== 'INVALID_STATE_TRANSITION') {
       data.rawCode = rawMsg;
       data.message = sanitizeFeErrorMessage(rawMsg);
     }

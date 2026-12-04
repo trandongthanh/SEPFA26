@@ -58,6 +58,7 @@ export interface UpsertProfilePayload {
   bankName?: string;
   bankAccount?: string;
   bankHolder?: string;
+  bankBin?: string;
 }
 
 // Body POST /orders/:id/handover/cancel (BE: orders/dto/cancel-handover.dto.ts).
@@ -114,6 +115,8 @@ export interface OrderItem {
   agreementDueAt?: string | null;
   paymentDueAt?: string | null;
   careDueAt?: string | null;
+  /** Cờ chỉ đọc từ BE: đơn đã quá hạn xử lý, đang chờ bộ quét tự đóng (1 phút/lần). */
+  isOverdue?: boolean;
   careReportSchedule?: CareReportSchedule | null;
   handoverStatus?: string | null;
   plants?: OrderPlantSummary[];
@@ -498,7 +501,8 @@ export const providerApi = {
   // Vườn huỷ đơn trước khi mở phiên nhận cây (POST /api/v1/orders/:orderId/cancel) — body chỉ { reason },
   // mã lý do và tiền hoàn do BE tự quyết theo trạng thái đơn.
   cancelOrder: async (orderId: string, reason: string) => {
-    const res = await api.post<{ status: 'CANCELLED'; cancelCode: string }>(`/api/v1/orders/${orderId}/cancel`, {
+    // Đơn đã quá hạn chờ mà bộ quét chưa đóng → BE đóng như bộ quét: cancelCode SIGN_TIMEOUT / PAYMENT_TIMEOUT.
+    const res = await api.post<{ status: string; cancelCode: string | null }>(`/api/v1/orders/${orderId}/cancel`, {
       reason,
     });
     return res.data;
@@ -664,7 +668,7 @@ export interface AddonItem {
   customerFee: string;
   amountDue: string;
   status: AddonStatus;
-  respondDueAt: string;
+  respondDueAt: string | null;
   decidedAt: string | null;
   customerNote: string | null;
   paymentDueAt: string | null;
@@ -673,7 +677,7 @@ export interface AddonItem {
   donePhotoUrls: string[] | null;
   doneNote: string | null;
   donePlantHealth?: 'GOOD' | 'AVERAGE' | 'POOR' | null;
-  expiredReason: 'NO_RESPONSE' | 'NOT_PAID' | 'ORDER_RETURNING' | null;
+  expiredReason: 'NO_RESPONSE' | 'NOT_PAID' | 'ORDER_RETURNING' | 'ORDER_CANCELLED' | 'PLANT_REJECTED' | null;
   expiredAt: string | null;
   refundedAt?: string | null;
   refundReason?: string | null;

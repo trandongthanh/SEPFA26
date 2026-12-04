@@ -96,6 +96,13 @@ export interface OrderItem {
   handover?: {
     status: string;
     customerConfirmDueAt?: string;
+    // Lần thẩm định mới nhất của từng cây lúc vườn NHẬN cây (kèm ảnh vườn tự chụp).
+    assessments?: Array<{
+      plantId: string;
+      note?: string | null;
+      assessedAt?: string;
+      photos?: Array<{ photoUrl: string; caption?: string | null }>;
+    }>;
   } | null;
   handoverStatus?: string | null;
   returnHandover?: {
@@ -107,10 +114,13 @@ export interface OrderItem {
       plantId: string;
       checklist?: Record<string, any>;
       note?: string | null;
+      assessedAt?: string;
       photos?: Array<{ id?: string; photoUrl: string; caption?: string | null }>;
     }>;
   } | null;
   isReturnOverdue?: boolean;
+  /** Cờ chỉ đọc từ BE: đơn đã quá hạn xử lý, đang chờ bộ quét tự đóng (1 phút/lần). */
+  isOverdue?: boolean;
   careReportSchedule?: CareReportSchedule | null;
   declaredDepositTotal?: string;
   settlement?: CustomerSettlement | null;
@@ -511,7 +521,7 @@ export interface AddonItem {
   customerFee: string;
   amountDue: string;
   status: AddonStatus;
-  respondDueAt: string;
+  respondDueAt: string | null;
   decidedAt: string | null;
   customerNote: string | null;
   paymentDueAt: string | null;
@@ -520,7 +530,7 @@ export interface AddonItem {
   donePhotoUrls: string[] | null;
   doneNote: string | null;
   donePlantHealth?: 'GOOD' | 'AVERAGE' | 'POOR' | null;
-  expiredReason: 'NO_RESPONSE' | 'NOT_PAID' | 'ORDER_RETURNING' | null;
+  expiredReason: 'NO_RESPONSE' | 'NOT_PAID' | 'ORDER_RETURNING' | 'ORDER_CANCELLED' | 'PLANT_REJECTED' | null;
   expiredAt: string | null;
   refundedAt?: string | null;
   refundReason?: string | null;

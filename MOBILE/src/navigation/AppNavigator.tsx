@@ -10,6 +10,7 @@ import { CreateOrderScreen } from '../screens/CreateOrderScreen';
 import { OrderDetailScreen } from '../screens/OrderDetailScreen';
 import { EkycScreen } from '../screens/EkycScreen';
 import { VideoCallScreen } from '../screens/VideoCallScreen';
+import { LegalDocumentScreen } from '../screens/LegalDocumentScreen';
 import { CallProvider } from '../context/CallContext';
 import { NotificationProvider } from '../context/NotificationContext';
 import { IncomingCallModal } from '../components/IncomingCallModal';
@@ -40,6 +41,9 @@ export type RootStackParamList = {
     callId: string;
     session?: any;
     orderId?: string;
+  };
+  LegalDocument: {
+    type: 'TERMS' | 'PRIVACY';
   };
 };
 
@@ -73,6 +77,7 @@ export const AppNavigator: React.FC = () => {
               component={VideoCallScreen}
               options={{ animation: 'slide_from_bottom' }}
             />
+            <Stack.Screen name="LegalDocument" component={LegalDocumentScreen} />
           </Stack.Navigator>
 
           {/* Global Incoming Call Overlay */}

@@ -112,7 +112,24 @@ function PackagesPageContent() {
     }
   }, [mounted, isAuthenticated]);
 
+  // BE chỉ cho vườn ĐÃ DUYỆT tạo gói (403 PROFILE_NOT_APPROVED) — chặn ngay từ nút bấm, báo rõ lý do.
+  // profile chưa tải xong (undefined lúc mở bằng ?create=1) thì để BE quyết, lỗi sẽ hiện khi gửi.
+  const createBlockedReason = (): string | null => {
+    if (loading) return null;
+    if (!profile) return 'Vui lòng hoàn thiện và lưu Hồ sơ nhà vườn trước khi tạo gói dịch vụ.';
+    if (profile.verificationStatus === 'PENDING')
+      return 'Tài khoản nhà vườn chưa được xác minh. Bạn chỉ tạo được gói dịch vụ sau khi Ban quản trị duyệt hồ sơ.';
+    if (profile.verificationStatus === 'REJECTED')
+      return 'Hồ sơ nhà vườn đã bị từ chối xác minh. Vui lòng cập nhật hồ sơ và chờ Ban quản trị duyệt lại trước khi tạo gói.';
+    return null;
+  };
+
   const openCreateModal = () => {
+    const blocked = createBlockedReason();
+    if (blocked) {
+      message.error(blocked);
+      return;
+    }
     setEditingPackage(null);
     setIsModalOpen(true);
   };
@@ -247,12 +264,14 @@ function PackagesPageContent() {
             </Button>
           </div>
 
-          {/* Verification Status Alert if PENDING */}
-          {profile?.verificationStatus === 'PENDING' && (
+          {/* Hồ sơ chưa được duyệt → chưa tạo gói được (khớp BE: 403 PROFILE_NOT_APPROVED) */}
+          {!loading && profile && profile.verificationStatus !== 'APPROVED' && (
             <div className="p-4 mb-6 rounded-2xl bg-[#FFFBEB] border border-[#FDE68A] text-[#B45309] text-xs flex items-center gap-3">
               <ExclamationCircleOutlined className="text-lg text-[#F59E0B]" />
               <span>
-                Hồ sơ nhà vườn của bạn đang trong quá trình xét duyệt bởi Ban quản trị LanCare. Bạn vẫn có thể soạn thảo gói dịch vụ, nhưng gói sẽ hiển thị công khai sau khi hồ sơ được xác minh.
+                {profile.verificationStatus === 'REJECTED'
+                  ? 'Hồ sơ nhà vườn đã bị từ chối xác minh. Cập nhật hồ sơ và chờ Ban quản trị duyệt lại để tạo gói dịch vụ.'
+                  : 'Hồ sơ nhà vườn đang chờ Ban quản trị LanCare xác minh. Bạn chỉ tạo được gói dịch vụ sau khi hồ sơ được duyệt.'}
               </span>
             </div>
           )}

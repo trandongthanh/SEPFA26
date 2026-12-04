@@ -21,6 +21,7 @@ import { UploadsModule } from './uploads/uploads.module';
 import { EkycModule } from './ekyc/ekyc.module';
 import { NotificationsModule } from './notifications/notifications.module';
 import { BanksModule } from './banks/banks.module';
+import { LegalDocumentsModule } from './legal-documents/legal-documents.module';
 @Module({
   imports: [
     ConfigModule.forRoot({
@@ -57,6 +58,7 @@ import { BanksModule } from './banks/banks.module';
     UploadsModule,
     EkycModule,
     BanksModule,
+    LegalDocumentsModule,
   ],
   providers: [
     // Thứ tự guard = thứ tự khai báo: rate limit chạy TRƯỚC xác thực.

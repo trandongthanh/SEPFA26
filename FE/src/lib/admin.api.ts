@@ -297,6 +297,8 @@ export interface DisbursementItem {
     bankHolder: string;
     bankBin: string | null;
   } | null;
+  // Ảnh VietQR để admin quét chuyển khoản (chỉ có khi PENDING và có bankBin).
+  qrImageUrl?: string | null;
   transferCode: string | null;
   paidAt: string | null;
   note: string | null;
@@ -515,6 +517,8 @@ export interface ResolveDisputeResult {
   outcome: DisputeOutcome | null;
   refundAmount: string | null;
   compensationAmount: string | null;
+  // Tiền bảo đảm khai giá của khách chuyển sang vườn (cây phán NOT_AT_FAULT có khai giá); không có → "0".
+  declaredForfeitAmount: string | null;
 }
 
 // ===== Bảng phí lấy cây — khớp BE ShippingRate entity / ReplaceShippingRatesDto =====

@@ -201,7 +201,9 @@ export default function RegisterPage() {
   };
 
   return (
-    <main className="min-h-screen w-full flex items-center justify-center p-3 sm:p-4 bg-[#F6F4FC]">
+    // short-screen / shorter-screen (globals.css): cửa sổ máy tính thấp hơn 820 / 680px thì gọn form lại
+    // để cả khung đăng ký nằm vừa 1 màn hình, không phải cuộn. Màn hình cao giữ nguyên.
+    <main className="min-h-screen w-full flex items-center justify-center p-3 sm:p-4 shorter-screen:!py-1.5 bg-[#F6F4FC]">
       <div className="w-full max-w-[880px] bg-white rounded-[24px] shadow-[0_20px_60px_rgba(96,39,210,0.08)] overflow-hidden grid grid-cols-1 md:grid-cols-[1fr_1.15fr] border border-[#ECE7FA]">
 
         {/* ===== CỘT TRÁI: ẢNH HOA LAN TRÀN VIỀN ===== */}
@@ -217,14 +219,14 @@ export default function RegisterPage() {
         </div>
 
         {/* ===== CỘT PHẢI: FORM ĐĂNG KÝ (ĐÃ XÓA LOGO TRÙNG LẶP, VỪA VẶN 100% MÀN HÌNH) ===== */}
-        <div className="py-6 px-6 sm:px-8 flex flex-col justify-center bg-white">
+        <div className="py-6 px-6 sm:px-8 short-screen:!py-4 shorter-screen:!py-2.5 flex flex-col justify-center bg-white">
 
           {/* Tiêu đề & Giới thiệu */}
-          <div className="mb-3">
-            <h1 className="text-[22px] sm:text-[24px] font-bold text-[#1E1B2E] tracking-tight leading-tight">
+          <div className="mb-3 short-screen:!mb-2">
+            <h1 className="text-[22px] sm:text-[24px] short-screen:!text-[21px] font-bold text-[#1E1B2E] tracking-tight leading-tight">
               Đăng ký Provider
             </h1>
-            <p className="text-[12.5px] text-[#6E6A8A] mt-1 leading-snug">
+            <p className="text-[12.5px] text-[#6E6A8A] mt-1 leading-snug shorter-screen:hidden">
               Tạo tài khoản để trải nghiệm dịch vụ chăm sóc hoa lan cao cấp.
             </p>
           </div>
@@ -237,6 +239,14 @@ export default function RegisterPage() {
             onFinish={onFinish}
             autoComplete="off"
             requiredMark={false}
+            className={[
+              // Màn thấp: nhãn sát ô hơn, các ô gần nhau hơn, ô nhập thấp lại (41 → 36 → 34px).
+              'short-screen:[&_.ant-form-item-label]:!pb-[3px]',
+              'short-screen:[&_.ant-form-item]:!mb-1.5',
+              'shorter-screen:[&_.ant-form-item]:!mb-1',
+              'short-screen:[&_.ant-input-affix-wrapper]:!h-9',
+              'shorter-screen:[&_.ant-input-affix-wrapper]:!h-[34px]',
+            ].join(' ')}
           >
             {/* 1. Họ và tên */}
             <Form.Item
@@ -413,20 +423,20 @@ export default function RegisterPage() {
                 htmlType="submit"
                 loading={loading}
                 block
-                className="!h-[42px] text-[14.5px] font-medium rounded-full flex items-center justify-center gap-1.5"
+                className="!h-[42px] short-screen:!h-10 text-[14.5px] font-medium rounded-full flex items-center justify-center gap-1.5"
               >
                 Tạo tài khoản <ArrowRightOutlined className="text-xs" />
               </Button>
             </Form.Item>
 
-            {/* Badge thông báo màu xanh */}
-            <div className="py-1.5 px-3 mb-2 rounded-xl bg-[#ecfdf5] border border-emerald-200/80 flex items-center justify-center gap-1.5 text-[11px] text-emerald-700 font-medium">
+            {/* Badge thông báo màu xanh — màn thấp thì ẩn cho đủ chỗ */}
+            <div className="py-1.5 px-3 mb-2 rounded-xl bg-[#ecfdf5] border border-emerald-200/80 flex short-screen:!hidden items-center justify-center gap-1.5 text-[11px] text-emerald-700 font-medium">
               <CheckCircleFilled className="text-emerald-500 text-xs shrink-0" />
               <span>Bạn có thể bắt đầu tìm dịch vụ ngay sau khi đăng ký</span>
             </div>
 
             {/* Divider */}
-            <div className="relative my-3 text-center">
+            <div className="relative my-3 short-screen:!my-2 text-center">
               <div className="absolute inset-0 flex items-center">
                 <div className="w-full border-t border-[#ECE7FA]" />
               </div>
@@ -436,7 +446,7 @@ export default function RegisterPage() {
             </div>
 
             {/* Đăng ký bằng Google */}
-            <div className="flex justify-center mb-3">
+            <div className="flex justify-center mb-3 short-screen:!mb-2">
               <GoogleAuthButton
                 mode="register"
                 beforeSubmit={() => {

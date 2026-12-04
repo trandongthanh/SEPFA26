@@ -40,6 +40,8 @@ export type HandoverStatus = (typeof HANDOVER_STATUSES)[number];
 @Check(
   `"status" IN ('IN_PROGRESS','AWAITING_CUSTOMER','AWAITING_DEPOSIT','CONFIRMED','AUTO_CONFIRMED','DISPUTED','CANCELLED')`,
 )
+// Bộ quét hạn 2 giờ biên bản (mỗi phút) lọc phiên theo trạng thái + hạn khách trả lời.
+@Index('IDX_handovers_status_confirm_due', ['status', 'customerConfirmDueAt'])
 export class Handover extends BaseEntity {
   @PrimaryGeneratedColumn('uuid')
   id!: string;

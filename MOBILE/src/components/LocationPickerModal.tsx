@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
@@ -26,8 +26,13 @@ interface LocationPickerModalProps {
   onSelectLocation: (data: { address: string; lat: number; lng: number }) => void;
 }
 
-const DEFAULT_LAT = 10.7769; // TP.HCM
-const DEFAULT_LNG = 106.7009;
+// Chỉ để MỞ bản đồ khi chưa có vị trí — KHÔNG đặt ghim ở đây (trước đây ghim nằm sẵn ở TP.HCM
+// và bấm Xác nhận là lưu luôn toạ độ giả đó).
+const FALLBACK_CENTER_LAT = 10.7769; // TP.HCM
+const FALLBACK_CENTER_LNG = 106.7009;
+
+const isValidCoord = (v?: number | null): v is number =>
+  typeof v === 'number' && Number.isFinite(v) && v !== 0;
 
 export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
   visible,
@@ -65,23 +70,52 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
   const [predictions, setPredictions] = useState<GoongPrediction[]>([]);
   const [searching, setSearching] = useState<boolean>(false);
 
-  const [lat, setLat] = useState<number>(initialLat || DEFAULT_LAT);
-  const [lng, setLng] = useState<number>(initialLng || DEFAULT_LNG);
+  const hasInitialPin = isValidCoord(initialLat) && isValidCoord(initialLng);
+  // null = chưa ghim (chưa có vị trí thật) → không hiện ghim, chưa cho xác nhận.
+  const [lat, setLat] = useState<number | null>(hasInitialPin ? (initialLat as number) : null);
+  const [lng, setLng] = useState<number | null>(hasInitialPin ? (initialLng as number) : null);
   const [formattedAddress, setFormattedAddress] = useState<string>(initialAddress);
   const [geocoding, setGeocoding] = useState<boolean>(false);
+  const hasPin = lat !== null && lng !== null;
 
   // Sync initial state on open
   useEffect(() => {
     if (visible) {
-      const startLat = initialLat || DEFAULT_LAT;
-      const startLng = initialLng || DEFAULT_LNG;
-      setLat(startLat);
-      setLng(startLng);
+      setLat(hasInitialPin ? (initialLat as number) : null);
+      setLng(hasInitialPin ? (initialLng as number) : null);
       setFormattedAddress(initialAddress);
       setQueryProgrammatically(initialAddress);
       setPredictions([]);
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible, initialLat, initialLng, initialAddress]);
+
+  // Chưa có toạ độ nhưng đã có địa chỉ (vd. địa chỉ lấy cây trong hồ sơ) → ghim theo địa chỉ đó
+  // thay vì một điểm cố định. Không có cả hai thì để trống, khách chạm vào bản đồ để ghim.
+  useEffect(() => {
+    if (!visible || hasInitialPin || !initialAddress.trim()) return;
+    let cancelled = false;
+    const reqId = ++geocodeReqRef.current;
+    (async () => {
+      setGeocoding(true);
+      const results = await goongService.searchPlaceAutocomplete(initialAddress.trim());
+      const first = results[0];
+      const detail = first ? await goongService.getPlaceDetail(first.place_id) : null;
+      if (cancelled || reqId !== geocodeReqRef.current) return; // khách đã tự chạm / chọn chỗ khác
+      setGeocoding(false);
+      if (detail) {
+        setLat(detail.location.lat);
+        setLng(detail.location.lng);
+        webViewRef.current?.injectJavaScript(
+          `if (window.updateMapPosition) { window.updateMapPosition(${detail.location.lat}, ${detail.location.lng}); } true;`,
+        );
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visible]);
 
   // Gợi ý theo thời gian thực khi khách gõ (chờ 0,4 giây sau lần gõ cuối)
   useEffect(() => {
@@ -102,7 +136,10 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
     const reqId = ++searchReqRef.current;
     const timer = setTimeout(async () => {
       setSearching(true);
-      const results = await goongService.searchPlaceAutocomplete(searchQuery, { lat, lng });
+      const results = await goongService.searchPlaceAutocomplete(
+        searchQuery,
+        lat !== null && lng !== null ? { lat, lng } : undefined,
+      );
       if (reqId !== searchReqRef.current) return; // đã có lần gõ mới hơn
       setPredictions(results);
       setSearching(false);
@@ -174,6 +211,7 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
   };
 
   const handleConfirm = () => {
+    if (lat === null || lng === null) return;
     onSelectLocation({
       address: formattedAddress || searchQuery || 'Vị trí đã chọn trên bản đồ',
       lat: Number(lat.toFixed(6)),
@@ -182,8 +220,11 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
     onClose();
   };
 
-  // Generate Leaflet HTML String with Goong Tile Layer & Draggable Marker
-  const goongMapHtml = `
+  // HTML bản đồ dựng MỘT lần mỗi lần mở modal (theo toạ độ ban đầu). Trước đây HTML chứa lat/lng hiện tại
+  // nên mỗi lần chạm/kéo ghim WebView tải lại cả bản đồ. Đổi vị trí sau đó đi qua updateMapPosition.
+  const startLat = hasInitialPin ? (initialLat as number) : null;
+  const startLng = hasInitialPin ? (initialLng as number) : null;
+  const goongMapHtml = useMemo(() => `
     <!DOCTYPE html>
     <html>
       <head>
@@ -206,8 +247,9 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
       <body>
         <div id="map"></div>
         <script>
-          var curLat = ${lat};
-          var curLng = ${lng};
+          var hasPin = ${startLat !== null && startLng !== null};
+          var curLat = ${startLat ?? FALLBACK_CENTER_LAT};
+          var curLng = ${startLng ?? FALLBACK_CENTER_LNG};
           var maptilesKey = '${GOONG_CONFIG.MAPTILES_KEY}';
 
           goongjs.accessToken = maptilesKey;
@@ -216,23 +258,38 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
             container: 'map',
             style: 'https://tiles.goong.io/assets/goong_map_web.json',
             center: [curLng, curLat],
-            zoom: 15
+            zoom: hasPin ? 15 : 11
           });
 
           // Add Zoom controls at bottom right
           map.addControl(new goongjs.NavigationControl({ showCompass: false }), 'bottom-right');
 
-          // Create Draggable Goong Marker Pin
-          var marker = new goongjs.Marker({
-            color: '#6027D2',
-            draggable: true
-          })
-            .setLngLat([curLng, curLat])
-            .addTo(map);
+          // Ghim tím kéo được — chỉ tạo khi đã có vị trí thật (chưa ghim thì không hiện ghim).
+          var marker = null;
+          function ensureMarker(lngLat) {
+            if (marker) {
+              marker.setLngLat(lngLat);
+              return;
+            }
+            marker = new goongjs.Marker({ color: '#6027D2', draggable: true })
+              .setLngLat(lngLat)
+              .addTo(map);
+            marker.on('dragend', function () {
+              var p = marker.getLngLat();
+              if (window.ReactNativeWebView) {
+                window.ReactNativeWebView.postMessage(JSON.stringify({
+                  type: 'MARKER_DRAGGED',
+                  lat: p.lat,
+                  lng: p.lng
+                }));
+              }
+            });
+          }
+          if (hasPin) ensureMarker([curLng, curLat]);
 
           // Chạm vào bản đồ → ghim nhảy tới chỗ chạm, báo toạ độ về app để tự điền địa chỉ
           map.on('click', function (e) {
-            marker.setLngLat(e.lngLat);
+            ensureMarker(e.lngLat);
             if (window.ReactNativeWebView) {
               window.ReactNativeWebView.postMessage(JSON.stringify({
                 type: 'MAP_TAPPED',
@@ -242,21 +299,9 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
             }
           });
 
-          // Event when marker drag ends
-          marker.on('dragend', function () {
-            var lngLat = marker.getLngLat();
-            if (window.ReactNativeWebView) {
-              window.ReactNativeWebView.postMessage(JSON.stringify({
-                type: 'MARKER_DRAGGED',
-                lat: lngLat.lat,
-                lng: lngLat.lng
-              }));
-            }
-          });
-
           // Update position programmatically when customer picks a suggestion
           window.updateMapPosition = function(newLat, newLng) {
-            marker.setLngLat([newLng, newLat]);
+            ensureMarker([newLng, newLat]);
             map.flyTo({
               center: [newLng, newLat],
               zoom: 16,
@@ -266,7 +311,10 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
         </script>
       </body>
     </html>
-  `;
+  `,
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [visible, startLat, startLng],
+  );
 
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
@@ -355,14 +403,22 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
               {geocoding && <ActivityIndicator size="small" color="#6027D2" style={{ marginLeft: 8 }} />}
             </View>
             <Text style={styles.addressText} numberOfLines={2}>
-              {formattedAddress || searchQuery || 'Chưa chọn địa chỉ'}
+              {hasPin
+                ? formattedAddress || searchQuery || 'Vị trí đã chọn trên bản đồ'
+                : 'Chưa chọn vị trí'}
             </Text>
             <Text style={styles.coordsText}>
-              Tọa độ GPS: {lat.toFixed(6)}, {lng.toFixed(6)}
+              {hasPin
+                ? `Tọa độ GPS: ${(lat as number).toFixed(6)}, ${(lng as number).toFixed(6)}`
+                : 'Chưa ghim — chạm vào bản đồ hoặc tìm địa chỉ ở trên'}
             </Text>
           </View>
 
-          <TouchableOpacity style={styles.confirmBtn} onPress={handleConfirm}>
+          <TouchableOpacity
+            style={[styles.confirmBtn, !hasPin && { opacity: 0.5 }]}
+            onPress={handleConfirm}
+            disabled={!hasPin}
+          >
             <Ionicons name="checkmark-circle" size={20} color="#FFFFFF" style={{ marginRight: 8 }} />
             <Text style={styles.confirmBtnText}>Xác nhận & Sử dụng vị trí này</Text>
           </TouchableOpacity>

@@ -52,11 +52,14 @@ import ProviderHeader from '../components/ProviderHeader';
 import ProviderSidebar from '../components/ProviderSidebar';
 import GardenAddressInput from '../components/GardenAddressInput';
 import GardenLocationMap from '../components/GardenLocationMap';
+import BankSelect from '@/components/BankSelect';
 
 export default function ProviderProfilePage() {
   const router = useRouter();
   const { message } = App.useApp();
   const [form] = Form.useForm();
+  const watchedBankName = Form.useWatch('bankName', form) as string | undefined;
+  const watchedBankBin = Form.useWatch('bankBin', form) as string | undefined;
 
   const [mounted, setMounted] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -125,6 +128,7 @@ export default function ProviderProfilePage() {
         bankName: data.bankName || '',
         bankAccount: data.bankAccount || '',
         bankHolder: data.bankHolder || '',
+        bankBin: data.bankBin || '',
       });
     } catch {
       // Chưa có profile (mới đăng ký) -> thử lấy SĐT từ tài khoản (/accounts/me)
@@ -247,6 +251,7 @@ export default function ProviderProfilePage() {
         bankName: values.bankName?.trim() || undefined,
         bankAccount: values.bankAccount?.trim() || undefined,
         bankHolder: values.bankHolder?.trim() || undefined,
+        bankBin: values.bankBin?.trim() || undefined,
       };
 
       const updated = await providerApi.upsertProfile(payload);
@@ -797,18 +802,28 @@ export default function ProviderProfilePage() {
 
                   <Row gutter={16}>
                     <Col xs={24} md={8}>
+                      <Form.Item name="bankBin" hidden>
+                        <Input />
+                      </Form.Item>
                       <Form.Item
                         name="bankName"
                         label={<span className="font-semibold text-xs text-[#4B4764]">Tên ngân hàng <span className="text-red-500">*</span></span>}
                         rules={[
-                          { required: true, whitespace: true, message: 'Vui lòng nhập tên ngân hàng' },
+                          { required: true, whitespace: true, message: 'Vui lòng chọn ngân hàng' },
                           { max: 100, message: 'Tối đa 100 ký tự' },
                         ]}
                       >
-                        <Input
+                        <BankSelect
                           size="large"
-                          placeholder="Ví dụ: Vietcombank / Techcombank"
-                          className="!rounded-xl"
+                          bankBin={watchedBankBin}
+                          bankName={watchedBankName}
+                          className="!w-full"
+                          onSelectBank={(bank) => {
+                            form.setFieldsValue({
+                              bankName: bank?.bankName ?? '',
+                              bankBin: bank?.bankBin ?? '',
+                            });
+                          }}
                         />
                       </Form.Item>
                     </Col>

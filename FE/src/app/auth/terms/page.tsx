@@ -1,5 +1,6 @@
 'use client';
 
+import { useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   CameraOutlined,
@@ -10,6 +11,11 @@ import {
 } from '@ant-design/icons';
 import LegalDocumentLayout, { DocumentSection } from '@/features/auth/components/LegalDocumentLayout';
 import { useAgreementStore } from '@/stores/agreement.store';
+import { legalDocumentsApi, type LegalDocumentView } from '@/lib/legal-documents.api';
+import {
+  formatLegalUpdatedAt,
+  mapLegalSectionsToLayout,
+} from '@/features/legal-documents/renderLegalSection';
 
 const termsSections: DocumentSection[] = [
   {
@@ -221,6 +227,27 @@ export default function TermsPage() {
   const termsAgreed = useAgreementStore((s) => s.termsAgreed);
   const privacyAgreed = useAgreementStore((s) => s.privacyAgreed);
   const setTermsAgreed = useAgreementStore((s) => s.setTermsAgreed);
+  const [doc, setDoc] = useState<LegalDocumentView | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    legalDocumentsApi
+      .getPublic('TERMS')
+      .then((res) => {
+        if (active && res && res.sections.length > 0) setDoc(res);
+      })
+      .catch(() => {
+        // Giữ nội dung mặc định nếu API tạm gián đoạn
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const sections = useMemo(
+    () => (doc ? mapLegalSectionsToLayout(doc.sections) : termsSections),
+    [doc],
+  );
 
   const handleAgree = () => {
     setTermsAgreed(true);
@@ -238,16 +265,20 @@ export default function TermsPage() {
 
   return (
     <LegalDocumentLayout
-      title="Điều khoản dịch vụ"
-      lastUpdated="Cập nhật lần cuối: 24 Tháng 10, 2023"
+      title={doc?.title || 'Điều khoản dịch vụ'}
+      lastUpdated={doc ? formatLegalUpdatedAt(doc.updatedAt) : 'Cập nhật lần cuối: 24 Tháng 10, 2023'}
       intro={
-        <p>
-          Chào mừng bạn đến với LanCare Hub. Vui lòng đọc kỹ các Điều khoản Dịch vụ này trước khi sử
-          dụng nền tảng của chúng tôi. Việc bạn truy cập và sử dụng dịch vụ đồng nghĩa với việc bạn đã
-          chấp nhận và đồng ý tuân thủ các điều khoản này.
-        </p>
+        doc ? (
+          doc.intro ? <p className="whitespace-pre-line">{doc.intro}</p> : undefined
+        ) : (
+          <p>
+            Chào mừng bạn đến với LanCare Hub. Vui lòng đọc kỹ các Điều khoản Dịch vụ này trước khi sử
+            dụng nền tảng của chúng tôi. Việc bạn truy cập và sử dụng dịch vụ đồng nghĩa với việc bạn đã
+            chấp nhận và đồng ý tuân thủ các điều khoản này.
+          </p>
+        )
       }
-      sections={termsSections}
+      sections={sections}
       checkboxLabel="Tôi xác nhận rằng tôi đã đọc, hiểu rõ và đồng ý với tất cả các Điều khoản dịch vụ được nêu trong tài liệu này."
       buttonLabel="Tôi đã đọc và đồng ý"
       initialChecked={termsAgreed}

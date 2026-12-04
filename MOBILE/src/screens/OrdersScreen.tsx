@@ -13,6 +13,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
 import { OrderItem, orderService } from '../services/orderService';
+import { useOrderLiveRefresh } from '../hooks/useOrderLiveRefresh';
 import {
   videoCallService,
   CALLABLE_ORDER_STATUSES,
@@ -162,6 +163,9 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({ navigation, route })
     }, [activeTab, route?.params?.initialTab])
   );
 
+  // Đơn nào đổi trạng thái (socket / quá hạn / mở lại app) → tải lại tab đang xem, không cần kéo làm mới.
+  useOrderLiveRefresh(null, () => fetchOrders(activeTab));
+
   const handleTabChange = (tabKey: string) => {
     setActiveTab(tabKey);
     setLoading(true);
@@ -178,10 +182,12 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({ navigation, route })
     // nộp tiền bảo đảm), chỉ phiên nhận cây sang AWAITING_DEPOSIT — giống màn chi tiết (OrderDetailScreen).
     const isAwaitingDeposit =
       item.status === 'HANDOVER_AWAITING_CONFIRM' && item.handoverStatus === 'AWAITING_DEPOSIT';
-    const statusInfo = isAwaitingDeposit
+    const statusInfo = item.isOverdue
+      ? { label: 'Đã quá hạn', color: '#C53030', bg: '#FED7D7' }
+      : isAwaitingDeposit
       ? { label: 'Chờ vườn nộp tiền bảo lãnh', color: '#2563EB', bg: '#EFF6FF' }
       : STATUS_MAP[item.status] || {
-          label: item.status,
+          label: 'Đang cập nhật',
           color: '#4A5568',
           bg: '#EDF2F7',
         };

@@ -1,4 +1,5 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { useFocusEffect } from '@react-navigation/native';
 import {
   ActivityIndicator,
   Alert,
@@ -11,9 +12,11 @@ import {
   TextInput,
   TouchableOpacity,
   View,
+  useWindowDimensions,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as ImagePicker from 'expo-image-picker';
 import {
   AddonItem,
@@ -38,6 +41,7 @@ import {
 import { providerService } from '../services/providerService';
 import { calculateRoadDistanceKm } from '../utils/distance';
 import { CustomerCancelSection } from '../components/order/CustomerCancelSection';
+import { PickupScheduleNotice } from '../components/order/PickupScheduleNotice';
 import { CancelledOrderCard } from '../components/order/CancelledOrderCard';
 import { DisputeResultCard } from '../components/order/DisputeResultCard';
 import { SettlementCard, isSettlementShown } from '../components/order/SettlementCard';
@@ -49,6 +53,9 @@ import {
   VideoCallResponseDto,
   CALLABLE_ORDER_STATUSES,
 } from '../services/videoCallService';
+import { socketService } from '../services/socketService';
+import { useOrderLiveRefresh } from '../hooks/useOrderLiveRefresh';
+import { HandoverRecordSheet } from '../components/order/HandoverRecordSheet';
 
 interface OrderDetailScreenProps {
   navigation: any;
@@ -58,6 +65,8 @@ interface OrderDetailScreenProps {
     };
   };
 }
+
+const READ_END_SLACK = 24; // còn cách đáy hợp đồng chừng này (px) thì coi như đã lướt hết
 
 const STATUS_MAP: Record<string, { label: string; color: string; bg: string }> = {
   DRAFT: { label: 'Đơn nháp', color: '#718096', bg: '#EDF2F7' },
@@ -108,6 +117,9 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
   // Contract Modal state
   const [contractModalVisible, setContractModalVisible] = useState<boolean>(false);
   const [contractLoading, setContractLoading] = useState<boolean>(false);
+  // Phải lướt hết hợp đồng mới cho ký: đo chiều cao khung để biết đã chạm đáy chưa.
+  const [contractReadEnd, setContractReadEnd] = useState<boolean>(false);
+  const contractViewH = useRef(0);
   const [contractData, setContractData] = useState<any | null>(null);
   const [customerProfile, setCustomerProfile] = useState<any | null>(null);
   const [signingLoading, setSigningLoading] = useState<boolean>(false);
@@ -125,14 +137,22 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
   // Handover confirmation state
   const [confirmingHandover, setConfirmingHandover] = useState<boolean>(false);
   const [confirmingReturn, setConfirmingReturn] = useState<boolean>(false);
+  // Biên bản đang mở (nhận / trả cây) và tín hiệu mở hộp "Không giao cây" từ trong biên bản.
+  const [recordKind, setRecordKind] = useState<'IN' | 'OUT' | null>(null);
+  const [declineSignal, setDeclineSignal] = useState(0);
 
   // Provider coordinates for transparent distance calculation
   const [providerCoords, setProviderCoords] = useState<{ lat: number; lng: number } | null>(null);
 
   // Care reports v2 (2-tier)
   const [careReports, setCareReports] = useState<CareReportItem[]>([]);
+  const [seenCareCount, setSeenCareCount] = useState<number>(0);
+  const [seenAddonCount, setSeenAddonCount] = useState<number>(0);
+  const [seenLoaded, setSeenLoaded] = useState<boolean>(false);
   const [refreshing, setRefreshing] = useState<boolean>(false);
   const [activeTab, setActiveTab] = useState<'overview' | 'care' | 'addons' | 'support'>('overview');
+  // Máy hẹp (< 360px): chữ tab nhỏ lại 1 cỡ và lề hẹp hơn để 4 tab vẫn đủ chữ trên 1 hàng.
+  const compactTabs = useWindowDimensions().width < 360;
   const [previewImageUrl, setPreviewImageUrl] = useState<string | null>(null);
 
   // Addons state (Dịch vụ thêm ngoài gói)
@@ -467,6 +487,33 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
     fetchDetail();
   }, [orderId]);
 
+  // Khi quay lại từ màn VideoCall (hoặc từ màn khác) → làm mới trạng thái cuộc gọi và đơn ngay.
+  useFocusEffect(
+    useCallback(() => {
+      fetchDetail(true);
+    }, [orderId])
+  );
+
+  // Đơn này đổi trạng thái (socket / quá hạn / mở lại app) → tải lại ngầm, không cần kéo làm mới.
+  useOrderLiveRefresh(orderId, () => fetchDetail(true));
+
+  // Lắng nghe socket cuộc gọi kết thúc / cuộc gọi mới cho đơn này để ẩn/hiện nút "Vào cuộc gọi" tức thì.
+  useEffect(() => {
+    const offEnded = socketService.onEnded((payload) => {
+      setActiveCall((prev) => (!prev || !payload?.callId || prev.id === payload.callId ? null : prev));
+      fetchDetail(true);
+    });
+    const offRinging = socketService.onRinging((payload) => {
+      if (payload?.orderId === orderId) {
+        fetchDetail(true);
+      }
+    });
+    return () => {
+      offEnded();
+      offRinging();
+    };
+  }, [orderId]);
+
   // Số phiếu báo đã gửi, hiện ở thẻ trong tab Hỗ trợ.
   useEffect(() => {
     paymentClaimService
@@ -474,6 +521,49 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
       .then((list) => setClaimsCount(list.length))
       .catch(() => {});
   }, [orderId]);
+
+  // Nạp số lượng Báo cáo / Dịch vụ thêm khách đã xem của đơn này từ AsyncStorage.
+  useEffect(() => {
+    let active = true;
+    const key = `order_seen_tabs_${orderId}`;
+    AsyncStorage.getItem(key)
+      .then((raw) => {
+        if (!active) return;
+        if (raw) {
+          const parsed = JSON.parse(raw) as { care?: number; addons?: number };
+          setSeenCareCount(Number(parsed.care) || 0);
+          setSeenAddonCount(Number(parsed.addons) || 0);
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setSeenLoaded(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, [orderId]);
+
+  // Khi khách mở tab "Báo cáo" hoặc "Dịch vụ thêm" → đánh dấu đã xem để tắt số đỏ.
+  useEffect(() => {
+    if (!seenLoaded) return;
+    let nextCare = seenCareCount;
+    let nextAddons = seenAddonCount;
+    if (activeTab === 'care' && careReports.length > seenCareCount) {
+      nextCare = careReports.length;
+      setSeenCareCount(nextCare);
+    }
+    if (activeTab === 'addons' && addons.length > seenAddonCount) {
+      nextAddons = addons.length;
+      setSeenAddonCount(nextAddons);
+    }
+    if (nextCare !== seenCareCount || nextAddons !== seenAddonCount) {
+      AsyncStorage.setItem(
+        `order_seen_tabs_${orderId}`,
+        JSON.stringify({ care: nextCare, addons: nextAddons })
+      ).catch(() => {});
+    }
+  }, [activeTab, careReports.length, addons.length, seenCareCount, seenAddonCount, seenLoaded, orderId]);
 
   // Fetch provider GPS if not on order object
   useEffect(() => {
@@ -517,6 +607,11 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
       });
     } catch (err: any) {
       console.error('Start video call failed:', err);
+      if (activeCall) {
+        // Nếu cuộc gọi cũ thực tế đã kết thúc → xoá trạng thái "Vào cuộc gọi" ngay để lần bấm sau gọi mới.
+        setActiveCall(null);
+        fetchDetail(true);
+      }
       const msg =
         err?.response?.data?.message || err?.message || 'Không thể bắt đầu cuộc gọi.';
       Alert.alert('Cuộc gọi video', Array.isArray(msg) ? msg.join('\n') : msg);
@@ -527,6 +622,7 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
 
   // Mở modal xem hợp đồng
   const handleOpenContract = async () => {
+    setContractReadEnd(false);
     setContractModalVisible(true);
     setContractLoading(true);
     try {
@@ -547,6 +643,7 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
 
   // Yêu cầu mở popup xác nhận ký hợp đồng cho Customer
   const handlePromptSignContract = () => {
+    if (!contractReadEnd) return;
     setCustomerAgreedTerms(false);
     setSignConfirmModalVisible(true);
   };
@@ -702,10 +799,17 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
   }
 
   let statusInfo = STATUS_MAP[order.status] || {
-    label: order.status,
+    label: 'Đang cập nhật',
     color: '#4A5568',
     bg: '#EDF2F7',
   };
+
+  // Cây vườn từ chối lúc nhận (handoverDecision = REJECT) không được chăm, không tính tiền.
+  const keptPlants = (order.plants || []).filter((p) => p.handoverDecision !== 'REJECT');
+  const rejectedPlants = (order.plants || []).filter((p) => p.handoverDecision === 'REJECT');
+  // Ảnh vườn chụp lúc nhận từng cây (bản thẩm định mới nhất) — để khách đối chiếu với ảnh mình chụp.
+  const handoverPhotosOf = (plantId: string) =>
+    order.handover?.assessments?.find((a) => a.plantId === plantId)?.photos ?? [];
 
   const isAwaitingDeposit =
     order.status === 'HANDOVER_AWAITING_CONFIRM' &&
@@ -724,6 +828,15 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
     : 'Chưa sắp xếp';
 
   const isCallable = CALLABLE_ORDER_STATUSES.includes(order.status as any);
+  // Có hợp đồng là xem lại được ở mọi bước (kể cả chờ thanh toán, đơn huỷ sau khi ký). Lúc chờ ký thì đã có
+  // thẻ "Hợp đồng chờ bạn ký" với nút Xem & Ký riêng.
+  const showContractBtn =
+    !!order.agreement && !(order.status === 'AGREEMENT_PENDING' && !order.isOverdue);
+  // Nút nhanh xem lại biên bản: đã có thẩm định và không đang ở bước chờ khách trả lời (thẻ của bước đó có nút riêng).
+  const showRecordIn =
+    (order.handover?.assessments?.length ?? 0) > 0 && order.status !== 'HANDOVER_AWAITING_CONFIRM';
+  const showRecordOut =
+    (order.returnHandover?.assessments?.length ?? 0) > 0 && order.status !== 'RETURN_AWAITING_CONFIRM';
 
   const formatSeconds = (sec: number | null) => {
     if (!sec || sec <= 0) return '0s';
@@ -759,11 +872,34 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
           </Text>
         </View>
 
+        {/* Lịch lấy cây: giờ hẹn, hạn tự huỷ (hẹn + 24 giờ) — chỉ đơn đã thanh toán / đang bàn giao */}
+        <PickupScheduleNotice order={order} />
+
         {/* Đơn đã huỷ: vì sao, ai huỷ, được hoàn bao nhiêu — tự ẩn với trạng thái khác */}
         <CancelledOrderCard order={order} />
 
+        {/* Đơn đã quá hạn xử lý (chờ bộ quét 1 phút ở BE đóng đơn). Đơn đã thanh toán / đang bàn giao thì thẻ
+            "Lịch lấy cây" ở trên đã báo "đang huỷ đơn" nên không lặp lại. */}
+        {order.isOverdue && order.status !== 'PAID' && order.status !== 'HANDOVER_IN_PROGRESS' && (
+          <View style={[styles.actionBannerCard, { borderColor: '#E53E3E', backgroundColor: '#FFF5F5' }]}>
+            <View style={styles.actionBannerHeader}>
+              <View style={[styles.actionIconCircle, { backgroundColor: '#FED7D7' }]}>
+                <Ionicons name="time-outline" size={22} color="#C53030" />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.actionBannerTitle, { color: '#C53030' }]}>
+                  Đơn hàng đã quá hạn xử lý
+                </Text>
+                <Text style={styles.actionBannerSub}>
+                  Hệ thống đang tự động cập nhật trạng thái đơn này (trong vòng 1 phút). Kéo xuống để làm mới.
+                </Text>
+              </View>
+            </View>
+          </View>
+        )}
+
         {/* Dynamic Action Section based on Order Status */}
-        {order.status === 'AGREEMENT_PENDING' && (
+        {!order.isOverdue && order.status === 'AGREEMENT_PENDING' && (
           <View style={[styles.actionBannerCard, { borderColor: '#DD6B20', backgroundColor: '#FFFAF0' }]}>
             <View style={styles.actionBannerHeader}>
               <View style={[styles.actionIconCircle, { backgroundColor: '#FEEBC8' }]}>
@@ -789,7 +925,7 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
           </View>
         )}
 
-        {order.status === 'AWAITING_PAYMENT' && (
+        {!order.isOverdue && order.status === 'AWAITING_PAYMENT' && (
           <View style={[styles.actionBannerCard, { borderColor: '#3182CE', backgroundColor: '#F7FAFC' }]}>
             <View style={styles.actionBannerHeader}>
               <View style={[styles.actionIconCircle, { backgroundColor: '#EBF8FF' }]}>
@@ -832,7 +968,7 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
           </View>
         )}
 
-        {order.status === 'HANDOVER_AWAITING_CONFIRM' && (
+        {!order.isOverdue && order.status === 'HANDOVER_AWAITING_CONFIRM' && (
           isAwaitingDeposit ? (
             <View style={[styles.actionBannerCard, { borderColor: '#3B82F6', backgroundColor: '#EFF6FF' }]}>
               <View style={styles.actionBannerHeader}>
@@ -848,6 +984,10 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
                   </Text>
                 </View>
               </View>
+              <TouchableOpacity style={styles.recordLinkBtn} onPress={() => setRecordKind('IN')} activeOpacity={0.85}>
+                <Ionicons name="reader-outline" size={16} color="#6027D2" />
+                <Text style={styles.recordLinkText}>Xem biên bản nhận cây</Text>
+              </TouchableOpacity>
             </View>
           ) : (
             <View style={[styles.actionBannerCard, { borderColor: '#D97706', backgroundColor: '#FFFBEB' }]}>
@@ -862,8 +1002,19 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
                   <Text style={styles.actionBannerSub}>
                     Nhà vườn đã hoàn tất thẩm định hiện trạng cây tại vườn. Vui lòng xác nhận để kích hoạt chu kỳ chăm sóc.
                   </Text>
+                  {rejectedPlants.length > 0 && (
+                    <Text style={{ fontSize: 12, color: '#B45309', marginTop: 4, fontWeight: '600' }}>
+                      Nhà vườn nhận {keptPlants.length}/{(order.plants || []).length} cây — từ chối:{' '}
+                      {rejectedPlants.map((p) => p.name).join(', ')} (không tính tiền).
+                    </Text>
+                  )}
                 </View>
               </View>
+              {/* Biên bản đầy đủ: ảnh bạn chụp cạnh ảnh vườn chụp, quyết định và ghi chú từng cây. */}
+              <TouchableOpacity style={styles.recordLinkBtn} onPress={() => setRecordKind('IN')} activeOpacity={0.85}>
+                <Ionicons name="reader-outline" size={16} color="#6027D2" />
+                <Text style={styles.recordLinkText}>Xem biên bản nhận cây</Text>
+              </TouchableOpacity>
               <TouchableOpacity
                 style={[styles.primaryActionBtn, { backgroundColor: '#6027D2' }]}
                 onPress={handleConfirmHandover}
@@ -905,43 +1056,11 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
               </View>
             </View>
 
-            {order.returnHandover?.assessments && order.returnHandover.assessments.length > 0 && (
-              <View style={{ marginTop: 8, marginBottom: 8 }}>
-                {order.returnHandover.assessments.map((a, idx) => (
-                  <View
-                    key={a.id || idx}
-                    style={{
-                      backgroundColor: '#FFFFFF',
-                      borderRadius: 10,
-                      padding: 10,
-                      marginBottom: 6,
-                      borderWidth: 1,
-                      borderColor: '#A7F3D0',
-                    }}
-                  >
-                    <Text style={{ fontSize: 12, fontWeight: '700', color: '#065F46' }}>
-                      Tình trạng trả cây #{idx + 1}
-                    </Text>
-                    {a.note ? (
-                      <Text style={{ fontSize: 11, color: '#374151', marginTop: 2 }}>{a.note}</Text>
-                    ) : null}
-                    {a.photos && a.photos.length > 0 && (
-                      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginTop: 6 }}>
-                        {a.photos.map((ph, pIdx) => (
-                          <TouchableOpacity
-                            key={ph.id || pIdx}
-                            activeOpacity={0.85}
-                            onPress={() => setPreviewImageUrl(ph.photoUrl)}
-                          >
-                            <Image source={{ uri: ph.photoUrl }} style={styles.photoThumb} />
-                          </TouchableOpacity>
-                        ))}
-                      </ScrollView>
-                    )}
-                  </View>
-                ))}
-              </View>
-            )}
+            {/* Biên bản trả cây: tình trạng lá / rễ / sâu bệnh, ghi chú và ảnh vườn chụp lúc trả từng cây. */}
+            <TouchableOpacity style={styles.recordLinkBtn} onPress={() => setRecordKind('OUT')} activeOpacity={0.85}>
+              <Ionicons name="reader-outline" size={16} color="#6027D2" />
+              <Text style={styles.recordLinkText}>Xem biên bản trả cây</Text>
+            </TouchableOpacity>
 
             <TouchableOpacity
               style={[styles.primaryActionBtn, { backgroundColor: '#059669' }]}
@@ -962,11 +1081,25 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
         )}
 
         {/* Khách rút / huỷ đơn / không giao cây — tự ẩn ở trạng thái BE không cho huỷ */}
-        <CustomerCancelSection order={order} onChanged={() => fetchDetail()} />
+        <CustomerCancelSection order={order} onChanged={() => fetchDetail()} openSignal={declineSignal} />
+
+        {/* Biên bản nhận / trả cây (components/order/HandoverRecordSheet) */}
+        <HandoverRecordSheet
+          visible={!!recordKind}
+          kind={recordKind ?? 'IN'}
+          order={order}
+          onClose={() => setRecordKind(null)}
+          onConfirm={recordKind === 'OUT' ? handleConfirmReturn : handleConfirmHandover}
+          onDecline={() => {
+            // Mở đúng hộp "Không giao cây" (xem trước số tiền hoàn) của thẻ huỷ bên dưới.
+            setRecordKind(null);
+            setDeclineSignal((n) => n + 1);
+          }}
+          confirming={recordKind === 'OUT' ? confirmingReturn : confirmingHandover}
+        />
 
         {/* Compact Quick Action Bar */}
-        {(isCallable ||
-          ['PAID', 'HANDOVER_IN_PROGRESS', 'HANDOVER_AWAITING_CONFIRM', 'IN_CARE', 'RETURN_IN_PROGRESS', 'RETURN_AWAITING_CONFIRM', 'COMPLETED', 'DISPUTED'].includes(order.status)) && (
+        {(isCallable || showContractBtn || showRecordIn || showRecordOut) && (
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 14 }}>
             {isCallable && (
               <TouchableOpacity
@@ -999,7 +1132,7 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
               </TouchableOpacity>
             )}
 
-            {['PAID', 'HANDOVER_IN_PROGRESS', 'HANDOVER_AWAITING_CONFIRM', 'IN_CARE', 'RETURN_IN_PROGRESS', 'RETURN_AWAITING_CONFIRM', 'COMPLETED', 'DISPUTED'].includes(order.status) && (
+            {showContractBtn && (
               <TouchableOpacity
                 onPress={handleOpenContract}
                 activeOpacity={0.8}
@@ -1020,6 +1153,20 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
               >
                 <Ionicons name="document-text-outline" size={16} color="#6027D2" />
                 <Text style={{ color: '#6027D2', fontWeight: '700', fontSize: 12 }}>Hợp đồng</Text>
+              </TouchableOpacity>
+            )}
+
+            {showRecordIn && (
+              <TouchableOpacity onPress={() => setRecordKind('IN')} activeOpacity={0.8} style={styles.quickRecordBtn}>
+                <Ionicons name="reader-outline" size={16} color="#6027D2" />
+                <Text style={{ color: '#6027D2', fontWeight: '700', fontSize: 12 }}>Biên bản nhận cây</Text>
+              </TouchableOpacity>
+            )}
+
+            {showRecordOut && (
+              <TouchableOpacity onPress={() => setRecordKind('OUT')} activeOpacity={0.8} style={styles.quickRecordBtn}>
+                <Ionicons name="reader-outline" size={16} color="#6027D2" />
+                <Text style={{ color: '#6027D2', fontWeight: '700', fontSize: 12 }}>Biên bản trả cây</Text>
               </TouchableOpacity>
             )}
 
@@ -1148,12 +1295,12 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
               {
                 key: 'care',
                 label: 'Báo cáo',
-                badge: careReports.length,
+                badge: seenLoaded ? Math.max(0, careReports.length - seenCareCount) : 0,
               },
               {
                 key: 'addons',
                 label: 'Dịch vụ thêm',
-                badge: addons.length,
+                badge: seenLoaded ? Math.max(0, addons.length - seenAddonCount) : 0,
               },
               { key: 'support', label: 'Hỗ trợ' },
             ] as Array<{
@@ -1164,23 +1311,33 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
           ).map((tab) => {
             const active = activeTab === tab.key;
             return (
+              // Tab rộng theo chữ (flexGrow + flexBasis auto) thay vì chia đều 4 phần: "Dịch vụ thêm" dài hơn
+              // nên được nhiều chỗ hơn, không bị gãy 2 dòng. Số đếm nằm cùng hàng với chữ, không treo ra ngoài
+              // đè sang tab bên cạnh như trước.
               <TouchableOpacity
                 key={tab.key}
                 onPress={() => setActiveTab(tab.key)}
                 style={{
-                  flex: 1,
+                  flexGrow: 1,
+                  flexShrink: 1,
+                  flexBasis: 'auto',
+                  minWidth: 0,
                   paddingVertical: 9,
+                  paddingHorizontal: compactTabs ? 3 : 6,
                   borderRadius: 9,
                   backgroundColor: active ? '#FFFFFF' : 'transparent',
                   alignItems: 'center',
                   justifyContent: 'center',
-                  position: 'relative',
                 }}
               >
-                <View style={{ position: 'relative', alignItems: 'center', justifyContent: 'center' }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: compactTabs ? 3 : 4, maxWidth: '100%' }}>
                   <Text
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                    minimumFontScale={0.85}
                     style={{
-                      fontSize: 12,
+                      flexShrink: 1,
+                      fontSize: compactTabs ? 11 : 12,
                       fontWeight: active ? '700' : '600',
                       color: active ? '#6027D2' : '#4A5568',
                     }}
@@ -1190,18 +1347,13 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
                   {Boolean(tab.badge && tab.badge > 0) && (
                     <View
                       style={{
-                        position: 'absolute',
-                        top: -7,
-                        right: -13,
                         minWidth: 16,
                         height: 16,
                         borderRadius: 8,
                         backgroundColor: '#E53E3E',
                         alignItems: 'center',
                         justifyContent: 'center',
-                        paddingHorizontal: 3,
-                        borderWidth: 1.5,
-                        borderColor: active ? '#FFFFFF' : '#EDF2F7',
+                        paddingHorizontal: 4,
                       }}
                     >
                       <Text
@@ -1330,10 +1482,20 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
           <>
         {/* Plants List */}
         <View style={styles.card}>
-          <Text style={styles.cardTitle}>Danh sách cây lan ({order.plantCount || 0})</Text>
+          <Text style={styles.cardTitle}>Danh sách cây lan ({keptPlants.length || order.plantCount || 0})</Text>
 
-          {order.plants && order.plants.length > 0 ? (
-            order.plants.map((plant, index) => (
+          {/* Cây nhà vườn từ chối lúc nhận: ở lại với khách, không tính tiền → không nằm trong danh sách chăm. */}
+          {rejectedPlants.length > 0 && (
+            <View style={styles.rejectedPlantsBox}>
+              <Text style={styles.rejectedPlantsText}>
+                Nhà vườn đã từ chối nhận: {rejectedPlants.map((p) => p.name).join(', ')} — cây ở lại với bạn, không tính
+                tiền.
+              </Text>
+            </View>
+          )}
+
+          {keptPlants.length > 0 ? (
+            keptPlants.map((plant, index) => (
               <View key={plant.id} style={styles.plantItem}>
                 <Text style={styles.plantName}>
                   #{index + 1}. {plant.name}
@@ -1342,7 +1504,10 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
                   <Text style={styles.plantSpecies}>Giống: {plant.speciesName}</Text>
                 ) : null}
 
-                {/* Photos */}
+                {/* Photos: ảnh khách chụp lúc gửi + ảnh nhà vườn chụp lúc nhận (2 bộ riêng, không đè nhau) */}
+                {plant.initialPhotos && plant.initialPhotos.length > 0 && handoverPhotosOf(plant.id).length > 0 ? (
+                  <Text style={styles.photoGroupLabel}>Ảnh bạn chụp lúc gửi</Text>
+                ) : null}
                 {plant.initialPhotos && plant.initialPhotos.length > 0 ? (
                   <ScrollView
                     horizontal
@@ -1362,6 +1527,22 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
                 ) : (
                   <Text style={styles.noPhotoText}>Chưa có ảnh hiện trạng</Text>
                 )}
+                {handoverPhotosOf(plant.id).length > 0 ? (
+                  <>
+                    <Text style={styles.photoGroupLabel}>Ảnh nhà vườn chụp khi nhận cây</Text>
+                    <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.photosScroll}>
+                      {handoverPhotosOf(plant.id).map((p, pIdx) => (
+                        <TouchableOpacity
+                          key={`${p.photoUrl}-${pIdx}`}
+                          activeOpacity={0.85}
+                          onPress={() => setPreviewImageUrl(p.photoUrl)}
+                        >
+                          <Image source={{ uri: p.photoUrl }} style={styles.photoThumb} />
+                        </TouchableOpacity>
+                      ))}
+                    </ScrollView>
+                  </>
+                ) : null}
               </View>
             ))
           ) : (
@@ -1739,12 +1920,39 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
                         </View>
                       )}
 
+                      {/* Lý do hết hạn / tự đóng add-on */}
+                      {ad.status === 'EXPIRED' && (
+                        <View style={{ marginTop: 10, padding: 10, borderRadius: 8, backgroundColor: '#F3F4F6', borderWidth: 1, borderColor: '#E5E7EB' }}>
+                          <Text style={{ fontSize: 12, color: '#4B5563', lineHeight: 17 }}>
+                            <Text style={{ fontWeight: '700' }}>Lý do đóng: </Text>
+                            {ad.expiredReason === 'ORDER_CANCELLED'
+                              ? 'Đơn hàng đã bị huỷ.'
+                              : ad.expiredReason === 'PLANT_REJECTED'
+                              ? 'Chậu cây này không được tiếp nhận khi bàn giao.'
+                              : ad.expiredReason === 'ORDER_RETURNING'
+                              ? 'Đơn hàng đã chuyển sang giai đoạn trả cây.'
+                              : ad.expiredReason === 'NOT_PAID'
+                              ? 'Quá hạn thanh toán.'
+                              : 'Hết thời gian phản hồi.'}
+                          </Text>
+                        </View>
+                      )}
+
                       {/* Actions for PENDING status */}
                       {ad.status === 'PENDING' && (
+                        order.status !== 'IN_CARE' ? (
+                          <View style={{ marginTop: 10, padding: 10, borderRadius: 8, backgroundColor: '#F5F3FF', borderWidth: 1, borderColor: '#DDD6FE' }}>
+                            <Text style={{ fontSize: 12, color: '#5B21B6', lineHeight: 17 }}>
+                              Nhà vườn đã đề xuất sớm trong lúc khám nhận cây. Bạn có thể đồng ý và thanh toán dịch vụ này sau khi đơn chuyển sang giai đoạn Đang chăm sóc (hạn phản hồi sẽ bắt đầu tính từ lúc đó).
+                            </Text>
+                          </View>
+                        ) : (
                         <View style={{ marginTop: 10, paddingTop: 10, borderTopWidth: 1, borderTopColor: '#EDF2F7' }}>
-                          <Text style={{ fontSize: 11, color: '#D97706', marginBottom: 8 }}>
-                            Hạn phản hồi: {new Date(ad.respondDueAt).toLocaleString('vi-VN')}
-                          </Text>
+                          {ad.respondDueAt ? (
+                            <Text style={{ fontSize: 11, color: '#D97706', marginBottom: 8 }}>
+                              Hạn phản hồi: {new Date(ad.respondDueAt).toLocaleString('vi-VN')}
+                            </Text>
+                          ) : null}
 
                           <TextInput
                             value={addonNotes[ad.id] || ''}
@@ -1804,6 +2012,7 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
                             </TouchableOpacity>
                           </View>
                         </View>
+                        )
                       )}
 
                       {/* Action for ACCEPTED status: Pay via QR */}
@@ -2136,11 +2345,27 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
 
               return (
                 <View style={{ flex: 1 }}>
-                  <ScrollView style={styles.modalScrollView} contentContainerStyle={styles.modalScrollContent}>
+                  <ScrollView
+                    style={styles.modalScrollView}
+                    contentContainerStyle={styles.modalScrollContent}
+                    scrollEventThrottle={64}
+                    onLayout={(e) => {
+                      contractViewH.current = e.nativeEvent.layout.height;
+                    }}
+                    onContentSizeChange={(_w, h) => {
+                      // Hợp đồng ngắn hơn khung thì không cần cuộn.
+                      if (contractViewH.current && h <= contractViewH.current + READ_END_SLACK) setContractReadEnd(true);
+                    }}
+                    onScroll={({ nativeEvent: { layoutMeasurement, contentOffset, contentSize } }) => {
+                      if (layoutMeasurement.height + contentOffset.y >= contentSize.height - READ_END_SLACK) {
+                        setContractReadEnd(true);
+                      }
+                    }}
+                  >
                     {/* Header Quốc hiệu & Tiêu ngữ */}
                     <View style={styles.contractCard}>
                       <View style={styles.nationHeaderBox}>
-                        <Text style={styles.nationTitle}>CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM</Text>
+                        <Text style={styles.nationTitle} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM</Text>
                         <Text style={styles.nationSubtitle}>Độc lập – Tự do – Hạnh phúc</Text>
                         <View style={styles.nationDivider} />
                       </View>
@@ -2480,20 +2705,27 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
                   </ScrollView>
 
                   {/* Bottom sign button inside modal if not yet signed */}
-                  {order.status === 'AGREEMENT_PENDING' && !isCustomerSigned ? (
+                  {order.status === 'AGREEMENT_PENDING' && !order.isOverdue && !isCustomerSigned ? (
                     <View style={styles.modalBottomBar}>
+                      {/* Phải lướt hết hợp đồng tới cuối mới được ký. */}
                       <TouchableOpacity
-                        style={styles.modalSignBtn}
+                        style={[styles.modalSignBtn, !contractReadEnd && { opacity: 0.5 }]}
                         onPress={handlePromptSignContract}
-                        disabled={signingLoading}
+                        disabled={signingLoading || !contractReadEnd}
                         activeOpacity={0.85}
                       >
                         {signingLoading ? (
                           <ActivityIndicator color="#FFFFFF" size="small" />
                         ) : (
                           <>
-                            <Ionicons name="finger-print" size={20} color="#FFFFFF" />
-                            <Text style={styles.modalSignBtnText}>Tôi đồng ý & Ký hợp đồng điện tử</Text>
+                            <Ionicons
+                              name={contractReadEnd ? 'finger-print' : 'arrow-down-circle-outline'}
+                              size={20}
+                              color="#FFFFFF"
+                            />
+                            <Text style={styles.modalSignBtnText}>
+                              {contractReadEnd ? 'Tôi đồng ý & Ký hợp đồng điện tử' : 'Lướt hết hợp đồng để ký'}
+                            </Text>
                           </>
                         )}
                       </TouchableOpacity>
@@ -3510,6 +3742,34 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
 };
 
 const styles = StyleSheet.create({
+  // Nút mở biên bản nhận / trả cây (trong thẻ bước và ở thanh nút nhanh)
+  recordLinkBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    marginTop: 10,
+    paddingVertical: 10,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#DDD6FE',
+    backgroundColor: '#FFFFFF',
+  },
+  recordLinkText: { color: '#6027D2', fontWeight: '700', fontSize: 13 },
+  quickRecordBtn: {
+    flex: 1,
+    minWidth: 130,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#DDD6FE',
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    borderRadius: 10,
+  },
   safeArea: {
     flex: 1,
     backgroundColor: '#F7FAFC',
@@ -3711,6 +3971,25 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     padding: 10,
     marginBottom: 10,
+  },
+  rejectedPlantsBox: {
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: 10,
+    padding: 10,
+    marginBottom: 10,
+  },
+  rejectedPlantsText: {
+    fontSize: 12,
+    color: '#64748B',
+    lineHeight: 17,
+  },
+  photoGroupLabel: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: '#6B7280',
+    marginTop: 6,
   },
   plantName: {
     fontSize: 14,
@@ -4006,11 +4285,14 @@ const styles = StyleSheet.create({
     lineHeight: 16,
   },
   contractSectionTitle: {
+    flex: 1,
+    flexShrink: 1,
     fontSize: 12,
     fontWeight: '800',
     color: '#6027D2',
     textTransform: 'uppercase',
     letterSpacing: 0.5,
+    lineHeight: 17,
   },
   partyBoxA: {
     backgroundColor: '#F8F6FC',
@@ -4018,6 +4300,7 @@ const styles = StyleSheet.create({
     padding: 12,
     borderWidth: 1,
     borderColor: '#ECE7FA',
+    overflow: 'hidden',
   },
   partyBadgeA: {
     alignSelf: 'flex-start',
@@ -4042,6 +4325,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#DCFCE7',
     marginTop: 10,
+    overflow: 'hidden',
   },
   partyBadgeB: {
     alignSelf: 'flex-start',
@@ -4068,18 +4352,22 @@ const styles = StyleSheet.create({
   partyRow: {
     flexDirection: 'row',
     alignItems: 'flex-start',
+    gap: 6,
     marginTop: 4,
   },
   partyRowLabel: {
     fontSize: 11.5,
     color: '#94A3B8',
-    width: 90,
+    width: 86,
     flexShrink: 0,
   },
   partyRowVal: {
+    flex: 1,
+    flexShrink: 1,
     fontSize: 11.5,
     color: '#4B4764',
     fontWeight: '500',
+    lineHeight: 17,
   },
   innerCardWrapper: {
     backgroundColor: '#FAF9FD',
@@ -4087,6 +4375,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#ECE7FA',
     padding: 12,
+    overflow: 'hidden',
   },
   contractInfoRow: {
     flexDirection: 'row',
@@ -4101,12 +4390,16 @@ const styles = StyleSheet.create({
     fontSize: 11.5,
     color: '#94A3B8',
     flexShrink: 0,
+    maxWidth: '46%',
   },
   infoValueDark: {
+    flex: 1,
+    flexShrink: 1,
     fontSize: 11.5,
     fontWeight: '600',
     color: '#1E1B2E',
     textAlign: 'right',
+    lineHeight: 17,
   },
   contractPlantCard: {
     backgroundColor: '#FAF9FD',
@@ -4115,6 +4408,7 @@ const styles = StyleSheet.create({
     borderColor: '#ECE7FA',
     padding: 10,
     marginBottom: 8,
+    overflow: 'hidden',
   },
   contractPlantName: {
     fontSize: 12.5,
@@ -4124,15 +4418,21 @@ const styles = StyleSheet.create({
   pricingRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
+    alignItems: 'flex-start',
+    gap: 8,
     paddingVertical: 6,
     borderBottomWidth: 1,
     borderBottomColor: '#F1F5F9',
   },
   pricingLabel: {
+    flex: 1,
+    flexShrink: 1,
     fontSize: 12,
     color: '#6B7280',
   },
   pricingValue: {
+    flexShrink: 0,
+    textAlign: 'right',
     fontSize: 12,
     fontWeight: '600',
     color: '#1E1B2E',

@@ -443,14 +443,20 @@ export class PaymentsService {
 
     // (6) Đủ tiền → nguyên tử hoá 5 thao tác trong 1 transaction DB.
     assertTransition(order.status, 'PAID');
-    const processed = await this.dataSource.transaction(async (manager) => {
+    const outcome = await this.dataSource.transaction(async (manager) => {
       // Khóa dòng đơn + re-check: 2 webhook khác txnId cùng trả 1 đơn chỉ 1 cái ăn.
       const lockedOrder = await manager.findOne(ServiceOrder, {
         where: { id: order.id },
         lock: { mode: 'pessimistic_write' },
       });
       if (!lockedOrder || lockedOrder.status !== 'AWAITING_PAYMENT') {
-        return false;
+        return 'ORDER_NOT_AWAITING_PAYMENT' as const;
+      }
+      // Kiểm lại hạn SAU khoá: tiền qua kiểm nhanh lúc 14:59:59.9 nhưng chờ khoá tới 15:00:00.05
+      // thì đã quá hạn — không ghi nhận. Một `now` dùng chung cho kiểm hạn, thối dư và paidAt.
+      const now = new Date();
+      if (isPastDue(lockedOrder.paymentDueAt, now)) {
+        return 'PAYMENT_DEADLINE_PASSED' as const;
       }
 
       const txn = await this.saveSuccessTransaction(
@@ -493,7 +499,7 @@ export class PaymentsService {
         'ORDER',
         transferAmount - amountDue,
         'CUSTOMER',
-        new Date(),
+        now,
         txn.id,
       );
       if (declaredAmount > 0n) {
@@ -522,23 +528,27 @@ export class PaymentsService {
       );
 
       lockedOrder.status = 'PAID';
-      lockedOrder.paidAt = new Date();
+      lockedOrder.paidAt = now;
       await manager.save(lockedOrder);
       await manager.update(PaymentWebhookLog, log.id, { processed: true });
-      return true;
+      return 'PAID' as const;
     });
 
-    if (!processed) {
-      // Thua re-check (đơn vừa được webhook khác trả xong) — tiền vẫn phải vào sổ.
+    if (outcome !== 'PAID') {
+      // Thua re-check (đơn vừa được webhook khác trả xong / bị huỷ) hoặc hạn trôi qua trong lúc chờ khoá
+      // — tiền vẫn phải vào sổ, chờ admin xử.
+      this.logger.warn(
+        `Webhook ${sepayTxnId}: đơn ${orderCode} bỏ qua sau khi khoá (${outcome})`,
+      );
       await this.recordPendingTransaction(
         log,
         sepayTxnId,
         dto,
         rawBody,
         order.id,
-        'ORDER_NOT_AWAITING_PAYMENT',
+        outcome,
       );
-      return { success: true, ignored: 'ORDER_NOT_AWAITING_PAYMENT' };
+      return { success: true, ignored: outcome };
     }
     await this.notifications?.notifyOrderPartiesSafe(order, {
       customer: {

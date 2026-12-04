@@ -2,6 +2,7 @@ import axios from 'axios';
 import { Platform } from 'react-native';
 import { storage, onTokenChange } from '../utils/storage';
 import { navigationRef } from '../navigation/navigationRef';
+import { emitOrderChanged, orderIdFromUrl } from '../services/orderEvents';
 
 // @ts-ignore
 import Constants from 'expo-constants';
@@ -145,7 +146,10 @@ const ERROR_CODE_MAP: Record<string, string> = {
   PROVIDER_GPS_MISSING: 'Nhà vườn này chưa cập nhật vị trí nhận cây. Vui lòng chọn nhà vườn khác.',
   DISTANCE_SERVICE_UNAVAILABLE: 'Hệ thống tính khoảng cách đang tạm bận. Vui lòng thử lại sau giây lát.',
   OSRM_NOT_CONFIGURED: 'Hệ thống định tuyến đang bảo trì. Vui lòng thử lại sau.',
+  SHIPPING_RATE_NOT_CONFIGURED: 'Hệ thống chưa cấu hình bảng phí lấy cây. Vui lòng thử lại sau hoặc liên hệ hỗ trợ.',
+  PICKUP_TOO_FAR: 'Địa chỉ lấy cây vượt quá phạm vi khoảng cách hỗ trợ. Vui lòng chọn địa chỉ gần hơn hoặc nhà vườn khác.',
   PICKUP_TIME_IN_PAST: 'Thời gian hẹn lấy cây phải lớn hơn thời điểm hiện tại.',
+  PICKUP_TOO_SOON: 'Thời gian hẹn lấy cây phải cách hiện tại hơn 3 giờ.',
   PLANT_COUNT_EXCEEDS_PACKAGE: 'Số lượng chậu cây vượt quá giới hạn tối đa của gói dịch vụ.',
   MISSING_INITIAL_PHOTO: 'Vui lòng chụp ít nhất 1 ảnh hiện trạng ban đầu cho mỗi chậu cây.',
   DECLARED_VALUE_REQUIRED: 'Vui lòng nhập giá trị khai báo cho chậu cây.',
@@ -153,7 +157,7 @@ const ERROR_CODE_MAP: Record<string, string> = {
   DECLARED_VALUE_RANGE_INVALID: 'Khoảng giá trị khai báo tối thiểu và tối đa chưa hợp lệ.',
   INVALID_STATE_TRANSITION: 'Trạng thái đơn hàng vừa được cập nhật. Vui lòng tải lại trang.',
   ORDER_NOT_FOUND: 'Không tìm thấy thông tin đơn hàng.',
-  ORDER_DEADLINE_PASSED: 'Đã quá hạn trả lời biên bản nhận cây. Hệ thống sẽ tự xử lý đơn này.',
+  ORDER_DEADLINE_PASSED: 'Đơn hàng đã quá hạn xử lý. Hệ thống sẽ tự động cập nhật trạng thái đơn này.',
   ESCROW_BALANCE_INSUFFICIENT: 'Hệ thống chưa đối soát xong tiền của đơn. Vui lòng thử lại sau hoặc liên hệ hỗ trợ.',
   SERVICE_ORDER_NOT_FOUND: 'Không tìm thấy thông tin đơn hàng.',
   ORDER_NOT_EDITABLE: 'Đơn hàng đã gửi nên không thể chỉnh sửa thêm.',
@@ -168,6 +172,8 @@ const ERROR_CODE_MAP: Record<string, string> = {
   VIDEO_CALL_IN_PROGRESS: 'Đang có một cuộc gọi video khác diễn ra trên đơn hàng này.',
   VIDEO_CALL_ENDED: 'Cuộc gọi video này đã kết thúc.',
   VIDEO_CALL_NOT_RINGING: 'Cuộc gọi không còn đổ chuông.',
+  CALLEE_BUSY: 'Đối phương hiện đang trong cuộc gọi khác. Vui lòng thử lại sau.',
+  CALLER_BUSY: 'Bạn đang có một cuộc gọi khác đang diễn ra.',
   VIDEO_PROVIDER_UNAVAILABLE: 'Dịch vụ gọi video đang tạm bận. Vui lòng thử lại sau.',
   EKYC_ALREADY_VERIFIED: 'Tài khoản của bạn đã hoàn tất xác thực định danh trước đó.',
   EKYC_OCR_FAILED: 'Không thể đọc thông tin trên thẻ CCCD. Vui lòng chụp lại rõ nét và đủ ánh sáng.',
@@ -260,6 +266,23 @@ export function toFriendlyUserMessage(raw: unknown): string {
   return text;
 }
 
+/**
+ * BE trả cùng mã ORDER_DEADLINE_PASSED cho nhiều bước — đoán bước theo API vừa gọi để nói rõ quá hạn gì,
+ * hệ thống sẽ làm gì, tiền ra sao (app khách).
+ */
+function deadlinePassedMessage(url = ''): string {
+  if (/\/agreement\/sign/.test(url)) {
+    return 'Đã quá hạn ký hợp đồng. Hệ thống sẽ tự huỷ đơn trong khoảng 1 phút. Bạn chưa thanh toán nên không mất tiền.';
+  }
+  if (/\/orders\/[^/]+\/payment\/qr/.test(url)) {
+    return 'Đã quá hạn thanh toán. Hệ thống sẽ tự huỷ đơn trong khoảng 1 phút. Đừng chuyển khoản vào đơn này. Nếu đã lỡ chuyển, hãy gửi phiếu báo chuyển tiền để admin hoàn lại.';
+  }
+  if (/\/handover\/(confirm|decline)/.test(url)) {
+    return 'Đã quá 2 giờ để trả lời biên bản nhận cây. Hệ thống sẽ tự huỷ đơn: vườn giữ phí lấy cây, phần còn lại hoàn cho bạn.';
+  }
+  return 'Đơn đã quá hạn ở bước này. Hệ thống sẽ tự cập nhật trong khoảng 1 phút. Kéo xuống để làm mới.';
+}
+
 apiClient.interceptors.response.use(
   (response) => response,
   async (error) => {
@@ -305,7 +328,12 @@ apiClient.interceptors.response.use(
     // Làm sạch thông báo lỗi trước khi trả về cho các màn hình hiển thị
     if (error?.response?.data && typeof error.response.data === 'object') {
       const rawMsg = error.response.data.message;
-      if (rawMsg && rawMsg !== 'GOOGLE_ACCOUNT_NOT_REGISTERED') {
+      if (rawMsg === 'ORDER_DEADLINE_PASSED') {
+        error.response.data.rawCode = rawMsg;
+        error.response.data.message = deadlinePassedMessage(originalRequest?.url);
+        // Màn đơn đang mở tự tải lại để hiện trạng thái quá hạn và ẩn nút.
+        emitOrderChanged(orderIdFromUrl(originalRequest?.url));
+      } else if (rawMsg && rawMsg !== 'GOOGLE_ACCOUNT_NOT_REGISTERED') {
         error.response.data.rawCode = rawMsg;
         error.response.data.message = toFriendlyUserMessage(rawMsg);
       }

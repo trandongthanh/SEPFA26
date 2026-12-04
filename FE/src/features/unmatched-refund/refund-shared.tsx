@@ -4,8 +4,9 @@
 // đã chuyển tiền (khớp BE payment-claim-rules.ts) và ô chọn tài khoản nhận + ghi chú.
 // Dùng ở trang Tiền chưa khớp và hộp thoại "Hoàn tiền theo phiếu báo" ở trang Phiếu báo.
 import React from 'react';
-import { Form, Input, Radio, Tooltip } from 'antd';
+import { Form, Input, Radio } from 'antd';
 import type { FormInstance } from 'antd';
+import BankSelect from '@/components/BankSelect';
 import {
   RefundUnmatchedPayload,
   UnmatchedReason,
@@ -158,6 +159,8 @@ export function RefundAccountFields({
   notePlaceholder?: string;
 }) {
   const bankChoice = Form.useWatch('bankChoice', form);
+  const watchedBankName = Form.useWatch('bankName', form);
+  const watchedBankBin = Form.useWatch('bankBin', form);
   const { suggestedBank, usingOtherAccount, noteRequired } = refundRules(txn, bankChoice);
 
   return (
@@ -195,12 +198,26 @@ export function RefundAccountFields({
 
       {usingOtherAccount && (
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-3">
+          <Form.Item name="bankBin" hidden>
+            <Input />
+          </Form.Item>
           <Form.Item
             name="bankName"
             label="Ngân hàng"
-            rules={[{ required: true, whitespace: true, message: 'Nhập tên ngân hàng' }, { max: 100 }]}
+            rules={[{ required: true, whitespace: true, message: 'Chọn ngân hàng' }, { max: 100 }]}
+            className="sm:col-span-2"
           >
-            <Input placeholder="VD: MBBank" />
+            <BankSelect
+              bankBin={watchedBankBin}
+              bankName={watchedBankName}
+              className="!w-full"
+              onSelectBank={(bank) => {
+                form.setFieldsValue({
+                  bankName: bank?.bankName ?? '',
+                  bankBin: bank?.bankBin ?? '',
+                });
+              }}
+            />
           </Form.Item>
           <Form.Item
             name="bankAccount"
@@ -215,17 +232,6 @@ export function RefundAccountFields({
             rules={[{ required: true, whitespace: true, message: 'Nhập tên chủ tài khoản' }, { max: 100 }]}
           >
             <Input placeholder="VD: NGUYEN VAN A" />
-          </Form.Item>
-          <Form.Item
-            name="bankBin"
-            label={
-              <Tooltip title="Mã 6 số của ngân hàng, dùng để tạo mã VietQR. Có thể bỏ trống.">
-                <span>Mã BIN (không bắt buộc)</span>
-              </Tooltip>
-            }
-            rules={[{ pattern: /^\d{6}$/, message: 'Mã BIN gồm 6 chữ số' }]}
-          >
-            <Input placeholder="VD: 970422" maxLength={6} />
           </Form.Item>
         </div>
       )}

@@ -10,16 +10,15 @@ import {
   IsUUID,
   Matches,
   MaxLength,
+  ValidateBy,
   ValidateNested,
   Min,
   Max,
 } from 'class-validator';
+import { parseIsoWithTz } from '../../common/iso-datetime';
 
 // D4: chuỗi SỐ NGUYÊN dương (VNĐ) — chặn dấu chấm/âm/rỗng để BigInt() không ném (500).
 const MONEY_INT = /^\d{1,15}$/;
-// D8: ISO 8601 BẮT BUỘC có múi giờ (Z hoặc ±hh:mm) — tránh lệch giờ do TZ của server.
-const ISO_WITH_TZ =
-  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?(\.\d+)?(Z|[+-]\d{2}:\d{2})$/;
 
 export class CreateOrderPlantDto {
   @IsString()
@@ -51,10 +50,15 @@ export class CreateOrderDto {
   servicePackageId!: string;
 
   // Giờ hẹn lấy cây (ISO 8601 CÓ múi giờ) — mốc duy nhất của luật hủy;
-  // "phải ở tương lai" do service check. D8: bắt buộc TZ để không lệch giờ trên prod.
-  @Matches(ISO_WITH_TZ, {
-    message:
-      'scheduledPickupAt phải là ISO 8601 kèm múi giờ (vd 2026-08-05T08:00:00+07:00)',
+  // "phải còn hơn 3 giờ" do service check. D8: bắt buộc TZ để không lệch giờ trên prod.
+  // Một câu lỗi cho cả sai hình dạng lẫn ngày không có thật (31/02, tháng 13, 25 giờ).
+  @ValidateBy({
+    name: 'isIsoDateTimeWithTz',
+    validator: {
+      validate: (value: unknown) => parseIsoWithTz(value) !== null,
+      defaultMessage: () =>
+        'scheduledPickupAt phải là ISO 8601 kèm múi giờ và là ngày giờ có thật (vd 2026-08-05T08:00:00+07:00)',
+    },
   })
   scheduledPickupAt!: string;
 

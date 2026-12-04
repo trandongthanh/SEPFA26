@@ -66,7 +66,13 @@ export default function GardenLocationMap({ lat, lng, onPick }: Props) {
 
   // Khởi tạo bản đồ một lần.
   useEffect(() => {
-    if (!hasGoongKeys()) return;
+    if (!hasGoongKeys()) {
+      console.warn(
+        '[GardenLocationMap] Thiếu khoá Goong: đặt NEXT_PUBLIC_GOONG_API_KEY và NEXT_PUBLIC_GOONG_MAPTILES_KEY ' +
+          '(FE/.env.local hoặc Environment Variables trên Vercel) rồi build/khởi động lại.',
+      );
+      return;
+    }
     let cancelled = false;
     let resizeObserver: ResizeObserver | null = null;
     loadGoongJs()
@@ -124,12 +130,13 @@ export default function GardenLocationMap({ lat, lng, onPick }: Props) {
   }, [lat, lng, status]);
 
   if (status === 'nokey') {
+    // Người dùng chỉ thấy câu chung; chi tiết cấu hình chỉ ghi console cho dev (không đưa tên biến lên giao diện).
     return (
       <Alert
         type="warning"
         showIcon
-        message="Chưa cấu hình khoá bản đồ Goong"
-        description="Thêm NEXT_PUBLIC_GOONG_API_KEY và NEXT_PUBLIC_GOONG_MAPTILES_KEY vào biến môi trường của web."
+        message="Bản đồ tạm thời chưa khả dụng"
+        description="Bạn vẫn có thể nhập địa chỉ nhà vườn và lưu hồ sơ. Vui lòng thử lại sau hoặc liên hệ ban quản trị LanCare."
       />
     );
   }

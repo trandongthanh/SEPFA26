@@ -24,6 +24,9 @@ import {
   type CancelRefund,
   decideCancel,
   isDeclineOpen,
+  SYSTEM_CANCEL_REASONS,
+  type WaitTimeout,
+  waitTimeoutOf,
 } from './cancel-rules';
 import { CancelOrderDto } from './dto/cancel-order.dto';
 import { Handover } from './entities/handover.entity';
@@ -39,6 +42,41 @@ export interface CloseOrderOptions {
   refund: CancelRefund;
   countsAgainstProvider: boolean;
   now: Date;
+}
+
+type NoticeOrder = Pick<ServiceOrder, 'id' | 'orderCode'>;
+
+/** Thông báo "đơn đã tự động huỷ" gửi cả hai bên — dùng chung cho bộ quét hạn và route huỷ. */
+export function systemCancelledNotice(
+  order: NoticeOrder,
+  cancelCode: CancelCode,
+  reason: string,
+) {
+  return {
+    type: 'ORDER_CANCELLED' as const,
+    title: `Đơn ${order.orderCode} đã tự động huỷ`,
+    body: reason,
+    refEntity: 'ORDER' as const,
+    refId: order.id,
+    metadata: {
+      orderId: order.id,
+      orderCode: order.orderCode,
+      cancelCode,
+      cancelledBy: 'SYSTEM',
+    },
+  };
+}
+
+/** Thông báo "đơn đã hết hạn phản hồi" (vườn không trả lời kịp) gửi cả hai bên. */
+export function orderExpiredNotice(order: NoticeOrder) {
+  return {
+    type: 'ORDER_EXPIRED' as const,
+    title: `Đơn ${order.orderCode} đã hết hạn phản hồi`,
+    body: `Đơn ${order.orderCode} đã hết hạn do nhà vườn không phản hồi đúng thời gian quy định.`,
+    refEntity: 'ORDER' as const,
+    refId: order.id,
+    metadata: { orderId: order.id, orderCode: order.orderCode },
+  };
 }
 
 /**
@@ -69,6 +107,10 @@ export class OrderCancelService {
    *   vườn, đơn đã nhận (chờ ký / chờ trả / đã thanh toán) → khách nhận lại 100% nếu đã trả, vườn +1 lần huỷ.
    * Đơn mẫu 484.000: 100% = 484.000; vườn giữ phí lấy cây = khách 424.000, vườn 60.000 (chờ 3 ngày).
    * Vườn vừa mở phiên cùng lúc → hai bên xếp hàng trên khoá dòng đơn, bên sau nhận 409.
+   * Đơn đã QUÁ HẠN CHỜ mà bộ quét chưa kịp đóng (chờ ký / chờ thanh toán; với khách thêm chờ vườn trả lời)
+   * → đóng ngay đúng như bộ quét: EXPIRED, hoặc CANCELLED do SYSTEM với SIGN_TIMEOUT / PAYMENT_TIMEOUT,
+   * không tiền, không cộng lần huỷ cho vườn; lý do người bấm nhập bị bỏ. Trả 200 kèm mã đó.
+   * Vườn bấm huỷ đơn chờ mình trả lời (kể cả đã quá hạn) vẫn 409 như cũ — bước đó dùng nút Từ chối.
    */
   async cancel(
     accountId: string,
@@ -89,6 +131,27 @@ export class OrderCancelService {
         throw new ConflictException('INVALID_STATE_TRANSITION');
       }
       const now = new Date();
+      const timeout = waitTimeoutOf(locked, now);
+      if (timeout && !(actor === 'PROVIDER' && timeout === 'EXPIRED')) {
+        const cancelCode = await this.closeTimedOut(
+          manager,
+          locked,
+          timeout,
+          now,
+        );
+        return {
+          timeout,
+          body:
+            actor === 'CUSTOMER'
+              ? {
+                  status: locked.status,
+                  cancelCode,
+                  refundAmount: '0',
+                  declaredDepositReturned: '0',
+                }
+              : { status: locked.status, cancelCode },
+        };
+      }
       const decision = decideCancel({
         role: actor,
         status: locked.status,
@@ -101,15 +164,39 @@ export class OrderCancelService {
         { by: actor, reason: dto.reason, now, ...decision },
       );
       // Route chung: KHÁCH thấy số mình nhận lại; vườn không thấy số tiền của khách.
-      return actor === 'CUSTOMER'
-        ? {
-            status: locked.status,
-            cancelCode: decision.code,
-            refundAmount: customerRefund.toString(),
-            declaredDepositReturned: declaredReturn.toString(),
-          }
-        : { status: locked.status, cancelCode: decision.code };
+      return {
+        timeout: null,
+        body:
+          actor === 'CUSTOMER'
+            ? {
+                status: locked.status,
+                cancelCode: decision.code as CancelCode | null,
+                refundAmount: customerRefund.toString(),
+                declaredDepositReturned: declaredReturn.toString(),
+              }
+            : {
+                status: locked.status,
+                cancelCode: decision.code as CancelCode | null,
+              },
+      };
     });
+
+    if (result.timeout) {
+      // Hệ thống đóng đơn (không phải người bấm huỷ) → cả hai bên nhận đúng thông báo như bộ quét gửi.
+      const notice =
+        result.timeout === 'EXPIRED'
+          ? orderExpiredNotice(order)
+          : systemCancelledNotice(
+              order,
+              result.timeout,
+              SYSTEM_CANCEL_REASONS[result.timeout],
+            );
+      await this.notifications?.notifyOrderPartiesSafe(order, {
+        customer: notice,
+        provider: notice,
+      });
+      return result.body;
+    }
 
     const cancelPayload = {
       type: 'ORDER_CANCELLED' as const,
@@ -123,7 +210,7 @@ export class OrderCancelService {
       metadata: {
         orderId: order.id,
         orderCode: order.orderCode,
-        cancelCode: result.cancelCode,
+        cancelCode: result.body.cancelCode,
         cancelledBy: actor,
         reason: dto.reason,
       },
@@ -134,7 +221,33 @@ export class OrderCancelService {
       await this.notifications?.notifyOrderCustomerSafe(order, cancelPayload);
     }
 
-    return result;
+    return result.body;
+  }
+
+  /**
+   * Đóng đơn đã quá hạn chờ — đúng như bộ quét: chờ vườn trả lời → EXPIRED (không ghi ai huỷ, như
+   * expireUnansweredOrders); chờ ký / chờ thanh toán → CANCELLED do SYSTEM, không tiền, không +1 lần huỷ.
+   * Trả mã đóng (EXPIRED không có cancel_code → null).
+   */
+  private async closeTimedOut(
+    manager: EntityManager,
+    locked: ServiceOrder,
+    timeout: WaitTimeout,
+    now: Date,
+  ): Promise<CancelCode | null> {
+    if (timeout === 'EXPIRED') {
+      await this.orderState.apply(manager, locked, 'EXPIRED');
+      return null;
+    }
+    await this.closeOrder(manager, locked, {
+      by: 'SYSTEM',
+      code: timeout,
+      reason: SYSTEM_CANCEL_REASONS[timeout],
+      refund: 'NONE',
+      countsAgainstProvider: false,
+      now,
+    });
+    return timeout;
   }
 
   /**

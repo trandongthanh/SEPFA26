@@ -222,6 +222,47 @@ describe('Phí lấy cây — xem trước + 1 lần cho cả đơn (e2e)', () =
     }
   });
 
+  it('POST /orders: giờ hẹn sai lịch / đã qua / còn không quá 3 giờ → 400, không đo km, không tạo đơn; hơn 3 giờ → 201', async () => {
+    const customer = await seed.customer();
+    const provider = await providerWithGps();
+    await verifyCustomer(customer);
+    await seedRates();
+    const inMs = (ms: number) => new Date(Date.now() + ms).toISOString();
+    const HOUR = 3_600_000;
+    const getKm = jest.spyOn(ctx.app.get(DistanceService), 'getKm');
+    try {
+      // 31/02 bị JS lặng lẽ đổi thành 03/03; tháng 13 + 25 giờ ra NaN (trước đây lọt xuống DB thành 500).
+      for (const day of [
+        '2027-02-31T09:00:00+07:00',
+        '2027-13-45T25:00:00+07:00',
+      ]) {
+        const res = await createOrder(customer, provider, day).expect(400);
+        expect(res.body.message).toEqual([
+          'scheduledPickupAt phải là ISO 8601 kèm múi giờ và là ngày giờ có thật (vd 2026-08-05T08:00:00+07:00)',
+        ]);
+      }
+      await createOrder(customer, provider, inMs(-HOUR)).expect(
+        400,
+        /PICKUP_TIME_IN_PAST/,
+      );
+      // Trước đây tạo được rồi mới bị chặn lúc gửi đơn → đơn nháp chết.
+      await createOrder(customer, provider, inMs(2.5 * HOUR)).expect(
+        400,
+        /PICKUP_TOO_SOON/,
+      );
+      expect(getKm).not.toHaveBeenCalled();
+      expect(
+        (await sql('SELECT COUNT(*)::int AS n FROM service_orders'))[0].n,
+      ).toBe(0);
+
+      await createOrder(customer, provider, inMs(3 * HOUR + 5 * 60_000)).expect(
+        201,
+      );
+    } finally {
+      getKm.mockRestore();
+    }
+  });
+
   it('km đúng bằng trần (bậc bật cuối maxKm = km) → 422 PICKUP_TOO_FAR', async () => {
     const customer = await seed.customer();
     const provider = await providerWithGps();
@@ -465,13 +506,17 @@ describe('Phí lấy cây — xem trước + 1 lần cho cả đơn (e2e)', () =
     });
   });
 
-  function createOrder(customer: OrderActor, provider: OrderProvider) {
+  function createOrder(
+    customer: OrderActor,
+    provider: OrderProvider,
+    scheduledPickupAt = new Date(Date.now() + 3 * 86_400_000).toISOString(),
+  ) {
     return request(http)
       .post(`${API}/orders`)
       .set(customer.auth)
       .send({
         servicePackageId: provider.packageId,
-        scheduledPickupAt: new Date(Date.now() + 3 * 86_400_000).toISOString(),
+        scheduledPickupAt,
         pickupGpsLat: HOME.lat,
         pickupGpsLng: HOME.lng,
         plants: [{ name: 'Lan 1' }, { name: 'Lan 2' }, { name: 'Lan 3' }],

@@ -42,11 +42,55 @@ export const VideoCallScreen: React.FC<VideoCallScreenProps> = ({
   const [loading, setLoading] = useState<boolean>(!route.params.session);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  // Call duration counter
+  // Call duration counter — chỉ bắt đầu đếm khi đối phương thực sự tham gia cuộc gọi
+  const [partnerJoined, setPartnerJoined] = useState<boolean>(false);
   const [durationSeconds, setDurationSeconds] = useState<number>(0);
   const [isMuted, setIsMuted] = useState<boolean>(false);
   const [isVideoOff, setIsVideoOff] = useState<boolean>(false);
   const webViewRef = useRef<WebView>(null);
+  // Cuộc gọi đã kết thúc (bất kể nguồn báo nào tới trước) → dừng đồng hồ, chỉ rời màn 1 lần.
+  const [callEnded, setCallEnded] = useState<boolean>(false);
+  const endedRef = useRef<boolean>(false);
+
+  const partnerName =
+    session?.call?.myRole === 'CALLER'
+      ? session.call.callee.fullName
+      : session?.call?.caller.fullName || 'Đối phương';
+
+  /**
+   * Đối phương cúp / hệ thống đóng cuộc gọi. Có 3 nguồn báo, nguồn nào tới trước thì xử lý:
+   * socket `video_call.ended`, trang gọi trong WebView báo CALL_ENDED (GetStream call.ended), và hỏi lại BE.
+   * Trước đây chỉ nghe socket: socket lỡ sự kiện thì đồng hồ vẫn chạy, còn trang web trong WebView
+   * tự chuyển về '/' → khách thấy trang đăng nhập web ngay trong màn gọi.
+   */
+  const handleRemoteEnded = useCallback(
+    (endReason?: string) => {
+      if (endedRef.current) return;
+      endedRef.current = true;
+      setCallEnded(true);
+
+      let title = 'Cuộc gọi kết thúc';
+      let body = `${partnerName} đã kết thúc cuộc gọi.`;
+      if (endReason === 'DECLINED') {
+        title = 'Cuộc gọi bị từ chối';
+        body = `${partnerName} đã từ chối cuộc gọi.`;
+      } else if (endReason === 'MISSED') {
+        title = 'Không có phản hồi';
+        body = `${partnerName} không bắt máy. Vui lòng thử lại sau.`;
+      } else if (endReason === 'DROPPED') {
+        title = 'Cuộc gọi bị gián đoạn';
+        body = 'Kết nối đã bị gián đoạn. Vui lòng kiểm tra mạng và gọi lại.';
+      } else if (endReason === 'TIMEOUT') {
+        title = 'Không thể kết nối';
+        body = 'Hết thời gian chờ kết nối. Vui lòng kiểm tra mạng và thử lại.';
+      }
+
+      Alert.alert(title, body, [
+        { text: 'Đóng', onPress: () => navigation.goBack() },
+      ]);
+    },
+    [navigation, partnerName]
+  );
 
   // 1. Fetch / Join call session if not passed in params.
   // KHÔNG đưa token đăng nhập của app sang trang web trong WebView: web chỉ cần phiên gọi (#session).
@@ -98,27 +142,29 @@ export const VideoCallScreen: React.FC<VideoCallScreenProps> = ({
     initSession();
   }, [initSession]);
 
-  // 2. Call Duration Timer
+  // 2. Call Duration Timer (chỉ đếm khi cả 2 bên đã vào phòng)
   useEffect(() => {
-    if (loading || errorMsg) return;
+    if (loading || errorMsg || callEnded || !partnerJoined) return;
     const interval = setInterval(() => {
       setDurationSeconds((prev) => prev + 1);
     }, 1000);
     return () => clearInterval(interval);
-  }, [loading, errorMsg]);
+  }, [loading, errorMsg, callEnded, partnerJoined]);
 
-  // 3. Socket event listeners for this call (ended, moved)
+  // 3. Socket event listeners for this call (accepted, ended, moved)
   useEffect(() => {
+    const unsubAccepted = socketService.onAccepted((data) => {
+      if (data.callId === callId) setPartnerJoined(true);
+    });
+
     const unsubEnded = socketService.onEnded((data) => {
-      if (data.callId === callId) {
-        Alert.alert('Cuộc gọi kết thúc', 'Bên đối phương đã kết thúc cuộc gọi.', [
-          { text: 'Đóng', onPress: () => navigation.goBack() },
-        ]);
-      }
+      if (data.callId === callId) handleRemoteEnded(data.endReason);
     });
 
     const unsubMoved = socketService.onMoved((data) => {
-      if (data.callId === callId) {
+      if (data.callId === callId && !endedRef.current) {
+        endedRef.current = true;
+        setCallEnded(true);
         Alert.alert('Chuyển thiết bị', 'Cuộc gọi đã được chuyển sang thiết bị khác của bạn.', [
           { text: 'Đóng', onPress: () => navigation.goBack() },
         ]);
@@ -126,13 +172,32 @@ export const VideoCallScreen: React.FC<VideoCallScreenProps> = ({
     });
 
     return () => {
+      unsubAccepted();
       unsubEnded();
       unsubMoved();
     };
-  }, [callId, navigation]);
+  }, [callId, navigation, handleRemoteEnded]);
+
+  // 3b. Dự phòng khi socket lỡ sự kiện: 10 giây hỏi BE một lần cuộc gọi của đơn còn sống không.
+  useEffect(() => {
+    const oid = orderId || session?.call?.orderId;
+    if (!oid || loading || errorMsg || callEnded) return;
+    const timer = setInterval(async () => {
+      try {
+        const res = await videoCallService.getActive(oid);
+        if (!res.call || res.call.id !== callId) handleRemoteEnded();
+      } catch {
+        // Lỗi mạng tạm thời: bỏ qua, lần sau hỏi lại.
+      }
+    }, 10000);
+    return () => clearInterval(timer);
+  }, [orderId, session, callId, loading, errorMsg, callEnded, handleRemoteEnded]);
 
   // 4. Handle End Call
   const handleEndCall = async () => {
+    // Mình chủ động cúp: đánh dấu trước để các nguồn báo "đã kết thúc" sau đó không bật thêm hộp thoại.
+    endedRef.current = true;
+    setCallEnded(true);
     try {
       webViewRef.current?.injectJavaScript(`
         if (typeof window !== 'undefined' && window.lancareEndCall) {
@@ -162,7 +227,6 @@ export const VideoCallScreen: React.FC<VideoCallScreenProps> = ({
       (function() {
         try {
           window.sessionStorage.setItem('lancare_call_session_${callId}', ${JSON.stringify(sessionStr)});
-          window.sessionStorage.setItem('lancare_call_started_${callId}', '${Date.now()}');
           // Xoá phiên đăng nhập mà bản app cũ đã lỡ lưu vào WebView (có refresh token của app).
           window.localStorage.removeItem('lancare-auth');
           
@@ -188,11 +252,6 @@ export const VideoCallScreen: React.FC<VideoCallScreenProps> = ({
     `;
   };
 
-  const partnerName =
-    session?.call?.myRole === 'CALLER'
-      ? session.call.callee.fullName
-      : session?.call?.caller.fullName || 'Đối phương';
-
   const callType = session?.stream?.callType || 'default';
   const sessionHash = session ? encodeURIComponent(JSON.stringify(session)) : '';
   // Không gắn access token vào URL (lọt vào log máy chủ / lịch sử trình duyệt) — phiên gọi trong #session là đủ.
@@ -205,8 +264,8 @@ export const VideoCallScreen: React.FC<VideoCallScreenProps> = ({
         <StatusBar barStyle="light-content" backgroundColor="#0B0914" />
         <View style={styles.centerBox}>
           <ActivityIndicator size="large" color="#8B5CF6" />
-          <Text style={styles.loadingTitle}>Đang kết nối phòng gọi video...</Text>
-          <Text style={styles.loadingSub}>Vui lòng chờ trong giây lát</Text>
+          <Text style={styles.loadingTitle}>Đang khởi tạo camera/mic & kết nối...</Text>
+          <Text style={styles.loadingSub}>Vui lòng cho phép quyền Camera & Micro nếu được hỏi</Text>
         </View>
       </SafeAreaView>
     );
@@ -218,11 +277,22 @@ export const VideoCallScreen: React.FC<VideoCallScreenProps> = ({
         <StatusBar barStyle="light-content" backgroundColor="#0B0914" />
         <View style={styles.centerBox}>
           <Ionicons name="alert-circle-outline" size={56} color="#EF4444" />
-          <Text style={styles.errorTitle}>Không thể tham gia cuộc gọi</Text>
+          <Text style={styles.errorTitle}>Không thể kết nối cuộc gọi</Text>
           <Text style={styles.errorSub}>{errorMsg}</Text>
-          <TouchableOpacity style={styles.backBtn} onPress={() => navigation.goBack()}>
-            <Text style={styles.backBtnText}>Quay lại</Text>
-          </TouchableOpacity>
+          <View style={{ flexDirection: 'row', gap: 12, marginTop: 16 }}>
+            <TouchableOpacity
+              style={[styles.backBtn, { backgroundColor: '#7C3AED', marginTop: 0 }]}
+              onPress={() => initSession()}
+            >
+              <Text style={styles.backBtnText}>Thử lại</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.backBtn, { marginTop: 0 }]}
+              onPress={() => navigation.goBack()}
+            >
+              <Text style={styles.backBtnText}>Quay lại</Text>
+            </TouchableOpacity>
+          </View>
         </View>
       </SafeAreaView>
     );
@@ -239,8 +309,19 @@ export const VideoCallScreen: React.FC<VideoCallScreenProps> = ({
             {partnerName}
           </Text>
           <View style={styles.badgeRow}>
-            <View style={styles.liveIndicator} />
-            <Text style={styles.timerText}>{formatDuration(durationSeconds)}</Text>
+            {partnerJoined ? (
+              <>
+                <View style={styles.liveIndicator} />
+                <Text style={styles.timerText}>{formatDuration(durationSeconds)}</Text>
+              </>
+            ) : (
+              <>
+                <View style={[styles.liveIndicator, { backgroundColor: '#F59E0B' }]} />
+                <Text style={[styles.timerText, { color: '#FCD34D' }]}>
+                  {session?.call?.myRole === 'CALLER' ? 'Đang gọi...' : 'Đang kết nối...'}
+                </Text>
+              </>
+            )}
             {orderId && (
               <Text style={styles.orderTag}>• Đơn #{orderId.slice(0, 8).toUpperCase()}</Text>
             )}
@@ -278,11 +359,31 @@ export const VideoCallScreen: React.FC<VideoCallScreenProps> = ({
           androidLayerType="hardware"
           userAgent="Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Mobile Safari/537.36"
           originWhitelist={['*']}
+          // Trang gọi chỉ được ở /calls/...: trang web tự chuyển đi chỗ khác ('/', '/auth/login') nghĩa là
+          // cuộc gọi đã kết thúc phía web → chặn lại (không hiện trang đăng nhập web) và đóng màn gọi.
+          onShouldStartLoadWithRequest={(req) => {
+            if (req.isTopFrame === false) return true;
+            const url = req.url || '';
+            if (!url.startsWith(FE_WEB_URL) || url.startsWith(`${FE_WEB_URL}/calls/`)) return true;
+            handleRemoteEnded();
+            return false;
+          }}
+          // Next.js chuyển trang phía client (pushState) không qua onShouldStartLoadWithRequest → bắt ở đây.
+          onNavigationStateChange={(nav) => {
+            const url = nav.url || '';
+            if (url.startsWith(FE_WEB_URL) && !url.startsWith(`${FE_WEB_URL}/calls/`)) {
+              handleRemoteEnded();
+            }
+          }}
           onMessage={(event) => {
             try {
               const data = JSON.parse(event.nativeEvent.data);
               console.log('[WebView Msg]', data);
-              if (data.type === 'LOCAL_MEDIA_STATE') {
+              if (data.type === 'CALL_ENDED') {
+                handleRemoteEnded(data.endReason);
+              } else if (data.type === 'REMOTE_JOINED') {
+                setPartnerJoined(true);
+              } else if (data.type === 'LOCAL_MEDIA_STATE') {
                 setIsVideoOff(!data.isCamOn);
                 setIsMuted(!data.isMicOn);
               } else if (data.type === 'NO_MEDIA_DEVICES') {

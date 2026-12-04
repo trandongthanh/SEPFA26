@@ -17,6 +17,7 @@ import { useVideoCall } from './useVideoCall';
 import {
   VIDEO_CALL_ENDED_EVENT,
   VIDEO_CALL_MOVED_EVENT,
+  type VideoCallEndReason,
   type VideoCallEndedPayload,
   type VideoCallMovedPayload,
   type VideoCallSessionResponseDto,
@@ -32,6 +33,14 @@ import { isEmbeddedInApp } from '@/lib/embedded';
  * - Tải lại trang hoặc đóng tab vẫn mất kết nối như trước (BE tự đóng sau thời gian chờ thiếu người).
  */
 
+export interface CallEndedInfo {
+  callId: string;
+  orderId: string;
+  otherPartyName: string;
+  endReason: VideoCallEndReason | 'LOCAL_HANGUP';
+  durationSeconds: number;
+}
+
 interface ActiveCallContextValue {
   session: VideoCallSessionResponseDto | null;
   client: StreamVideoClient | null;
@@ -41,12 +50,15 @@ interface ActiveCallContextValue {
   error: string | null;
   movedAway: boolean;
   embedded: boolean;
+  endedInfo: CallEndedInfo | null;
   /** Đường dẫn màn gọi đầy đủ của cuộc gọi đang chạy. */
   roomPath: string | null;
   /** Bắt đầu / tiếp tục cuộc gọi. Cùng mã cuộc gọi đang chạy thì giữ nguyên (không vào phòng lại). */
   startCall: (session: VideoCallSessionResponseDto) => void;
   /** Cúp máy (nút Kết thúc). */
   endCall: () => Promise<void>;
+  /** Xoá màn hình tổng kết sau khi rời trang gọi. */
+  clearEndedInfo: () => void;
 }
 
 const ActiveCallContext = createContext<ActiveCallContextValue | null>(null);
@@ -65,6 +77,37 @@ export function clearCallStorage(callId: string) {
 
 const isCallPage = (pathname: string | null) => !!pathname && pathname.startsWith('/calls/');
 
+function readCallDurationSeconds(callId: string): number {
+  if (typeof window === 'undefined') return 0;
+  const raw = Number(sessionStorage.getItem(`lancare_call_started_${callId}`));
+  if (!raw || Number.isNaN(raw)) return 0;
+  return Math.max(0, Math.floor((Date.now() - raw) / 1000));
+}
+
+function getOtherPartyName(s: VideoCallSessionResponseDto | null): string {
+  if (!s) return 'Đối phương';
+  return s.call.myRole === 'CALLER'
+    ? s.call.callee.fullName || 'Đối phương'
+    : s.call.caller.fullName || 'Đối phương';
+}
+
+function endedToastMessage(reason: VideoCallEndReason | undefined, otherName: string): string {
+  switch (reason) {
+    case 'DECLINED':
+      return `${otherName} đã từ chối cuộc gọi.`;
+    case 'MISSED':
+      return `${otherName} không bắt máy.`;
+    case 'DROPPED':
+      return 'Cuộc gọi bị gián đoạn do mất kết nối.';
+    case 'TIMEOUT':
+      return 'Cuộc gọi đã hết thời lượng cho phép.';
+    case 'CANCELLED':
+      return 'Cuộc gọi đã bị hủy.';
+    default:
+      return `${otherName} đã kết thúc cuộc gọi.`;
+  }
+}
+
 export default function ActiveCallProvider({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
@@ -73,23 +116,52 @@ export default function ActiveCallProvider({ children }: { children: React.React
 
   const [session, setSession] = useState<VideoCallSessionResponseDto | null>(null);
   const [movedAway, setMovedAway] = useState(false);
+  const [endedInfo, setEndedInfo] = useState<CallEndedInfo | null>(null);
   const pathnameRef = useRef(pathname);
   pathnameRef.current = pathname;
   const sessionRef = useRef(session);
   sessionRef.current = session;
 
-  // Cuộc gọi kết thúc không phải do mình bấm (đối phương cúp, hết giờ, hệ thống đóng).
-  const handleEndedByOther = useCallback(() => {
-    const current = sessionRef.current;
-    if (current) clearCallStorage(current.call.id);
-    setSession(null);
-    if (isCallPage(pathnameRef.current)) {
-      if (window.history.length > 1) router.back();
-      else router.push('/');
-    } else {
-      message.info('Cuộc gọi video đã kết thúc.');
-    }
-  }, [router, message]);
+  // Cuộc gọi kết thúc không phải do mình bấm (đối phương cúp, từ chối, không bắt máy, mất mạng, hết giờ).
+  const handleEndedByOther = useCallback(
+    (reason?: VideoCallEndReason) => {
+      const current = sessionRef.current;
+      const durationSeconds = current ? readCallDurationSeconds(current.call.id) : 0;
+      const otherName = getOtherPartyName(current);
+      if (current) clearCallStorage(current.call.id);
+      setSession(null);
+
+      if (embedded) {
+        // Trong WebView của app: KHÔNG tự điều hướng — báo app đóng màn gọi kèm endReason.
+        try {
+          (window as any).ReactNativeWebView?.postMessage(
+            JSON.stringify({
+              type: 'CALL_ENDED',
+              callId: current?.call.id ?? null,
+              endReason: reason ?? 'COMPLETED',
+              durationSeconds,
+            }),
+          );
+        } catch {
+          // ignore
+        }
+        return;
+      }
+
+      if (isCallPage(pathnameRef.current) && current) {
+        setEndedInfo({
+          callId: current.call.id,
+          orderId: current.call.orderId,
+          otherPartyName: otherName,
+          endReason: reason ?? 'COMPLETED',
+          durationSeconds,
+        });
+      } else {
+        message.info(endedToastMessage(reason, otherName));
+      }
+    },
+    [message, embedded],
+  );
 
   const { client, call, isJoining, isJoined, error, joinCall, leaveCall, disconnect } = useVideoCall({
     session,
@@ -130,7 +202,7 @@ export default function ActiveCallProvider({ children }: { children: React.React
       const data = (e as CustomEvent<VideoCallEndedPayload>).detail;
       if (data.callId !== currentCallId) return;
       void disconnect().then((didLeave) => {
-        if (didLeave) handleEndedByOther();
+        if (didLeave) handleEndedByOther(data.endReason);
       });
     };
     window.addEventListener(VIDEO_CALL_MOVED_EVENT, handleMoved);
@@ -146,6 +218,7 @@ export default function ActiveCallProvider({ children }: { children: React.React
       const current = sessionRef.current;
       if (current?.call.id === next.call.id) return; // đang chạy đúng cuộc này → quay lại màn gọi, không vào lại
       setMovedAway(false);
+      setEndedInfo(null);
       if (current) {
         // Hiếm: đang ở cuộc khác mà nhận cuộc mới → rời phòng cũ rồi mới vào phòng mới.
         void disconnect().then(() => setSession(next));
@@ -158,16 +231,59 @@ export default function ActiveCallProvider({ children }: { children: React.React
 
   const endCall = useCallback(async () => {
     const current = sessionRef.current;
+    const durationSeconds = current ? readCallDurationSeconds(current.call.id) : 0;
+    const otherName = getOtherPartyName(current);
     await leaveCall();
     if (current) clearCallStorage(current.call.id);
     setSession(null);
-  }, [leaveCall]);
+    if (!embedded && isCallPage(pathnameRef.current) && current) {
+      setEndedInfo({
+        callId: current.call.id,
+        orderId: current.call.orderId,
+        otherPartyName: otherName,
+        endReason: 'LOCAL_HANGUP',
+        durationSeconds,
+      });
+    }
+  }, [leaveCall, embedded]);
+
+  const clearEndedInfo = useCallback(() => {
+    setEndedInfo(null);
+  }, []);
 
   const roomPath = session ? `/calls/${session.stream.callType}/${session.call.id}` : null;
 
   const value = useMemo<ActiveCallContextValue>(
-    () => ({ session, client, call, isJoining, isJoined, error, movedAway, embedded, roomPath, startCall, endCall }),
-    [session, client, call, isJoining, isJoined, error, movedAway, embedded, roomPath, startCall, endCall],
+    () => ({
+      session,
+      client,
+      call,
+      isJoining,
+      isJoined,
+      error,
+      movedAway,
+      embedded,
+      endedInfo,
+      roomPath,
+      startCall,
+      endCall,
+      clearEndedInfo,
+    }),
+    [
+      session,
+      client,
+      call,
+      isJoining,
+      isJoined,
+      error,
+      movedAway,
+      embedded,
+      endedInfo,
+      roomPath,
+      startCall,
+      endCall,
+      clearEndedInfo,
+    ],
   );
 
   return (

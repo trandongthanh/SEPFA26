@@ -6,7 +6,9 @@ import {
   VideoCallMovedPayload,
   VideoCallEndedPayload,
 } from './videoCallService';
-import { NotificationItem } from './notificationService';
+import { NotificationItem, getNotificationOrderId } from './notificationService';
+import { emitOrderChanged } from './orderEvents';
+import { storage } from '../utils/storage';
 
 export interface NotificationNewPayload {
   notification: NotificationItem;
@@ -58,11 +60,21 @@ class SocketService {
     this.currentToken = token;
 
     // App mobile gửi JWT qua handshake.auth.token (không giả mạo Origin header để tránh lệch CORS trên các môi trường)
+    // auth dạng hàm: mỗi lần TỰ KẾT NỐI LẠI đều lấy access token mới nhất trong máy. Trước đây token bị
+    // chụp cố định lúc connect → sau khi token hết hạn, mọi lần kết nối lại đều UNAUTHORIZED; thêm giới hạn
+    // 5 lần thử là socket chết hẳn → khách không nhận được cuộc gọi đến (BE chỉ báo đổ chuông qua socket).
     const s = io(BACKEND_WS_URL, {
-      auth: { token },
+      auth: (cb: (data: object) => void) => {
+        storage
+          .getToken()
+          .then((latest) => cb({ token: latest || this.currentToken || token }))
+          .catch(() => cb({ token: this.currentToken || token }));
+      },
       transports: ['websocket'],
-      reconnectionAttempts: 5,
-      reconnectionDelay: 3000,
+      reconnection: true,
+      reconnectionAttempts: Infinity,
+      reconnectionDelay: 2000,
+      reconnectionDelayMax: 15000,
     });
 
     this.socket = s;
@@ -151,6 +163,9 @@ class SocketService {
     // 5. Thông báo mới
     s.on('notification.new', (data: NotificationNewPayload) => {
       console.log('[SocketService] Event notification.new:', data);
+      // Thông báo gắn với đơn (BE gửi mỗi lần đơn đổi trạng thái) → màn đơn đang mở tự tải lại.
+      const changedOrderId = data?.notification ? getNotificationOrderId(data.notification) : null;
+      if (changedOrderId) emitOrderChanged(changedOrderId);
       this.notificationNewListeners.forEach((listener) => {
         try {
           listener(data);
@@ -196,6 +211,10 @@ class SocketService {
 
     s.on('disconnect', (reason: any) => {
       console.log('[SocketService] Disconnected:', reason);
+      // Server chủ động ngắt (BE khởi động lại / deploy) thì socket.io KHÔNG tự nối lại → nối lại thủ công.
+      if (reason === 'io server disconnect' && this.socket === s) {
+        s.connect();
+      }
     });
   }
 

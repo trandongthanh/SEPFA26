@@ -1,8 +1,9 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   ActivityIndicator,
   Alert,
   Image,
+  Modal,
   ScrollView,
   StyleSheet,
   Text,
@@ -96,12 +97,14 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
   // Pickup fee quote from BE Google Routes API
   const [pickupQuote, setPickupQuote] = useState<{ distanceKm: number; pickupFee: string } | null>(null);
   const [quoteLoading, setQuoteLoading] = useState<boolean>(false);
+  const [quoteError, setQuoteError] = useState<string | null>(null);
 
   useEffect(() => {
     let isCancelled = false;
     const fetchQuote = async () => {
       if (!pkg.id || pickupLat == null || pickupLng == null) return;
       setQuoteLoading(true);
+      setQuoteError(null);
       try {
         const quote = await orderService.quotePickupFee({
           servicePackageId: pkg.id,
@@ -110,9 +113,22 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
         });
         if (!isCancelled) {
           setPickupQuote(quote);
+          setQuoteError(null);
         }
-      } catch (err) {
+      } catch (err: any) {
         console.warn('Could not quote pickup fee:', err);
+        if (!isCancelled) {
+          setPickupQuote(null);
+          const status = err?.response?.status;
+          const msg = err?.response?.data?.message;
+          if (status === 422 || status === 503) {
+            setQuoteError(
+              Array.isArray(msg)
+                ? msg.join('\n')
+                : msg || 'Không thể nhận đơn tại địa chỉ này. Vui lòng chọn địa chỉ gần hơn.'
+            );
+          }
+        }
       } finally {
         if (!isCancelled) {
           setQuoteLoading(false);
@@ -149,11 +165,86 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
     providerCoords.lng,
   );
 
-  // Scheduled pickup (Default tomorrow 09:00 AM)
-  const tomorrow = new Date();
-  tomorrow.setDate(tomorrow.getDate() + 1);
-  tomorrow.setHours(9, 0, 0, 0);
-  const [scheduledPickupAt, setScheduledPickupAt] = useState<Date>(tomorrow);
+  // Scheduled pickup (Mặc định 09:00 ngày mai; nếu vì lệch giờ mà <= 3 tiếng thì đẩy sang +4 tiếng)
+  const MIN_PICKUP_LEAD_MS = 3 * 60 * 60 * 1000;
+  const [scheduledPickupAt, setScheduledPickupAt] = useState<Date>(() => {
+    const t = new Date();
+    t.setDate(t.getDate() + 1);
+    t.setHours(9, 0, 0, 0);
+    if (t.getTime() - Date.now() <= MIN_PICKUP_LEAD_MS) {
+      const fallback = new Date(Date.now() + 4 * 60 * 60 * 1000);
+      fallback.setSeconds(0, 0);
+      return fallback;
+    }
+    return t;
+  });
+  const [showDatePicker, setShowDatePicker] = useState<boolean>(false);
+  const [draftDate, setDraftDate] = useState<Date>(scheduledPickupAt);
+
+  // Danh sách 30 ngày tính từ hôm nay cho bộ chọn ngày
+  const dayOptions = useMemo(() => {
+    const list: Date[] = [];
+    const base = new Date();
+    base.setHours(0, 0, 0, 0);
+    for (let i = 0; i < 30; i++) {
+      const d = new Date(base);
+      d.setDate(base.getDate() + i);
+      list.push(d);
+    }
+    return list;
+  }, [showDatePicker]);
+
+  const isPickupValid = (d: Date) => d.getTime() - Date.now() > MIN_PICKUP_LEAD_MS;
+  const minAllowedTimeText = () => {
+    const minDate = new Date(Date.now() + MIN_PICKUP_LEAD_MS + 60 * 1000);
+    const time = minDate.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
+    const day = minDate.toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit' });
+    return `${time} ngày ${day}`;
+  };
+
+  const openDatePicker = () => {
+    setDraftDate(new Date(scheduledPickupAt.getTime()));
+    setShowDatePicker(true);
+  };
+
+  const handleSelectDay = (day: Date) => {
+    setDraftDate((prev) => {
+      const next = new Date(prev.getTime());
+      next.setFullYear(day.getFullYear(), day.getMonth(), day.getDate());
+      next.setSeconds(0, 0);
+      return next;
+    });
+  };
+
+  const handleSelectHour = (hour: number) => {
+    setDraftDate((prev) => {
+      const next = new Date(prev.getTime());
+      next.setHours(hour);
+      next.setSeconds(0, 0);
+      return next;
+    });
+  };
+
+  const handleSelectMinute = (minute: number) => {
+    setDraftDate((prev) => {
+      const next = new Date(prev.getTime());
+      next.setMinutes(minute);
+      next.setSeconds(0, 0);
+      return next;
+    });
+  };
+
+  const handleConfirmDate = () => {
+    if (!isPickupValid(draftDate)) {
+      Alert.alert(
+        'Giờ hẹn quá gần',
+        `Thời gian hẹn lấy cây phải cách hiện tại hơn 3 tiếng (từ ${minAllowedTimeText()} trở đi).`
+      );
+      return;
+    }
+    setScheduledPickupAt(new Date(draftDate.getTime()));
+    setShowDatePicker(false);
+  };
 
   // Customer note
   const [customerNote, setCustomerNote] = useState<string>('');
@@ -283,6 +374,14 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
 
     if (!pickupAddress.trim()) {
       Alert.alert('Lỗi', 'Vui lòng chọn hoặc nhập địa chỉ lấy cây.');
+      return;
+    }
+
+    if (!isPickupValid(scheduledPickupAt)) {
+      Alert.alert(
+        'Giờ hẹn lấy cây không hợp lệ',
+        `Thời gian hẹn nhà vườn đến lấy cây phải cách hiện tại hơn 3 tiếng (từ ${minAllowedTimeText()} trở đi). Vui lòng chọn lại lịch hẹn.`
+      );
       return;
     }
 
@@ -490,14 +589,21 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
 
                 {plant.isValueDeclared && (
                   <View style={styles.declaredInputBox}>
-                    <View style={styles.declaredHeaderRow}>
-                      <Text style={styles.inputSubLabel}>Giá trị khai báo (VNĐ) *</Text>
-                      {(pkgMin !== null || pkgMax !== null) && (
+                    {/* Nhãn và hạn mức luôn 2 dòng riêng: ép chung 1 hàng thì máy hẹp / chữ hệ thống to bị cắt mất đuôi hạn mức. */}
+                    <Text style={styles.inputSubLabel}>Giá trị khai báo (VNĐ) *</Text>
+                    {(pkgMin !== null || pkgMax !== null) && (
+                      <View style={styles.declaredLimitRow}>
+                        <Ionicons name="information-circle" size={13} color="#8A85A3" style={styles.declaredLimitIcon} />
                         <Text style={styles.declaredLimitText}>
-                          Hạn mức: {pkgMin ? Number(pkgMin).toLocaleString('vi-VN') + 'đ' : '0đ'} - {pkgMax ? Number(pkgMax).toLocaleString('vi-VN') + 'đ' : 'Không giới hạn'}
+                          Hạn mức của gói:{' '}
+                          <Text style={styles.declaredLimitValue}>
+                            {/* \u00A0 = dấu cách không ngắt quanh chữ "đến": máy hẹp thì cả khoảng xuống dòng cùng nhau,
+                                không bẻ đôi giữa hai số (dấu "–" vẫn cho ngắt dòng ngay sau nó nên không dùng). */}
+                            {pkgMin ? Number(pkgMin).toLocaleString('vi-VN') + 'đ' : '0đ'}{'\u00A0đến\u00A0'}{pkgMax ? Number(pkgMax).toLocaleString('vi-VN') + 'đ' : 'Không giới hạn'}
+                          </Text>
                         </Text>
-                      )}
-                    </View>
+                      </View>
+                    )}
                     <TextInput
                       style={styles.textInput}
                       placeholder="VD: 2000000"
@@ -521,7 +627,7 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
                           <View style={styles.declaredErrorNotice}>
                             <Ionicons name="alert-circle" size={15} color="#DC2626" />
                             <Text style={styles.declaredErrorText}>
-                              Giá trị nhỏ hơn mức tối thiểu của gói ({pkgMin?.toLocaleString('vi-VN')} đ). Nếu cây có giá trị thông thường, bạn hãy bỏ tích chọn khai báo để đặt đơn.
+                              Giá trị nhỏ hơn mức tối thiểu của gói ({pkgMin?.toLocaleString('vi-VN')}{'\u00A0'}đ). Nếu cây có giá trị thông thường, bạn hãy bỏ tích chọn khai báo để đặt đơn.
                             </Text>
                           </View>
                         );
@@ -532,7 +638,7 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
                           <View style={styles.declaredErrorNotice}>
                             <Ionicons name="alert-circle" size={15} color="#DC2626" />
                             <Text style={styles.declaredErrorText}>
-                              Giá trị vượt mức tối đa của gói ({pkgMax?.toLocaleString('vi-VN')} đ). Vui lòng chọn gói cao cấp hơn hoặc điều chỉnh mức khai báo.
+                              Giá trị vượt mức tối đa của gói ({pkgMax?.toLocaleString('vi-VN')}{'\u00A0'}đ). Vui lòng chọn gói cao cấp hơn hoặc điều chỉnh mức khai báo.
                             </Text>
                           </View>
                         );
@@ -545,12 +651,12 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
                           <View style={styles.declaredDepositNotice}>
                             <View style={styles.declaredDepositBadge}>
                               <Ionicons name="shield-checkmark" size={14} color="#7C3AED" />
-                              <Text style={styles.declaredDepositBadgeText}>
-                                Tiền bảo đảm khai giá (10%): +{dep.toLocaleString('vi-VN')} đ
-                              </Text>
+                              <Text style={styles.declaredDepositBadgeText}>Tiền bảo đảm khai giá (10%)</Text>
                             </View>
+                            {/* Số tiền có dòng riêng: khách cần thấy nhất, không để dính cuối câu dài. */}
+                            <Text style={styles.declaredDepositAmount}>+{dep.toLocaleString('vi-VN')}{'\u00A0'}đ</Text>
                             <Text style={styles.declaredDepositSubText}>
-                              Giá trị vượt 2 lần giá gói ({threshold.toLocaleString('vi-VN')} đ). Tiền bảo đảm được tạm giữ an toàn và hoàn trả 100% cho bạn khi hoàn tất đơn.
+                              Giá trị vượt 2 lần giá gói ({threshold.toLocaleString('vi-VN')}{'\u00A0'}đ). Tiền bảo đảm được tạm giữ an toàn và hoàn trả 100% cho bạn khi hoàn tất đơn.
                             </Text>
                           </View>
                         );
@@ -616,6 +722,11 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
                     Đang tính cước phí đường bộ theo Google Routes...
                   </Text>
                 </View>
+              ) : quoteError ? (
+                <View style={styles.declaredErrorNotice}>
+                  <Ionicons name="alert-circle" size={15} color="#DC2626" />
+                  <Text style={styles.declaredErrorText}>{quoteError}</Text>
+                </View>
               ) : pickupQuote ? (
                 <View style={styles.distanceBadge}>
                   <Ionicons name="navigate-circle" size={15} color="#6027D2" />
@@ -639,16 +750,31 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
         {/* Section 3: Scheduled Pickup Time */}
         <View style={styles.sectionContainer}>
           <Text style={styles.sectionTitle}>Lịch hẹn nhà vườn đến lấy cây</Text>
-          <View style={styles.datePickerDisplay}>
+          <TouchableOpacity
+            style={styles.datePickerDisplay}
+            activeOpacity={0.75}
+            onPress={openDatePicker}
+          >
             <Ionicons name="calendar-outline" size={20} color="#6027D2" />
-            <Text style={styles.datePickerText}>
+            <Text style={[styles.datePickerText, { flex: 1 }]}>
               {scheduledPickupAt.toLocaleDateString('vi-VN')} -{' '}
               {scheduledPickupAt.toLocaleTimeString('vi-VN', {
                 hour: '2-digit',
                 minute: '2-digit',
               })}
             </Text>
-          </View>
+            <Ionicons name="chevron-forward" size={18} color="#A0AEC0" />
+          </TouchableOpacity>
+          <Text
+            style={[
+              styles.pickupTimeHint,
+              !isPickupValid(scheduledPickupAt) && styles.pickupTimeHintError,
+            ]}
+          >
+            {isPickupValid(scheduledPickupAt)
+              ? 'Chạm để đổi ngày/giờ. Giờ hẹn phải cách hiện tại hơn 3 tiếng.'
+              : `Giờ hẹn phải cách hiện tại hơn 3 tiếng (từ ${minAllowedTimeText()} trở đi).`}
+          </Text>
         </View>
 
         {/* Section 4: Customer Note */}
@@ -709,6 +835,164 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
           setShowLocationPicker(false);
         }}
       />
+
+      {/* Date & Time Picker Modal (thuần React Native, kiểm tra luật > 3 tiếng) */}
+      <Modal
+        visible={showDatePicker}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setShowDatePicker(false)}
+      >
+        <View style={styles.pickerModalOverlay}>
+          <View style={styles.pickerModalSheet}>
+            <View style={styles.pickerModalHeader}>
+              <Text style={styles.pickerModalTitle}>Chọn lịch hẹn lấy cây</Text>
+              <TouchableOpacity
+                onPress={() => setShowDatePicker(false)}
+                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+              >
+                <Ionicons name="close" size={22} color="#4A5568" />
+              </TouchableOpacity>
+            </View>
+
+            <ScrollView
+              showsVerticalScrollIndicator={false}
+              contentContainerStyle={{ paddingBottom: 12 }}
+            >
+              {/* 1. Chọn ngày */}
+              <Text style={styles.pickerSectionLabel}>Chọn ngày</Text>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.dayChipsRow}
+              >
+                {dayOptions.map((day, idx) => {
+                  const selected =
+                    day.getFullYear() === draftDate.getFullYear() &&
+                    day.getMonth() === draftDate.getMonth() &&
+                    day.getDate() === draftDate.getDate();
+                  const weekdayLabel =
+                    idx === 0
+                      ? 'Hôm nay'
+                      : idx === 1
+                      ? 'Ngày mai'
+                      : ['CN', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7'][day.getDay()];
+                  const dateText = `${String(day.getDate()).padStart(2, '0')}/${String(
+                    day.getMonth() + 1
+                  ).padStart(2, '0')}`;
+                  return (
+                    <TouchableOpacity
+                      key={day.toISOString()}
+                      style={[styles.dayChip, selected && styles.dayChipSelected]}
+                      onPress={() => handleSelectDay(day)}
+                      activeOpacity={0.75}
+                    >
+                      <Text style={[styles.dayChipWeekday, selected && styles.dayChipTextSelected]}>
+                        {weekdayLabel}
+                      </Text>
+                      <Text style={[styles.dayChipDate, selected && styles.dayChipTextSelected]}>
+                        {dateText}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </ScrollView>
+
+              {/* 2. Chọn giờ (00 - 23) */}
+              <Text style={[styles.pickerSectionLabel, { marginTop: 14 }]}>Chọn giờ</Text>
+              <View style={styles.hourGrid}>
+                {Array.from({ length: 24 }, (_, h) => {
+                  const selected = draftDate.getHours() === h;
+                  return (
+                    <TouchableOpacity
+                      key={h}
+                      style={[styles.hourCell, selected && styles.hourCellSelected]}
+                      onPress={() => handleSelectHour(h)}
+                      activeOpacity={0.75}
+                    >
+                      <Text style={[styles.hourCellText, selected && styles.hourCellTextSelected]}>
+                        {String(h).padStart(2, '0')}h
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+
+              {/* 3. Chọn phút */}
+              <Text style={[styles.pickerSectionLabel, { marginTop: 14 }]}>Chọn phút</Text>
+              <View style={styles.minuteRow}>
+                {[0, 15, 30, 45].map((m) => {
+                  const selected = draftDate.getMinutes() === m;
+                  return (
+                    <TouchableOpacity
+                      key={m}
+                      style={[styles.minuteChip, selected && styles.minuteChipSelected]}
+                      onPress={() => handleSelectMinute(m)}
+                      activeOpacity={0.75}
+                    >
+                      <Text style={[styles.minuteChipText, selected && styles.minuteChipTextSelected]}>
+                        :{String(m).padStart(2, '0')}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+
+              {/* Xem trước & kiểm tra luật > 3 tiếng */}
+              <View
+                style={[
+                  styles.pickerPreviewBox,
+                  !isPickupValid(draftDate) && styles.pickerPreviewBoxError,
+                ]}
+              >
+                <Ionicons
+                  name={isPickupValid(draftDate) ? 'checkmark-circle' : 'alert-circle'}
+                  size={18}
+                  color={isPickupValid(draftDate) ? '#059669' : '#DC2626'}
+                />
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.pickerPreviewTitle}>
+                    Đã chọn: {draftDate.toLocaleDateString('vi-VN')} lúc{' '}
+                    {draftDate.toLocaleTimeString('vi-VN', {
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    })}
+                  </Text>
+                  <Text
+                    style={[
+                      styles.pickerPreviewSub,
+                      !isPickupValid(draftDate) && { color: '#B91C1C' },
+                    ]}
+                  >
+                    {isPickupValid(draftDate)
+                      ? 'Hợp lệ (cách hiện tại hơn 3 tiếng).'
+                      : `Chưa hợp lệ: giờ hẹn phải cách hiện tại hơn 3 tiếng (từ ${minAllowedTimeText()} trở đi).`}
+                  </Text>
+                </View>
+              </View>
+            </ScrollView>
+
+            <View style={styles.pickerModalActions}>
+              <TouchableOpacity
+                style={styles.pickerCancelBtn}
+                onPress={() => setShowDatePicker(false)}
+              >
+                <Text style={styles.pickerCancelText}>Huỷ</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[
+                  styles.pickerConfirmBtn,
+                  !isPickupValid(draftDate) && styles.pickerConfirmBtnDisabled,
+                ]}
+                onPress={handleConfirmDate}
+                disabled={!isPickupValid(draftDate)}
+              >
+                <Text style={styles.pickerConfirmText}>Xác nhận lịch hẹn</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 };
@@ -1069,19 +1353,33 @@ const styles = StyleSheet.create({
     gap: 6,
     overflow: 'hidden',
   },
-  declaredHeaderRow: {
+  declaredLimitRow: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    columnGap: 8,
-    rowGap: 2,
+    alignItems: 'flex-start',
+    gap: 5,
+    marginTop: -2,
+  },
+  declaredLimitIcon: {
+    marginTop: 1,
   },
   declaredLimitText: {
+    flex: 1,
+    minWidth: 0,
     fontSize: 11,
+    lineHeight: 15,
     color: '#6E6A8A',
     fontWeight: '500',
-    flexShrink: 1,
+  },
+  declaredLimitValue: {
+    color: '#4A4560',
+    fontWeight: '700',
+  },
+  declaredDepositAmount: {
+    fontSize: 15,
+    fontWeight: '800',
+    color: '#6027D2',
+    marginTop: 2,
+    marginLeft: 19,
   },
   inputSubLabel: {
     fontSize: 12,
@@ -1139,5 +1437,186 @@ const styles = StyleSheet.create({
     color: '#B91C1C',
     flex: 1,
     lineHeight: 15,
+  },
+  pickupTimeHint: {
+    fontSize: 11.5,
+    color: '#6E6A8A',
+    marginTop: 6,
+  },
+  pickupTimeHintError: {
+    color: '#DC2626',
+    fontWeight: '600',
+  },
+  pickerModalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 14, 26, 0.5)',
+    justifyContent: 'flex-end',
+  },
+  pickerModalSheet: {
+    backgroundColor: '#FFFFFF',
+    borderTopLeftRadius: 22,
+    borderTopRightRadius: 22,
+    paddingHorizontal: 18,
+    paddingTop: 16,
+    paddingBottom: 22,
+    maxHeight: '85%',
+  },
+  pickerModalHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 14,
+  },
+  pickerModalTitle: {
+    fontSize: 16,
+    fontWeight: '700',
+    color: '#1E1B2E',
+  },
+  pickerSectionLabel: {
+    fontSize: 12.5,
+    fontWeight: '700',
+    color: '#4A4660',
+    marginBottom: 8,
+  },
+  dayChipsRow: {
+    gap: 8,
+    paddingVertical: 2,
+  },
+  dayChip: {
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 12,
+    backgroundColor: '#F6F4FC',
+    borderWidth: 1,
+    borderColor: '#ECE7FA',
+    alignItems: 'center',
+    minWidth: 68,
+  },
+  dayChipSelected: {
+    backgroundColor: '#6027D2',
+    borderColor: '#6027D2',
+  },
+  dayChipWeekday: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: '#6E6A8A',
+  },
+  dayChipDate: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#1E1B2E',
+    marginTop: 2,
+  },
+  dayChipTextSelected: {
+    color: '#FFFFFF',
+  },
+  hourGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  hourCell: {
+    width: '15%',
+    paddingVertical: 8,
+    borderRadius: 10,
+    backgroundColor: '#F6F4FC',
+    borderWidth: 1,
+    borderColor: '#ECE7FA',
+    alignItems: 'center',
+  },
+  hourCellSelected: {
+    backgroundColor: '#6027D2',
+    borderColor: '#6027D2',
+  },
+  hourCellText: {
+    fontSize: 12.5,
+    fontWeight: '600',
+    color: '#1E1B2E',
+  },
+  hourCellTextSelected: {
+    color: '#FFFFFF',
+  },
+  minuteRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  minuteChip: {
+    flex: 1,
+    paddingVertical: 10,
+    borderRadius: 10,
+    backgroundColor: '#F6F4FC',
+    borderWidth: 1,
+    borderColor: '#ECE7FA',
+    alignItems: 'center',
+  },
+  minuteChipSelected: {
+    backgroundColor: '#6027D2',
+    borderColor: '#6027D2',
+  },
+  minuteChipText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#1E1B2E',
+  },
+  minuteChipTextSelected: {
+    color: '#FFFFFF',
+  },
+  pickerPreviewBox: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+    marginTop: 14,
+    padding: 12,
+    borderRadius: 12,
+    backgroundColor: '#ECFDF5',
+    borderWidth: 1,
+    borderColor: '#A7F3D0',
+  },
+  pickerPreviewBoxError: {
+    backgroundColor: '#FEF2F2',
+    borderColor: '#FECACA',
+  },
+  pickerPreviewTitle: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#1E1B2E',
+  },
+  pickerPreviewSub: {
+    fontSize: 11.5,
+    color: '#047857',
+    marginTop: 2,
+    lineHeight: 16,
+  },
+  pickerModalActions: {
+    flexDirection: 'row',
+    gap: 10,
+    marginTop: 12,
+  },
+  pickerCancelBtn: {
+    flex: 1,
+    paddingVertical: 12,
+    borderRadius: 12,
+    backgroundColor: '#F3F4F6',
+    alignItems: 'center',
+  },
+  pickerCancelText: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: '#4B5563',
+  },
+  pickerConfirmBtn: {
+    flex: 2,
+    paddingVertical: 12,
+    borderRadius: 12,
+    backgroundColor: '#6027D2',
+    alignItems: 'center',
+  },
+  pickerConfirmBtnDisabled: {
+    backgroundColor: '#C4B5FD',
+  },
+  pickerConfirmText: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: '#FFFFFF',
   },
 });

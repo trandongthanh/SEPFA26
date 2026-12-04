@@ -12,6 +12,7 @@ import '@stream-io/video-react-sdk/dist/css/styles.css';
 
 import ParticipantGrid from './ParticipantGrid';
 import CallControls from './CallControls';
+import CallNetworkOverlay from './CallNetworkOverlay';
 import { clearCallStorage, useActiveCall } from './ActiveCallProvider';
 import { videoCallApi, type VideoCallSessionResponseDto } from '@/lib/video-call.api';
 import { useAuthStore } from '@/lib/auth.store';
@@ -121,14 +122,15 @@ export default function VideoCallRoom({ callType, callId }: VideoCallRoomProps) 
 
   // Nhận diện xem có đang chạy trong Mobile WebView hay không
   const isMobile = useMemo(() => isEmbeddedInApp(), []);
+  const endedInfo = active.endedInfo?.callId === callId ? active.endedInfo : null;
 
   // Có phiên → giao cho tầng chung vào phòng (đang chạy đúng cuộc này thì giữ nguyên, không vào lại).
   useEffect(() => {
-    if (session && active.session?.call.id !== session.call.id && !active.movedAway) {
+    if (session && active.session?.call.id !== session.call.id && !active.movedAway && !endedInfo) {
       active.startCall(session);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [session]);
+  }, [session, endedInfo]);
 
   // Các giá trị cuộc gọi chỉ tính khi tầng chung đang giữ ĐÚNG cuộc gọi của trang này.
   const client = activeForThisCall ? active.client : null;
@@ -138,6 +140,13 @@ export default function VideoCallRoom({ callType, callId }: VideoCallRoomProps) 
   const error = activeForThisCall ? active.error : null;
   const movedAway = active.movedAway;
   const leaveCall = active.endCall;
+  const [redialLoading, setRedialLoading] = useState(false);
+
+  const otherPartyName = session
+    ? session.call.myRole === 'CALLER'
+      ? session.call.callee.fullName || 'Đối phương'
+      : session.call.caller.fullName || 'Đối phương'
+    : 'Đối phương';
 
   // Expose các action điều khiển cho Mobile WebView (App native bấm nút là Web chạy ngay)
   useEffect(() => {
@@ -359,14 +368,39 @@ export default function VideoCallRoom({ callType, callId }: VideoCallRoomProps) 
   // Vào phòng, nghe sự kiện kết thúc / chuyển máy: do tầng chung (ActiveCallProvider) lo,
   // để vẫn chạy khi màn gọi đang thu nhỏ ở trang khác.
 
-  // Nút Kết thúc: cúp máy rồi quay về màn trước.
+  // Nút Kết thúc: cúp máy; trên Web sẽ hiển thị màn hình tổng kết thời lượng + nút Gọi lại / Quay lại.
   const handleLeave = async () => {
-    clearCallStorage(callId);
     await leaveCall();
+    if (isMobile) return;
+  };
+
+  const handleExitRoom = () => {
+    active.clearEndedInfo();
+    clearCallStorage(callId);
     if (typeof window !== 'undefined' && window.history.length > 1) {
       router.back();
     } else {
-      router.push('/');
+      router.push(homePathForRole(userRole));
+    }
+  };
+
+  const handleRedial = async () => {
+    const targetOrderId = endedInfo?.orderId || session?.call.orderId;
+    if (!targetOrderId) return;
+    setRedialLoading(true);
+    try {
+      const nextSession = await videoCallApi.createCall(targetOrderId);
+      active.clearEndedInfo();
+      try {
+        sessionStorage.setItem(`lancare_call_session_${nextSession.call.id}`, JSON.stringify(nextSession));
+      } catch {}
+      active.startCall(nextSession);
+      router.replace(`/calls/${nextSession.stream.callType}/${nextSession.call.id}`);
+    } catch (err: any) {
+      setInitError(err?.response?.data?.message || 'Không thể gọi lại lúc này. Vui lòng thử lại sau.');
+      active.clearEndedInfo();
+    } finally {
+      setRedialLoading(false);
     }
   };
 
@@ -380,11 +414,74 @@ export default function VideoCallRoom({ callType, callId }: VideoCallRoomProps) 
     }
   };
 
-  // ===== Loading state (Chỉ hiện khi chưa vào được phòng và đang tải/kết nối) =====
+  // ===== Màn hình kết thúc cuộc gọi (phân biệt rõ lý do + thời lượng + nút Gọi lại / Quay lại) =====
+  if (endedInfo && !isMobile) {
+    const mins = Math.floor(endedInfo.durationSeconds / 60);
+    const secs = endedInfo.durationSeconds % 60;
+    const durText = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+
+    let title = 'Cuộc gọi đã kết thúc';
+    let subtitle = `Thời lượng cuộc gọi: ${durText}`;
+    let accent = 'bg-[#6027D2]/20 text-[#A78BFA]';
+
+    if (endedInfo.endReason === 'DECLINED') {
+      title = `${endedInfo.otherPartyName} đã từ chối`;
+      subtitle = 'Đối phương đã từ chối cuộc gọi này.';
+      accent = 'bg-rose-500/15 text-rose-400';
+    } else if (endedInfo.endReason === 'MISSED') {
+      title = 'Không có phản hồi';
+      subtitle = `${endedInfo.otherPartyName} không bắt máy. Bạn có thể thử gọi lại.`;
+      accent = 'bg-amber-500/15 text-amber-400';
+    } else if (endedInfo.endReason === 'DROPPED') {
+      title = 'Cuộc gọi bị gián đoạn';
+      subtitle = 'Đường truyền bị mất kết nối hẳn. Hãy kiểm tra mạng và gọi lại.';
+      accent = 'bg-rose-500/15 text-rose-400';
+    } else if (endedInfo.endReason === 'TIMEOUT') {
+      title = 'Cuộc gọi đã hết thời lượng';
+      subtitle = `Tổng thời lượng: ${durText}. Bạn có thể tạo cuộc gọi mới nếu cần trao đổi thêm.`;
+      accent = 'bg-amber-500/15 text-amber-400';
+    } else if (endedInfo.endReason === 'COMPLETED') {
+      title = `${endedInfo.otherPartyName} đã kết thúc cuộc gọi`;
+      subtitle = endedInfo.durationSeconds > 0 ? `Thời lượng cuộc gọi: ${durText}` : 'Cuộc gọi đã kết thúc.';
+    }
+
+    return (
+      <div className="h-[100dvh] w-full bg-[#0f0e1a] flex items-center justify-center px-6">
+        <div className="text-center max-w-md w-full bg-white/[0.04] border border-white/10 rounded-3xl p-8 backdrop-blur-xl">
+          <div className={`w-16 h-16 rounded-full ${accent} flex items-center justify-center mx-auto mb-5`}>
+            <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z" />
+            </svg>
+          </div>
+          <h2 className="text-white text-xl font-bold mb-2">{title}</h2>
+          <p className="text-white/60 text-sm mb-6">{subtitle}</p>
+          <div className="flex items-center justify-center gap-3">
+            <button
+              type="button"
+              onClick={handleExitRoom}
+              className="px-5 py-2.5 rounded-full bg-white/10 hover:bg-white/20 text-white text-sm font-medium transition-colors cursor-pointer"
+            >
+              Quay lại
+            </button>
+            <button
+              type="button"
+              disabled={redialLoading}
+              onClick={() => void handleRedial()}
+              className="px-6 py-2.5 rounded-full bg-gradient-to-r from-[#6027D2] to-[#8B5CF6] hover:opacity-90 disabled:opacity-50 text-white text-sm font-semibold transition-all shadow-lg shadow-[#6027D2]/30 cursor-pointer"
+            >
+              {redialLoading ? 'Đang gọi lại...' : 'Gọi lại'}
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // ===== Loading state (Đang chuẩn bị camera/mic & kết nối phòng gọi) =====
   if (!isJoined && (loading || isJoining)) {
     return (
-      <div className="h-screen w-screen bg-[#0f0e1a] flex items-center justify-center">
-        <div className="text-center">
+      <div className="h-[100dvh] w-full bg-[#0f0e1a] flex items-center justify-center px-6">
+        <div className="text-center max-w-sm">
           <div className="relative w-20 h-20 mx-auto mb-6">
             <div className="absolute inset-0 rounded-full border-4 border-[#6027D2]/20" />
             <div className="absolute inset-0 rounded-full border-4 border-t-[#6027D2] animate-spin" />
@@ -395,12 +492,19 @@ export default function VideoCallRoom({ callType, callId }: VideoCallRoomProps) 
               </svg>
             </div>
           </div>
-          <h2 className="text-white text-lg font-semibold mb-2">Đang kết nối cuộc gọi...</h2>
-          <p className="text-white/50 text-sm">
+          <h2 className="text-white text-lg font-semibold mb-2">
+            Đang khởi tạo camera/mic & kết nối...
+          </h2>
+          <p className="text-white/60 text-sm">
             {session?.call.caller.fullName
-              ? `Cuộc gọi với ${session.call.myRole === 'CALLER' ? session.call.callee.fullName : session.call.caller.fullName}`
+              ? `Cuộc gọi với ${otherPartyName}`
               : 'Vui lòng đợi trong giây lát'}
           </p>
+          {!isMobile && (
+            <p className="text-white/40 text-xs mt-3 leading-relaxed">
+              Nếu trình duyệt hiển thị hộp thoại xin quyền Camera/Micro, hãy bấm <b>&ldquo;Cho phép&rdquo;</b>.
+            </p>
+          )}
         </div>
       </div>
     );
@@ -468,24 +572,42 @@ export default function VideoCallRoom({ callType, callId }: VideoCallRoomProps) 
   // ===== Error state =====
   const displayError = initError || error;
   if (displayError) {
+    const isNetworkTimeout = /timeout|mạng|network|không thể kết nối/i.test(displayError);
     return (
-      <div className="h-screen w-screen bg-[#0f0e1a] flex items-center justify-center">
-        <div className="text-center max-w-md px-6">
-          <div className="w-20 h-20 rounded-full bg-red-500/10 flex items-center justify-center mx-auto mb-6">
-            <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="#ef4444" strokeWidth="2">
+      <div className="h-[100dvh] w-full bg-[#0f0e1a] flex items-center justify-center px-6">
+        <div className="text-center max-w-md w-full bg-white/[0.04] border border-white/10 rounded-3xl p-8">
+          <div className="w-16 h-16 rounded-full bg-red-500/15 flex items-center justify-center mx-auto mb-5">
+            <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#ef4444" strokeWidth="2">
               <circle cx="12" cy="12" r="10" />
               <line x1="15" y1="9" x2="9" y2="15" />
               <line x1="9" y1="15" x2="15" y2="15" />
             </svg>
           </div>
-          <h2 className="text-white text-lg font-semibold mb-2">Không thể tham gia cuộc gọi</h2>
-          <p className="text-white/50 text-sm mb-6">{displayError}</p>
-          <button
-            onClick={() => router.back()}
-            className="px-6 py-2.5 rounded-full bg-white/10 hover:bg-white/20 text-white text-sm font-medium transition-colors"
-          >
-            Quay lại
-          </button>
+          <h2 className="text-white text-lg font-semibold mb-2">
+            {isNetworkTimeout ? 'Không thể kết nối' : 'Không thể tham gia cuộc gọi'}
+          </h2>
+          <p className="text-white/60 text-sm mb-2">{displayError}</p>
+          {isNetworkTimeout && (
+            <p className="text-white/40 text-xs mb-6">
+              Vui lòng kiểm tra kết nối Wi-Fi / 4G của bạn rồi bấm Thử lại.
+            </p>
+          )}
+          <div className="flex items-center justify-center gap-3 mt-5">
+            <button
+              type="button"
+              onClick={handleExitRoom}
+              className="px-5 py-2.5 rounded-full bg-white/10 hover:bg-white/20 text-white text-sm font-medium transition-colors cursor-pointer"
+            >
+              Quay lại
+            </button>
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="px-6 py-2.5 rounded-full bg-gradient-to-r from-[#6027D2] to-[#8B5CF6] hover:opacity-90 text-white text-sm font-semibold transition-all cursor-pointer"
+            >
+              Thử lại
+            </button>
+          </div>
         </div>
       </div>
     );
@@ -509,6 +631,9 @@ export default function VideoCallRoom({ callType, callId }: VideoCallRoomProps) 
 
           {/* Header với đồng hồ đồng bộ chuẩn Google Meet (ẩn trên Mobile WebView vì Mobile đã có header native) */}
           {!isMobile && <CallTopBar session={session} callId={callId} />}
+
+          {/* Lớp phủ trạng thái mạng yếu, kết nối lại, đối phương mất kết nối và thiết bị camera/mic */}
+          <CallNetworkOverlay otherPartyName={otherPartyName} isMobile={isMobile} />
 
           {/* Participant grid */}
           <ParticipantGrid />
@@ -648,7 +773,9 @@ function CallTopBar({
           <div className="flex items-center gap-2 px-2.5 py-1 rounded-md bg-amber-500/10 border border-amber-500/20">
             <div className="w-2 h-2 rounded-full bg-amber-400 animate-ping" />
             <span className="text-amber-300 text-xs font-medium">
-              Đang chờ kết nối...
+              {session?.call.myRole === 'CALLER' && otherPartyName
+                ? `Đang gọi ${otherPartyName}...`
+                : 'Đang kết nối...'}
             </span>
           </div>
         )}
