@@ -20,7 +20,11 @@ import {
 } from '../payments/customer-settlement';
 import { PaymentComponent } from '../payments/entities/payment-component.entity';
 import { escrowBalance } from '../payments/escrow-balance';
-import { disburseHoldMs, settleOrder } from '../payments/settle-order';
+import {
+  disburseHoldMs,
+  loadSettlementSource,
+  settleOrder,
+} from '../payments/settle-order';
 import { ProviderProfile } from '../providers/entities/provider-profile.entity';
 import {
   type DisputeCaps,
@@ -33,13 +37,17 @@ import {
   computeDisputeCaps,
   computeVerdictAmounts,
   customerReceives,
+  customerReceivesOnEarlyReturn,
+  earlyReturnVerdictBasis,
   negotiationDueAt,
+  verdictRefundPerPlant,
 } from './dispute-rules';
 import { AddDisputeEvidenceDto } from './dto/add-dispute-evidence.dto';
 import { CreateDisputeOfferDto } from './dto/create-dispute-offer.dto';
 import { OpenDisputeDto } from './dto/open-dispute.dto';
 import { QueryDisputeDto } from './dto/query-dispute.dto';
 import { ResolveDisputeDto } from './dto/resolve-dispute.dto';
+import { earlyReturnRefundForOrder } from './early-return';
 import { AssessmentPhoto } from './entities/assessment-photo.entity';
 import { DisputeEvidence } from './entities/dispute-evidence.entity';
 import { DisputeOffer } from './entities/dispute-offer.entity';
@@ -306,6 +314,8 @@ export class DisputesService {
    * POST /orders/:orderId/dispute/offers — một bên gửi đề nghị (hoàn công + đền). Chỉ khi còn NEGOTIATING
    * và chưa quá hạn 3 ngày. Đề nghị đang chờ trước đó (của bất kỳ bên nào) bị thay → SUPERSEDED.
    * Đơn mẫu khiếu nại cây A: trần 400.000 / 3.000.000; vườn gửi 100.000 + 1.000.000 → customerReceives 1.106.000.
+   * Đơn khách lấy cây về sớm: customerReceives là phần khách nhận THÊM so với khoản lấy sớm, khớp bút toán thật
+   * (xem `receivesCalculator`).
    */
   async createOffer(
     accountId: string,
@@ -358,9 +368,10 @@ export class DisputesService {
           status: 'PENDING' as const,
         }),
       );
+      const receives = await this.receivesCalculator(manager, order);
       return {
         offerId: offer.id,
-        customerReceives: customerReceives(refund, compensation).toString(),
+        customerReceives: receives(refund, compensation).toString(),
       };
     });
 
@@ -665,6 +676,12 @@ export class DisputesService {
           }
         : null;
     };
+    // Đơn khách lấy cây về sớm: mỗi cây lỗi chỉ hoàn phần công ĐÃ DÙNG của cây đó, không phải giá gói —
+    // cùng hàm với lúc bấm phân xử (`resolve`) nên số admin xem khớp số sẽ chia. Đơn thường → null.
+    const earlyReturn = earlyReturnVerdictBasis(
+      order,
+      plants.filter(isCaredPlant).length,
+    );
     const now = new Date();
     return {
       ...view,
@@ -680,6 +697,18 @@ export class DisputesService {
         pickupFee: order.pickupFeeSnapshot,
         careStartedAt: order.careStartedAt,
         careDueAt: order.careDueAt,
+        // null = đơn thường: mỗi cây lỗi hoàn trọn `basePrice`. Có giá trị = đơn khách lấy cây về sớm: mỗi cây
+        // lỗi hoàn `refundPerPlant` (KHÔNG phải `basePrice`); mọi cây đang chăm đều lỗi thì hoàn trọn `usedAmount`.
+        // Đơn mẫu bấm ngày 10/30: 10 / 30 · usedAmount "133333" · refundPerPlant "66666".
+        earlyReturn: earlyReturn
+          ? {
+              serviceEndAt: earlyReturn.serviceEndAt,
+              usedDays: earlyReturn.usedDays,
+              durationDays: earlyReturn.durationDays,
+              usedAmount: earlyReturn.used.toString(),
+              refundPerPlant: earlyReturn.refundPerPlant.toString(),
+            }
+          : null,
       },
       // KHÔNG spread hồ sơ / Account (passwordHash, SĐT, CCCD, STK) — chỉ field admin cần ở màn phân xử.
       customer: {
@@ -720,6 +749,11 @@ export class DisputesService {
   /**
    * POST /admin/disputes/:disputeId/resolve — admin kết luận TỪNG cây bị khiếu nại, không nhập tiền.
    * R = Σ giá gói các cây vườn có lỗi, C = Σ mức đền các cây mất giá trị (dispute-rules.ts).
+   * Đơn khách lấy cây về sớm: R = Σ phần công ĐÃ DÙNG của các cây lỗi; `refundAmount` trả về / lưu ở tranh chấp
+   * là phần hoàn THÊM này, phần công chưa dùng do settleOrder tự cộng lúc chia (đơn mẫu ngày 10/30, cây A
+   * VALUE_LOST: R 66.666 → khách nhận 353.333 + 3.000.000, vườn 118.667 + 400.000, nền tảng 12.000).
+   * MỌI cây đang chăm đều lỗi → R = trọn phần công đã dùng (133.333, không phải 2 × 66.666 = 133.332):
+   * khách nhận lại đủ 400.000 + 24.000, vườn chỉ còn phí lấy cây 60.000.
    * Đơn mẫu, cây A: NOT_AT_FAULT → 0 / 0 · SERVICE_FAULT → 200.000 / 0 (khách nhận 212.000) ·
    * VALUE_LOST → 200.000 / 3.000.000 (khách nhận 212.000 + 3.000.000).
    * Mọi cây đều không lỗi = khách khiếu nại sai → hồ sơ khách +1 lần thua.
@@ -784,13 +818,25 @@ export class DisputesService {
       const depositOf = new Map(
         plants.map((plant) => [plant.id, BigInt(plant.declaredDeposit ?? '0')]),
       );
+      // Đơn khách lấy cây về sớm: mỗi cây lỗi chỉ hoàn phần công ĐÃ DÙNG của cây đó (phần chưa dùng
+      // settleOrder tự hoàn riêng) — đơn mẫu ngày 10/30: 133.333 / 2 cây đang chăm = 66.666 thay vì 200.000;
+      // cả 2 cây đều lỗi thì hoàn trọn 133.333 (computeVerdictAmounts lo phần lẻ). Đơn thường → null.
+      const earlyReturn = earlyReturnVerdictBasis(
+        locked,
+        plants.filter(isCaredPlant).length,
+      );
+      const refundPerPlant = verdictRefundPerPlant({
+        basePrice: BigInt(locked.basePriceSnapshot),
+        earlyReturn,
+      });
       const amounts = computeVerdictAmounts(
         disputePlants.map((row) => ({
           verdict: row.verdict!,
           protectionCap: capOf.get(row.plantId) ?? 0n,
           declaredDeposit: depositOf.get(row.plantId) ?? 0n,
         })),
-        BigInt(locked.basePriceSnapshot),
+        refundPerPlant,
+        earlyReturn,
       );
       if (amounts.allNotAtFault) {
         await manager.increment(
@@ -957,19 +1003,50 @@ export class DisputesService {
     const plants = await this.plantRepo.find({
       where: { serviceOrderId: orderId },
     });
-    return new Set(
-      plants
-        .filter(
-          (plant) =>
-            plant.handoverDecision === 'ACCEPT' ||
-            plant.handoverDecision === 'ACCEPT_HIGH_RISK',
-        )
-        .map((plant) => plant.id),
-    );
+    return new Set(plants.filter(isCaredPlant).map((plant) => plant.id));
   }
 
   /**
-   * Hai trần hiện hành của đề nghị: tiền công đang giữ (giá công chốt + add-on khách đã trả) và tổng mức đền
+   * Hàm tính dòng "khách nhận tổng cộng" (customerReceives) cho các đề nghị / kết quả tranh chấp của MỘT đơn.
+   * Đơn thường: R + 6% của R + C (`customerReceives`).
+   * Đơn khách lấy cây về sớm: phần khách nhận THÊM so với khoản lấy sớm, tính bằng chính hàm chia tiền với đúng
+   * nguồn `settleOrder` đọc — vì lúc chia 6% được làm tròn MỘT lần trên (phần chưa dùng + R), tính riêng 6% của R
+   * có thể lệch 1 đồng so với bút toán thật (đơn mẫu ngày 10/30, R 100.008: 106.009 chứ không phải 106.008).
+   * Đọc cả dòng hoá đơn RELEASED để số đứng yên sau khi đơn đã chia tiền.
+   * Dữ liệu lệch tới mức hàm chia tiền ném RangeError → dùng công thức thường, không làm hỏng màn tranh chấp.
+   */
+  private async receivesCalculator(
+    manager: EntityManager,
+    order: ServiceOrder,
+  ): Promise<(refund: bigint, compensation: bigint) => bigint> {
+    if (!order.serviceEndAt) {
+      return customerReceives;
+    }
+    const earlyReturnRefund = earlyReturnRefundForOrder(order);
+    const { input } = await loadSettlementSource(manager, order, [
+      'PAID',
+      'RELEASED',
+    ]);
+    return (refund, compensation) => {
+      try {
+        return customerReceivesOnEarlyReturn({
+          settlement: input,
+          earlyReturnRefund,
+          refund,
+          compensation,
+        });
+      } catch (error) {
+        if (error instanceof RangeError) {
+          return customerReceives(refund, compensation);
+        }
+        throw error;
+      }
+    };
+  }
+
+  /**
+   * Hai trần hiện hành của đề nghị: tiền công đang giữ (giá công chốt + add-on khách đã trả; đơn khách lấy cây
+   * về sớm chỉ tính phần công đã dùng — đơn mẫu ngày 10/30: 133.333 thay vì 400.000) và tổng mức đền
    * các cây bị khiếu nại — nhưng không quá số dư sổ bảo đảm của đơn (đơn cũ không có tiền bảo đảm → đền ≤ 0).
    * Đơn đang DISPUTED nên các số này đứng yên (không nhận add-on mới, không sửa cây, sổ bảo đảm chưa chia).
    */
@@ -1002,6 +1079,9 @@ export class DisputesService {
         (row) => capOf.get(row.plantId) ?? 0n,
       ),
       securityBalance: await escrowBalance(manager, order.id, 'SECURITY'),
+      // Đơn khách lấy cây về sớm: phần công chưa dùng đằng nào cũng hoàn lúc chia tiền → trần thương lượng
+      // chỉ còn phần công đã dùng (+ add-on). Đơn thường = 0, trần như cũ.
+      earlyReturnRefund: earlyReturnRefundForOrder(order),
     });
   }
 
@@ -1058,6 +1138,7 @@ export class DisputesService {
         ? null
         : await this.loadCaps(manager, order, dispute.id);
     const resolved = dispute.status === 'RESOLVED';
+    const receives = await this.receivesCalculator(manager, order);
 
     return {
       id: dispute.id,
@@ -1108,8 +1189,9 @@ export class DisputesService {
         proposedBy: offer.proposedBy,
         refundAmount: offer.refundAmount,
         compensationAmount: offer.compensationAmount,
-        // Dòng "khách nhận tổng cộng" của đề nghị này: hoàn công + 6% tương ứng + đền.
-        customerReceives: customerReceives(
+        // Dòng "khách nhận tổng cộng" của đề nghị này: hoàn công + 6% tương ứng + đền
+        // (đơn khách lấy cây về sớm: phần nhận THÊM so với khoản lấy sớm, khớp bút toán thật).
+        customerReceives: receives(
           BigInt(offer.refundAmount),
           BigInt(offer.compensationAmount),
         ).toString(),
@@ -1130,7 +1212,7 @@ export class DisputesService {
       // Tiền bảo đảm khai giá của khách chuyển sang vườn (admin phán vườn không lỗi); không có → "0".
       declaredForfeitAmount: dispute.declaredForfeitAmount,
       customerReceives: resolved
-        ? customerReceives(
+        ? receives(
             BigInt(dispute.refundAmount ?? '0'),
             BigInt(dispute.compensationAmount ?? '0'),
           ).toString()
@@ -1189,6 +1271,14 @@ export class DisputesService {
     }
     return result;
   }
+}
+
+// Cây vườn đã nhận chăm (không bị từ chối lúc nhận) — chỉ những cây này mới khiếu nại / tính tiền công được.
+function isCaredPlant(plant: Pick<Plant, 'handoverDecision'>): boolean {
+  return (
+    plant.handoverDecision === 'ACCEPT' ||
+    plant.handoverDecision === 'ACCEPT_HIGH_RISK'
+  );
 }
 
 // Quá hạn mềm của admin: tranh chấp CHƯA xong mà đã qua admin_due_at (đang thương lượng thì chưa có hạn này).

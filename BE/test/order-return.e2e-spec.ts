@@ -450,7 +450,10 @@ describe('Order return IN_CARE → COMPLETED (e2e)', () => {
     const cancelled = await post(`${id}/return/cancel`, c.provider.auth, {
       reason: '  Khách vắng nhà, hẹn chiều mai  ',
     }).expect(200);
-    expect(cancelled.body).toEqual({ status: 'IN_CARE' });
+    expect(cancelled.body).toEqual({
+      status: 'IN_CARE',
+      customerAbsentCount: 0,
+    });
 
     const [row] = (await ctx.dataSource.query(
       `SELECT status, note FROM handovers WHERE service_order_id = $1 AND handover_type = 'OUT'`,

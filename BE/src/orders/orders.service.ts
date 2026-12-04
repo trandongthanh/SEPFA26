@@ -80,6 +80,11 @@ import { OrderCancelService } from './order-cancel.service';
 import { OrderStateService } from './order-state.service';
 import { assertTransition, type OrderStatus } from './order-status';
 import {
+  buildEarlyReturnPreview,
+  buildEarlyReturnView,
+} from './early-return-view';
+import { buildAbandonment, buildReturnSchedule } from './return-schedule-view';
+import {
   computeShippingFee,
   maxPickupKm,
   pickTier,
@@ -643,44 +648,48 @@ export class OrdersService {
       // ảnh CCCD, GPKD, ghi chú admin. Chỉ giữ field hiển thị:
       // - FE provider đọc `customer.account.fullName`;
       // - Mobile customer đọc `provider.gardenName` (= displayName của vườn).
-      data: data.map(({ customer, provider, ...order }) => ({
-        ...order,
-        customer: customer
-          ? {
-              id: customer.id,
-              account: { fullName: customer.account?.fullName ?? null },
-            }
-          : null,
-        provider: provider
-          ? {
-              id: provider.id,
-              displayName: provider.displayName,
-              gardenName: provider.displayName,
-              address: provider.address,
-            }
-          : null,
-        servicePackageName: order.servicePackage?.name ?? null,
-        customerName: customer?.account?.fullName ?? null,
-        gardenName: provider?.displayName ?? null,
-        // Tên các cây của đơn (thẻ đơn hiện được, ô tìm cũng tìm theo tên cây).
-        plantNames: plants
-          .filter((plant) => plant.serviceOrderId === order.id)
-          .map((plant) => plant.name),
-        // Trạng thái phiên NHẬN cây mới nhất (giống chi tiết đơn); chưa có → null.
-        handoverStatus: handoverOf.get(order.id)?.status ?? null,
-        deadlines: buildDeadlines(order),
-        // Đơn đã qua hạn mà bộ quét (1 phút/lần) chưa kịp xử → app hiện "Đã hết hạn – đang xử lý", khoá nút.
-        isOverdue: isOrderOverdue(
-          {
-            ...order,
-            inHandover: handoverOf.get(order.id) ?? null,
-            outHandover: overdueFacts.outHandovers.get(order.id) ?? null,
-            securityDeposit: overdueFacts.deposits.get(order.id) ?? null,
-            dispute: overdueFacts.disputes.get(order.id) ?? null,
-          },
-          now,
-        ),
-      })),
+      // abandonedByAccountId: id tài khoản Admin chốt "khách bỏ cây" — không đưa ra cho khách / vườn.
+      data: data.map(({ customer, provider, ...listed }) => {
+        const { abandonedByAccountId: _abandonedBy, ...order } = listed;
+        return {
+          ...order,
+          customer: customer
+            ? {
+                id: customer.id,
+                account: { fullName: customer.account?.fullName ?? null },
+              }
+            : null,
+          provider: provider
+            ? {
+                id: provider.id,
+                displayName: provider.displayName,
+                gardenName: provider.displayName,
+                address: provider.address,
+              }
+            : null,
+          servicePackageName: order.servicePackage?.name ?? null,
+          customerName: customer?.account?.fullName ?? null,
+          gardenName: provider?.displayName ?? null,
+          // Tên các cây của đơn (thẻ đơn hiện được, ô tìm cũng tìm theo tên cây).
+          plantNames: plants
+            .filter((plant) => plant.serviceOrderId === order.id)
+            .map((plant) => plant.name),
+          // Trạng thái phiên NHẬN cây mới nhất (giống chi tiết đơn); chưa có → null.
+          handoverStatus: handoverOf.get(order.id)?.status ?? null,
+          deadlines: buildDeadlines(order),
+          // Đơn đã qua hạn mà bộ quét (1 phút/lần) chưa kịp xử → app hiện "Đã hết hạn – đang xử lý", khoá nút.
+          isOverdue: isOrderOverdue(
+            {
+              ...order,
+              inHandover: handoverOf.get(order.id) ?? null,
+              outHandover: overdueFacts.outHandovers.get(order.id) ?? null,
+              securityDeposit: overdueFacts.deposits.get(order.id) ?? null,
+              dispute: overdueFacts.disputes.get(order.id) ?? null,
+            },
+            now,
+          ),
+        };
+      }),
       total,
       page,
       limit,
@@ -863,8 +872,10 @@ export class OrdersService {
         ? await this.orderCancel.previewDecline(order, handover, now)
         : null;
 
+    // abandonedByAccountId: id tài khoản Admin chốt "khách bỏ cây" — không đưa ra cho khách / vườn.
+    const { abandonedByAccountId: _abandonedBy, ...orderView } = order;
     return {
-      ...order,
+      ...orderView,
       // Các mốc giờ để app hiện đồng hồ đếm. Ba hạn chờ rỗng với đơn tạo trước khi có luật hạn.
       // freeCancelUntil: khách huỷ đơn đã thanh toán miễn phí tới mốc này (giờ hẹn − 3 giờ);
       // noShowFrom: từ mốc này (giờ hẹn + 30 phút) mới báo được "vườn không tới" / "khách vắng nhà".
@@ -986,17 +997,32 @@ export class OrdersService {
             assessments: assessmentsByHandover.get(returnHandover.id) ?? [],
           }
         : null,
+      // Cờ đỏ "hết hạn chăm mà chưa trả" của đơn thường. Đơn đã báo vắng / đã bấm lấy sớm không bật cờ này:
+      // đồng hồ của chúng là returnSchedule (returnDueAt, isLate).
       isReturnOverdue:
         order.status === 'IN_CARE' &&
+        order.customerAbsentCount === 0 &&
+        order.serviceEndAt === null &&
         !!order.careDueAt &&
-        Date.now() > order.careDueAt.getTime(),
+        now.getTime() > order.careDueAt.getTime(),
       careReportSchedule: computeCareReportSchedule({
         status: order.status,
         careStartedAt: order.careStartedAt,
         careDueAt: order.careDueAt,
+        serviceEndAt: order.serviceEndAt,
         reportFrequencyDays: order.reportFrequencySnapshot,
         submittedCount: submittedReports,
       }),
+      // Chặng trả cây (khách lấy sớm / khách vắng / khách bỏ cây) — contract FE: api-lay-cay-som-fe.html mục 2.
+      // Bốn khối luôn có trong response, không áp dụng thì null.
+      // Xem trước "lấy cây về sớm bây giờ thì nhận lại bao nhiêu" — chỉ khách, chỉ khi bấm được (khác → null).
+      earlyReturnPreview:
+        role === 'CUSTOMER'
+          ? await buildEarlyReturnPreview(this.dataSource.manager, order, now)
+          : null,
+      earlyReturn: await buildEarlyReturnView(this.dataSource.manager, order),
+      returnSchedule: buildReturnSchedule(order, role, now),
+      abandonment: buildAbandonment(order),
     };
   }
 

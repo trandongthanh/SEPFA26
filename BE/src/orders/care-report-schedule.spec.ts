@@ -83,4 +83,42 @@ describe('computeCareReportSchedule', () => {
     expect(r.isReportOverdue).toBe(false);
     expect(r.nextReportDueAt).toBeNull();
   });
+
+  it('lấy sớm 14:00 10/12 (bắt đầu 08:00 01/12, 7 ngày/lần): chỉ còn 1 kỳ, đã nộp 1 → hết kỳ, không trễ', () => {
+    const careStartedAt = new Date('2026-12-01T01:00:00Z');
+    const base = {
+      status: 'IN_CARE',
+      careStartedAt,
+      careDueAt: new Date(careStartedAt.getTime() + 30 * DAY),
+      reportFrequencyDays: 7,
+      serviceEndAt: new Date('2026-12-10T07:00:00Z'),
+      now: new Date('2026-12-10T08:00:00Z'),
+    };
+    const done = computeCareReportSchedule({ ...base, submittedCount: 1 })!;
+    expect(done.totalPeriods).toBe(1);
+    expect(done.expectedCount).toBe(1);
+    expect(done.isReportOverdue).toBe(false);
+    expect(done.nextReportDueAt).toBeNull();
+
+    const missing = computeCareReportSchedule({ ...base, submittedCount: 0 })!;
+    expect(missing.isReportOverdue).toBe(true);
+    expect(missing.nextReportDueAt).toEqual(new Date('2026-12-08T01:00:00Z'));
+  });
+
+  it('lấy sớm sau khi vườn đã nộp kỳ đang dở (nộp kỳ 2 ngày 09/12, khách bấm 10/12) → tổng = 2, không hiện "2/1"', () => {
+    const careStartedAt = new Date('2026-12-01T01:00:00Z');
+    const s = computeCareReportSchedule({
+      status: 'IN_CARE',
+      careStartedAt,
+      careDueAt: new Date(careStartedAt.getTime() + 30 * DAY),
+      reportFrequencyDays: 7,
+      submittedCount: 2,
+      serviceEndAt: new Date('2026-12-10T07:00:00Z'),
+      now: new Date('2026-12-10T08:00:00Z'),
+    })!;
+    expect(s.totalPeriods).toBe(2);
+    expect(s.expectedCount).toBe(1);
+    expect(s.isReportOverdue).toBe(false);
+    expect(s.nextReportDueAt).toBeNull();
+  });
 });

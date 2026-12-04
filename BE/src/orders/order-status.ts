@@ -37,7 +37,8 @@ export const ORDER_TRANSITIONS: Record<OrderStatus, readonly OrderStatus[]> = {
   HANDOVER_IN_PROGRESS: ['HANDOVER_AWAITING_CONFIRM', 'CANCELLED'],
   // CANCELLED: khách không giao cây, hoặc vườn không nộp tiền bảo đảm (tự bấm huỷ / quá 2 giờ).
   HANDOVER_AWAITING_CONFIRM: ['IN_CARE', 'CANCELLED'],
-  IN_CARE: ['RETURN_IN_PROGRESS'],
+  // COMPLETED: Admin chốt "khách bỏ cây" (vắng 2 lần, hoặc vắng 1 lần + quá 48 giờ chưa chọn giờ giao lại).
+  IN_CARE: ['RETURN_IN_PROGRESS', 'COMPLETED'],
   // Về lại IN_CARE khi vườn hủy phiên trả (khách vắng nhà) để hẹn lại.
   RETURN_IN_PROGRESS: ['RETURN_AWAITING_CONFIRM', 'IN_CARE'],
   RETURN_AWAITING_CONFIRM: ['COMPLETED', 'DISPUTED'],

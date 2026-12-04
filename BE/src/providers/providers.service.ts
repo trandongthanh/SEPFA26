@@ -216,15 +216,11 @@ export class ProvidersService {
   // Dạng trả ra cho chủ hồ sơ + admin: SĐT giải mã ở cấp ngoài,
   // account qua toAccountSummary (không spread entity → không lộ passwordHash/phoneHash).
   private toProfileView(profile: ProviderProfile, forAdmin = false) {
-    const {
-      account,
-      cancelledOrderCount,
-      ...rest
-    } = profile;
+    const { account, cancelledOrderCount, lateReturnCount, ...rest } = profile;
     const summary = account ? toAccountSummary(account, this.crypto) : null;
     return {
       ...rest,
-      ...(forAdmin ? { cancelledOrderCount } : {}),
+      ...(forAdmin ? { cancelledOrderCount, lateReturnCount } : {}),
       account: summary,
       phone: summary?.phone ?? null,
     };

@@ -1,7 +1,8 @@
 import { InternalServerErrorException } from '@nestjs/common';
 import type { ConfigService } from '@nestjs/config';
-import { EntityManager } from 'typeorm';
+import { EntityManager, In } from 'typeorm';
 import { CustomerProfile } from '../customers/entities/customer-profile.entity';
+import { earlyReturnRefundForOrder } from '../orders/early-return';
 import { ServiceOrder } from '../orders/entities/service-order.entity';
 import { ProviderProfile } from '../providers/entities/provider-profile.entity';
 import { Disbursement } from './entities/disbursement.entity';
@@ -10,7 +11,10 @@ import { PaymentComponent } from './entities/payment-component.entity';
 import { escrowBalance } from './escrow-balance';
 import { returnOverpay } from './overpay';
 import { newPayoutCode } from './payout-code';
-import { computeDisputeSettlement } from './settlement';
+import {
+  computeDisputeSettlement,
+  type OrderSettlementInput,
+} from './settlement';
 
 // Lệnh chi cho vườn chờ một khoảng để admin đối soát sổ với tài khoản ngân hàng trước khi chuyển
 // (env DISBURSE_HOLD_MINUTES, mặc định 4320 phút = 3 ngày; máy demo đặt vài phút hoặc 0).
@@ -30,12 +34,66 @@ export function disburseHoldMs(config: ConfigService): number {
 
 export interface SettleOrderOptions {
   // R — tiền công hoàn cho khách (thoả thuận / admin phân xử). Mặc định 0.
+  // Đơn khách lấy cây về sớm: đây là phần hoàn THÊM, `settleOrder` tự cộng phần công chưa dùng vào.
   refund?: bigint;
   // C — tiền đền từ sổ bảo đảm. Mặc định 0.
   compensation?: bigint;
   // Tiền bảo đảm khai giá của khách chuyển sang vườn (admin phán cây đó vườn không lỗi). Mặc định 0
   // = trả đủ cho khách. Vượt số dư sổ khai giá thì lấy bằng số dư (đơn cũ sổ trống → không ghi gì).
   declaredForfeit?: bigint;
+}
+
+// Nguồn số của một lần chia tiền — đọc MỘT chỗ để màn xem trước (early-return-view.ts) và lần chia thật
+// (`settleOrder`) luôn cùng đầu vào.
+export interface OrderSettlementSource {
+  // Dòng gói (PACKAGE_PRICE); đơn rất cũ có thể không có.
+  packageComponent: PaymentComponent | undefined;
+  // Các dòng add-on khách đã trả, cùng thứ tự với `input.addons`.
+  addonComponents: PaymentComponent[];
+  // Đầu vào của `computeDisputeSettlement`, CHƯA có refund / compensation (nơi gọi tự thêm).
+  input: OrderSettlementInput & { securityBalance: bigint };
+}
+
+/**
+ * Đọc hoá đơn + số dư sổ bảo đảm của đơn thành đầu vào chia tiền. `statuses` mặc định ['PAID'] (dòng khách
+ * đã trả, chưa chia); màn hình đọc lại sau khi đơn đã chia thì truyền thêm 'RELEASED'.
+ * Dòng add-on vườn đã trả lại (REFUNDED) không bao giờ vào đây.
+ */
+export async function loadSettlementSource(
+  manager: EntityManager,
+  order: ServiceOrder,
+  statuses: readonly PaymentComponent['status'][] = ['PAID'],
+): Promise<OrderSettlementSource> {
+  const components = await manager.find(PaymentComponent, {
+    where: { serviceOrderId: order.id, status: In([...statuses]) },
+  });
+  const packageComponent = components.find(
+    (component) => component.componentType === 'PACKAGE_PRICE',
+  );
+  const addonComponents = components.filter(
+    (component) => component.componentType === 'ADD_ON',
+  );
+  const finalTotal = BigInt(order.finalTotal ?? order.provisionalTotal);
+  // Số dư sổ bảo đảm = tiền vườn đã nộp lúc nhận cây (đơn cũ chưa có tiền bảo đảm → 0).
+  const securityBalance = await escrowBalance(manager, order.id, 'SECURITY');
+  return {
+    packageComponent,
+    addonComponents,
+    input: {
+      // Đơn không có dòng gói (dữ liệu rất cũ) → coi như khách trả đúng giá chốt, không có phần chênh.
+      packagePaid: packageComponent
+        ? BigInt(packageComponent.amount)
+        : finalTotal,
+      packageFeeCollected: BigInt(packageComponent?.customerFee ?? '0'),
+      finalTotal,
+      addons: addonComponents.map((component) => ({
+        amount: BigInt(component.amount),
+        customerFee: BigInt(component.customerFee),
+      })),
+      pickupFee: BigInt(order.pickupFeeSnapshot),
+      securityBalance,
+    },
+  };
 }
 
 /**
@@ -56,6 +114,11 @@ export interface SettleOrderOptions {
  * Sổ bảo đảm khai giá (đơn mẫu khách nộp 300.000 cho cây A): bình thường DECLARED_RETURN −300.000 → 0,
  * lệnh chi DECLARED_RETURN cho khách chi được ngay. Admin phán cây A vườn không lỗi (declaredForfeit
  * 300.000) → DECLARED_FORFEIT −300.000 → 0, lệnh chi DECLARED_FORFEIT cho vườn chờ đối soát.
+ * Khách lấy cây về sớm (`order.serviceEndAt` có giá trị): hàm TỰ cộng phần công chưa dùng vào tiền hoàn
+ * (early-return.ts) — nơi gọi không truyền gì thêm. Đơn mẫu bấm ngày 10/30: phần chưa dùng 266.667 →
+ * REFUND −282.667 (266.667 + 6%), PLATFORM_FEE −24.000, PAYOUT −177.333 → 0. Có thêm tranh chấp thì
+ * `opts.refund` cộng lên trên: admin xử cây A lỗi (66.666) → REFUND −353.333, PLATFORM_FEE −12.000,
+ * PAYOUT −118.667 → 0. Admin chốt "khách bỏ cây" cũng đi đúng đường này.
  * Sổ không khớp tiền để chia → 500 ESCROW_BALANCE_INSUFFICIENT, cả transaction huỷ.
  * Cố ý KHÔNG trả về số nào: nơi gọi là route của khách, phần của vườn (phí 12%, số vườn nhận)
  * không được lọt vào response — màn hình đọc qua customer-settlement.ts / chi tiết đơn.
@@ -69,34 +132,19 @@ export async function settleOrder(
   opts: SettleOrderOptions = {},
 ): Promise<void> {
   // Mọi dòng hoá đơn khách đã trả. Add-on lúc này đều đã làm xong: còn add-on dở thì vườn chưa
-  // bắt đầu trả cây được.
-  const components = await manager.find(PaymentComponent, {
-    where: { serviceOrderId: order.id, status: 'PAID' },
-  });
-  const packageComponent = components.find(
-    (component) => component.componentType === 'PACKAGE_PRICE',
-  );
-  const addonComponents = components.filter(
-    (component) => component.componentType === 'ADD_ON',
-  );
-  const finalTotal = BigInt(order.finalTotal ?? order.provisionalTotal);
-  // Số dư sổ bảo đảm = tiền vườn đã nộp lúc nhận cây (đơn cũ chưa có tiền bảo đảm → 0).
-  const securityBalance = await escrowBalance(manager, order.id, 'SECURITY');
+  // bắt đầu trả cây được (đơn trả sớm / bỏ cây: add-on dở đã được hoàn riêng trước khi tới đây).
+  const { addonComponents, input } = await loadSettlementSource(manager, order);
+  const { securityBalance } = input;
+  // Tiền công hoàn THỰC = phần nơi gọi yêu cầu (thoả thuận / admin phân xử; đơn thường 0)
+  //                     + phần công CHƯA DÙNG khi khách lấy cây về sớm (đơn thường 0).
+  // Cộng ở đây để mọi đường kết thúc đơn (khách xác nhận, tự xác nhận 48 giờ, tranh chấp, Admin chốt bỏ cây)
+  // đều hoàn phần chưa dùng mà không nơi gọi nào phải nhớ truyền.
+  const earlyReturnRefund = earlyReturnRefundForOrder(order);
+  const refund = (opts.refund ?? 0n) + earlyReturnRefund;
   const settlement = computeDisputeSettlement({
-    // Đơn không có dòng gói (dữ liệu rất cũ) → coi như khách trả đúng giá chốt, không có phần chênh.
-    packagePaid: packageComponent
-      ? BigInt(packageComponent.amount)
-      : finalTotal,
-    packageFeeCollected: BigInt(packageComponent?.customerFee ?? '0'),
-    finalTotal,
-    addons: addonComponents.map((component) => ({
-      amount: BigInt(component.amount),
-      customerFee: BigInt(component.customerFee),
-    })),
-    pickupFee: BigInt(order.pickupFeeSnapshot),
-    refund: opts.refund,
+    ...input,
+    refund,
     compensation: opts.compensation,
-    securityBalance,
   });
   const { customerRefund, platformFee, providerReceives } = settlement;
 
@@ -116,7 +164,7 @@ export async function settleOrder(
       {
         type: 'REFUND',
         amount: customerRefund,
-        note: `Hoàn khách đơn ${order.orderCode}: tiền công ${settlement.rejectedAmount + (opts.refund ?? 0n)}đ + phí 6% tương ứng ${settlement.customerFeeRefund}đ`,
+        note: `Hoàn khách đơn ${order.orderCode}: tiền công ${settlement.rejectedAmount + refund}đ${earlyReturnRefund > 0n ? ` (gồm ${earlyReturnRefund}đ phần chưa dùng do khách lấy cây về sớm)` : ''} + phí 6% tương ứng ${settlement.customerFeeRefund}đ`,
       },
       {
         type: 'PLATFORM_FEE',

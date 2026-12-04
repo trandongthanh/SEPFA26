@@ -1,12 +1,14 @@
 import { Logger } from '@nestjs/common';
 import type { ConfigService } from '@nestjs/config';
 import type { DataSource, EntityManager, Repository } from 'typeorm';
+import type { NotificationsService } from '../notifications/notifications.service';
 import type { SecurityDeposit } from '../payments/entities/security-deposit.entity';
 import { settleOrder } from '../payments/settle-order';
+import { ProviderProfile } from '../providers/entities/provider-profile.entity';
 import type { DisputesService } from './disputes.service';
 import type { Dispute } from './entities/dispute.entity';
 import type { Handover } from './entities/handover.entity';
-import type { ServiceOrder } from './entities/service-order.entity';
+import { ServiceOrder } from './entities/service-order.entity';
 import type { HandoverService } from './handover.service';
 import type { OrderCancelService } from './order-cancel.service';
 import {
@@ -50,19 +52,24 @@ function build(
     deposits?: object[];
     handovers?: object[];
     disputes?: object[];
+    orders?: object[];
   } = {},
 ) {
   const deposits = repoReturning(rows.deposits ?? []);
   const handovers = repoReturning(rows.handovers ?? []);
   const disputes = repoReturning(rows.disputes ?? []);
   // Năm hạn thêm 17/11 đọc ứng viên từ bảng đơn; mặc định không có ứng viên nào.
-  const orders = repoReturning([]);
+  const orders = repoReturning(rows.orders ?? []);
   const orderCancel = {
     closeOrder: jest
       .fn()
       .mockResolvedValue({ customerRefund: 0n, declaredReturn: 0n }),
   };
-  const manager = { findOne: jest.fn() };
+  const manager = {
+    findOne: jest.fn(),
+    update: jest.fn().mockResolvedValue(undefined),
+    increment: jest.fn().mockResolvedValue(undefined),
+  };
   // Mỗi lần gọi transaction = một transaction riêng; callback ném lỗi thì transaction ném lại y như TypeORM.
   const dataSource = {
     transaction: jest.fn((work: (m: EntityManager) => Promise<unknown>) =>
@@ -77,6 +84,13 @@ function build(
   const disputesService = {
     escalateDispute: jest.fn<Promise<boolean>, [unknown, string, Date]>(),
   };
+  const notifications = {
+    notifyOrderProviderSafe: jest.fn().mockResolvedValue(undefined),
+    notifyOrderPartiesSafe: jest
+      .fn<Promise<void>, [unknown, unknown]>()
+      .mockResolvedValue(undefined),
+    notifyAdminsSafe: jest.fn().mockResolvedValue(undefined),
+  };
   const service = new OrderDeadlinesService(
     deposits.repo as unknown as Repository<SecurityDeposit>,
     handovers.repo as unknown as Repository<Handover>,
@@ -88,6 +102,7 @@ function build(
     orders.repo as unknown as Repository<ServiceOrder>,
     orderCancel as unknown as OrderCancelService,
     { get: jest.fn() } as unknown as ConfigService,
+    notifications as unknown as NotificationsService,
   );
   return {
     service,
@@ -96,10 +111,12 @@ function build(
     orderState,
     handoverService,
     disputesService,
+    notifications,
     builders: {
       deposits: deposits.builder,
       handovers: handovers.builder,
       disputes: disputes.builder,
+      orders: orders.builder,
     },
   };
 }
@@ -312,6 +329,165 @@ describe('OrderDeadlinesService', () => {
     });
   });
 
+  describe('chặng trả cây (nhắc 6 giờ / trễ hạn / chờ xét bỏ cây)', () => {
+    const HOUR_MS = 60 * 60 * 1000;
+    const returning = (over: object = {}) => ({
+      id: 'o1',
+      orderCode: 'LC-1',
+      customerId: 'c1',
+      providerId: 'p1',
+      status: 'IN_CARE',
+      returnDueAt: new Date(NOW.getTime() + 5 * HOUR_MS),
+      returnRemindedAt: null,
+      returnLateAt: null,
+      ...over,
+    });
+
+    it('nhắc vườn: lọc hạn trong 6 giờ tới, khoá đơn, ghi return_reminded_at, báo vườn RETURN_DUE_SOON', async () => {
+      const t = build({ orders: [{ id: 'o1' }] });
+      t.orderState.lock.mockResolvedValue(returning());
+
+      await expect(t.service.remindReturnsDue(NOW)).resolves.toBe(1);
+      expect(t.builders.orders.andWhere).toHaveBeenCalledWith(
+        'o.returnDueAt <= :remindFrom',
+        { remindFrom: new Date(NOW.getTime() + 6 * HOUR_MS) },
+      );
+      expect(t.builders.orders.limit).toHaveBeenCalledWith(SWEEP_BATCH_SIZE);
+      expect(t.manager.update).toHaveBeenCalledWith(
+        ServiceOrder,
+        { id: 'o1' },
+        { returnRemindedAt: NOW },
+      );
+      expect(t.notifications.notifyOrderProviderSafe).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'o1' }),
+        expect.objectContaining({
+          type: 'SYSTEM_ANNOUNCEMENT',
+          refEntity: 'ORDER',
+          refId: 'o1',
+          metadata: expect.objectContaining({
+            event: 'RETURN_DUE_SOON',
+            orderCode: 'LC-1',
+          }) as unknown,
+        }),
+      );
+    });
+
+    it('nhắc vườn: sau khi khoá thấy đã nhắc / hạn bị dời ra xa → bỏ qua êm, không ghi, không báo', async () => {
+      const t = build({ orders: [{ id: 'o1' }, { id: 'o2' }] });
+      t.orderState.lock
+        .mockResolvedValueOnce(returning({ returnRemindedAt: PAST }))
+        .mockResolvedValueOnce(
+          returning({
+            id: 'o2',
+            returnDueAt: new Date(NOW.getTime() + 7 * HOUR_MS),
+          }),
+        );
+
+      await expect(t.service.remindReturnsDue(NOW)).resolves.toBe(0);
+      expect(t.manager.update).not.toHaveBeenCalled();
+      expect(t.notifications.notifyOrderProviderSafe).not.toHaveBeenCalled();
+    });
+
+    it('trễ hạn: ghi return_late_at, vườn +1 lần trả trễ, báo hai bên + Admin RETURN_LATE; không đổi trạng thái', async () => {
+      const t = build({ orders: [{ id: 'o1' }] });
+      t.orderState.lock.mockResolvedValue(
+        returning({ status: 'RETURN_IN_PROGRESS', returnDueAt: PAST }),
+      );
+
+      await expect(t.service.flagLateReturns(NOW)).resolves.toBe(1);
+      expect(t.manager.update).toHaveBeenCalledWith(
+        ServiceOrder,
+        { id: 'o1' },
+        { returnLateAt: NOW },
+      );
+      expect(t.manager.increment).toHaveBeenCalledWith(
+        ProviderProfile,
+        { id: 'p1' },
+        'lateReturnCount',
+        1,
+      );
+      expect(t.orderState.apply).not.toHaveBeenCalled();
+      const parties = t.notifications.notifyOrderPartiesSafe.mock
+        .calls[0][1] as {
+        customer: { metadata: { event: string } };
+        provider: { metadata: { event: string } };
+      };
+      expect(parties.customer.metadata.event).toBe('RETURN_LATE');
+      expect(parties.provider.metadata.event).toBe('RETURN_LATE');
+      expect(t.notifications.notifyAdminsSafe).toHaveBeenCalledWith(
+        expect.objectContaining({
+          metadata: expect.objectContaining({
+            event: 'RETURN_LATE',
+          }) as unknown,
+        }),
+      );
+    });
+
+    it('trễ hạn: đơn đã đánh dấu trễ (lượt quét chồng nhau) → không cộng lần trễ lần 2', async () => {
+      const t = build({ orders: [{ id: 'o1' }] });
+      t.orderState.lock.mockResolvedValue(
+        returning({ returnDueAt: PAST, returnLateAt: PAST }),
+      );
+
+      await expect(t.service.flagLateReturns(NOW)).resolves.toBe(0);
+      expect(t.manager.increment).not.toHaveBeenCalled();
+      expect(t.notifications.notifyAdminsSafe).not.toHaveBeenCalled();
+    });
+
+    it('chờ xét bỏ cây: vắng 1 lần quá 48 giờ chưa chọn giờ → abandon_review_at, báo Admin ABANDON_REVIEW', async () => {
+      const t = build({ orders: [{ id: 'o1' }] });
+      const absentReportedAt = new Date(NOW.getTime() - 48 * HOUR_MS - 60_000);
+      t.orderState.lock.mockResolvedValue({
+        id: 'o1',
+        orderCode: 'LC-1',
+        customerId: 'c1',
+        providerId: 'p1',
+        status: 'IN_CARE',
+        customerAbsentCount: 1,
+        absentReportedAt,
+        redeliveryAt: null,
+        abandonReviewAt: null,
+        abandonedAt: null,
+      });
+
+      await expect(t.service.flagAbandonReviews(NOW)).resolves.toBe(1);
+      expect(t.builders.orders.andWhere).toHaveBeenCalledWith(
+        'o.absentReportedAt < :cutoff',
+        { cutoff: new Date(NOW.getTime() - 48 * HOUR_MS) },
+      );
+      expect(t.manager.update).toHaveBeenCalledWith(
+        ServiceOrder,
+        { id: 'o1' },
+        { abandonReviewAt: NOW },
+      );
+      expect(t.notifications.notifyAdminsSafe).toHaveBeenCalledWith(
+        expect.objectContaining({
+          refId: 'o1',
+          metadata: expect.objectContaining({
+            event: 'ABANDON_REVIEW',
+          }) as unknown,
+        }),
+      );
+      expect(t.notifications.notifyOrderPartiesSafe).not.toHaveBeenCalled();
+    });
+
+    it('chờ xét bỏ cây: khách vừa chọn giờ giao lại ngay trước khi khoá → bỏ qua êm', async () => {
+      const t = build({ orders: [{ id: 'o1' }] });
+      t.orderState.lock.mockResolvedValue({
+        id: 'o1',
+        status: 'IN_CARE',
+        customerAbsentCount: 1,
+        absentReportedAt: new Date(NOW.getTime() - 49 * HOUR_MS),
+        redeliveryAt: FUTURE,
+        abandonReviewAt: null,
+        abandonedAt: null,
+      });
+
+      await expect(t.service.flagAbandonReviews(NOW)).resolves.toBe(0);
+      expect(t.manager.update).not.toHaveBeenCalled();
+    });
+  });
+
   describe('sweep (tác vụ 1 phút)', () => {
     it('gọi lần lượt ba hạn với cùng một `now`, trả số dòng từng hạn', async () => {
       const t = build();
@@ -344,6 +520,9 @@ describe('OrderDeadlinesService', () => {
         cancelledUnpaid: 0,
         cancelledNoShows: 0,
         cancelledUnconfirmed: 0,
+        remindedReturns: 0,
+        lateReturns: 0,
+        abandonReviews: 0,
       });
       expect(order).toEqual(['deposits', 'returns', 'disputes']);
       expect(deposits).toHaveBeenCalledWith(NOW);
@@ -374,6 +553,9 @@ describe('OrderDeadlinesService', () => {
         cancelledUnpaid: 0,
         cancelledNoShows: 0,
         cancelledUnconfirmed: 0,
+        remindedReturns: 0,
+        lateReturns: 0,
+        abandonReviews: 0,
       });
       await expect(t.service.sweep(NOW)).resolves.not.toBeNull();
       expect(first).toHaveBeenCalledTimes(2);
@@ -400,6 +582,9 @@ describe('OrderDeadlinesService', () => {
         cancelledUnpaid: 0,
         cancelledNoShows: 0,
         cancelledUnconfirmed: 0,
+        remindedReturns: 0,
+        lateReturns: 0,
+        abandonReviews: 0,
       });
       expect(returns).toHaveBeenCalledTimes(1);
       expect(disputes).toHaveBeenCalledTimes(1);

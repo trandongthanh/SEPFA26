@@ -74,6 +74,11 @@ export class ProviderProfile extends BaseEntity {
   @Column({ type: 'integer', name: 'cancelled_order_count', default: 0 })
   cancelledOrderCount!: number;
 
+  // Số đơn vườn trả cây trễ hạn return_due_at (bộ quét cộng tối đa 1 lần/đơn). Ghi chú nội bộ cho admin,
+  // ẩn với người thường giống cancelled_order_count.
+  @Column({ type: 'integer', name: 'late_return_count', default: 0 })
+  lateReturnCount!: number;
+
   // Địa chỉ chữ CHỈ để hiển thị; tính phí ship luôn dùng GPS do provider tự ghim trên bản đồ.
   @Column({ type: 'varchar', length: 255, nullable: true })
   address!: string | null;

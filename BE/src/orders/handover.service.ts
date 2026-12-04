@@ -25,6 +25,7 @@ import {
   closeAddonsForRejectedPlants,
   closeAddonsForReturn,
 } from './addon-expiry';
+import { refundPaidAddon } from './addon-refund';
 import {
   CANCEL_LABELS,
   type CancelledBy,
@@ -41,6 +42,7 @@ import { CancelHandoverDto } from './dto/cancel-handover.dto';
 import { CancelReturnDto } from './dto/cancel-return.dto';
 import { ConfirmHandoverDto } from './dto/confirm-handover.dto';
 import { DeclineHandoverDto } from './dto/decline-handover.dto';
+import { AddonProposal } from './entities/addon-proposal.entity';
 import { AgreementSignature } from './entities/agreement-signature.entity';
 import { AssessmentPhoto } from './entities/assessment-photo.entity';
 import { Handover } from './entities/handover.entity';
@@ -54,6 +56,15 @@ import { generateSecurityDepositCode } from './order-code';
 import { OrderCancelService } from './order-cancel.service';
 import { OrderStateService } from './order-state.service';
 import { assertTransition } from './order-status';
+import {
+  ABSENCE_MAX_DISTANCE_M,
+  canReportSecondAbsence,
+  formatVnHourDay,
+  hasPhotoWithin,
+  MAX_CUSTOMER_ABSENCES,
+  RESCHEDULE_WINDOW_MS,
+  rescheduleChooseBy,
+} from './return-deadlines';
 
 // Hạn khách xác nhận đã nhận LẠI cây (chặng trả cây): 48 giờ, quá hạn bộ quét tự hoàn tất đơn.
 // Hạn khách trả lời biên bản NHẬN cây là 2 giờ (HANDOVER_CONFIRM_WINDOW_MS ở cancel-rules.ts).
@@ -718,16 +729,25 @@ export class HandoverService {
 
   /**
    * POST /orders/:id/return/start — vườn bắt đầu trả cây (IN_CARE → RETURN_IN_PROGRESS).
-   * Chỉ khi đã hết hạn chăm (care_due_at); trả sớm = dừng giữa chừng, làm sau.
-   * Còn add-on đã trả tiền mà chưa báo xong thì chưa trả cây được (ADDON_OPEN); còn add-on khách đã đồng ý
-   * và đang trong hạn trả tiền thì cũng chờ (ADDON_AWAITING_PAYMENT).
+   * Đơn thường: chỉ khi đã hết hạn chăm (care_due_at). Đơn khách lấy sớm (service_end_at) hoặc đã được khách
+   * chọn lại giờ giao (redelivery_at): mở phiên ngay, không chặn CARE_NOT_DUE.
+   * Đơn thường còn add-on đã trả tiền mà chưa báo xong thì chưa trả cây được (ADDON_OPEN). Đơn lấy sớm: add-on
+   * khách chọn Giữ mà vườn chưa làm xong → hệ thống tự hoàn khách (giá + 6%) thay vì chặn.
+   * Còn add-on khách đã đồng ý và đang trong hạn trả tiền thì cũng chờ (ADDON_AWAITING_PAYMENT).
+   * Sau khi khoá đơn: khách vắng 1 lần mà chưa chọn lại giờ giao → 409 AWAITING_REDELIVERY_TIME; vắng 2 lần
+   * (chờ Admin xét "khách bỏ cây") → 409 AWAITING_ADMIN_REVIEW. Khách đã chọn giờ thì mở lúc nào cũng được.
    */
   async startReturn(accountId: string, orderId: string) {
     const order = await this.getOrderAsProvider(accountId, orderId);
     if (order.status !== 'IN_CARE') {
       throw new ConflictException('INVALID_STATE_TRANSITION');
     }
-    if (!order.careDueAt || Date.now() < order.careDueAt.getTime()) {
+    const returnScheduled =
+      order.serviceEndAt != null || order.redeliveryAt != null;
+    if (
+      !returnScheduled &&
+      (!order.careDueAt || Date.now() < order.careDueAt.getTime())
+    ) {
       throw new ConflictException('CARE_NOT_DUE');
     }
 
@@ -738,9 +758,33 @@ export class HandoverService {
         'IN_CARE',
         'RETURN_IN_PROGRESS',
       );
-      // Add-on khách đã trả tiền mà chưa làm xong → 409 ADDON_OPEN (huỷ cả transaction, đơn vẫn IN_CARE);
-      // đề xuất còn chờ trả lời / chờ trả tiền → đóng lại vì cây sắp về nhà khách.
-      await closeAddonsForReturn(manager, order.id, new Date());
+      // Kiểm trên bản đã khoá (lỗi → rollback, đơn vẫn IN_CARE).
+      if (locked.customerAbsentCount >= MAX_CUSTOMER_ABSENCES) {
+        throw new ConflictException('AWAITING_ADMIN_REVIEW');
+      }
+      if (locked.customerAbsentCount === 1 && locked.redeliveryAt == null) {
+        throw new ConflictException('AWAITING_REDELIVERY_TIME');
+      }
+      const now = new Date();
+      if (locked.serviceEndAt != null) {
+        // Đơn lấy sớm: add-on KEEP chưa xong lúc mở phiên trả → tự hoàn (khoá ĐỀ XUẤT sau khi đã khoá ĐƠN).
+        const paidOpen = await manager.find(AddonProposal, {
+          where: { serviceOrderId: order.id, status: 'PAID' },
+          // Khoá theo thứ tự id cố định → không deadlock với giao dịch khác khoá cùng các đề xuất.
+          order: { id: 'ASC' },
+          lock: { mode: 'pessimistic_write' },
+        });
+        for (const proposal of paidOpen) {
+          await refundPaidAddon(manager, locked, proposal, now, {
+            byAccountId: null,
+            reason: 'Tự hoàn: chưa làm xong lúc mở phiên trả',
+            ledgerNote: `Tự hoàn add-on ${proposal.addonCode} của đơn ${locked.orderCode} (lấy cây về sớm, vườn chưa làm xong): giá + phí 6%`,
+          });
+        }
+      }
+      // Add-on khách đã trả tiền mà chưa làm xong (đơn thường) → 409 ADDON_OPEN (huỷ cả transaction, đơn vẫn
+      // IN_CARE); đề xuất còn chờ trả lời / chờ trả tiền → đóng lại vì cây sắp về nhà khách.
+      await closeAddonsForReturn(manager, order.id, now);
       const handover = await manager.save(
         manager.create(Handover, {
           serviceOrderId: order.id,
@@ -879,15 +923,22 @@ export class HandoverService {
   }
 
   /**
-   * POST /orders/:id/return/cancel — vườn huỷ phiên trả (khách vắng nhà...)
-   * → đơn về IN_CARE để hẹn lại. Ảnh và bản ghi đã chụp giữ nguyên.
+   * POST /orders/:id/return/cancel — vườn huỷ phiên trả → đơn về IN_CARE để hẹn lại. Ảnh và bản ghi đã chụp giữ nguyên.
+   *  - `OTHER` (mặc định, như cũ): chỉ cần lý do; KHÔNG dừng hạn trả (return_due_at) — quá hạn vẫn tính trễ.
+   *  - `CUSTOMER_ABSENT`: tối đa 2 lần/đợt trả (lần 3 → 409 ABSENCE_LIMIT_REACHED); lần 2 chỉ trong
+   *    từ giờ giao lại trở đi (trước giờ đó → 409 CUSTOMER_ABSENT_OUTSIDE_WINDOW; không có mốc trên); 1–5 ảnh (0 ảnh → 400
+   *    ABSENCE_PHOTO_REQUIRED), ít nhất 1 ảnh có GPS cách địa chỉ lấy cây ≤ 500 m (→ 400 ABSENCE_GPS_TOO_FAR).
+   *    Đơn: +1 lần vắng, absent_reported_at = now, dừng hạn trả (return_due_at = null); lần 2 → chờ Admin
+   *    xét "khách bỏ cây" (abandon_review_at = now).
+   * Thứ tự khoá: ĐƠN (transition) → PHIÊN OUT đang mở (khoá, tìm trong transaction) rồi mới ghi phiên + ảnh;
+   * `now` lấy sau khi đã khoá đơn.
    */
   async cancelReturn(accountId: string, orderId: string, dto: CancelReturnDto) {
     const order = await this.getOrderAsProvider(accountId, orderId);
     if (order.status !== 'RETURN_IN_PROGRESS') {
       throw new ConflictException('INVALID_STATE_TRANSITION');
     }
-    const handover = await this.getActiveHandover(order.id, 'OUT');
+    const reasonCode = dto.reasonCode ?? 'OTHER';
 
     const result = await this.dataSource.transaction(async (manager) => {
       const locked = await this.orderState.transition(
@@ -896,12 +947,51 @@ export class HandoverService {
         'RETURN_IN_PROGRESS',
         'IN_CARE',
       );
-      await manager.update(Handover, handover.id, {
-        status: 'CANCELLED',
-        note: dto.reason,
+      const now = new Date();
+      // Đơn đã khoá ở RETURN_IN_PROGRESS thì phải có đúng 1 phiên OUT đang mở — lệch là lỗi hệ thống.
+      const handover = await manager.findOne(Handover, {
+        where: {
+          serviceOrderId: order.id,
+          handoverType: 'OUT',
+          status: 'IN_PROGRESS',
+        },
+        lock: { mode: 'pessimistic_write' },
       });
-      return { status: locked.status };
+      if (!handover) {
+        throw new InternalServerErrorException('HANDOVER_NOT_FOUND');
+      }
+      if (reasonCode === 'CUSTOMER_ABSENT') {
+        await this.recordCustomerAbsence(
+          manager,
+          locked,
+          handover.id,
+          dto,
+          now,
+        );
+      }
+      await manager.update(
+        Handover,
+        { id: handover.id, status: 'IN_PROGRESS' },
+        {
+          status: 'CANCELLED',
+          note: dto.reason,
+          cancelReasonCode: reasonCode,
+        },
+      );
+      return {
+        status: locked.status,
+        customerAbsentCount: locked.customerAbsentCount,
+        absentReportedAt: locked.absentReportedAt,
+      };
     });
+
+    if (reasonCode === 'CUSTOMER_ABSENT') {
+      await this.notifyCustomerAbsent(order, result, dto.reason);
+      return {
+        status: result.status,
+        customerAbsentCount: result.customerAbsentCount,
+      };
+    }
 
     await this.notifications?.notifyOrderCustomerSafe(order, {
       type: 'RETURN_CANCELLED',
@@ -915,7 +1005,135 @@ export class HandoverService {
         reason: dto.reason,
       },
     });
-    return result;
+    return {
+      status: result.status,
+      customerAbsentCount: result.customerAbsentCount,
+    };
+  }
+
+  /**
+   * Nhánh "khách vắng" của return/cancel — gọi BÊN TRONG transaction, SAU khi đã khoá đơn (`locked`).
+   * Kiểm số lần + khung giờ lần 2 + ảnh/GPS, lưu ảnh vào handover_cancel_photos, rồi ghi các cột vắng của đơn.
+   * Lỗi bất kỳ → cả transaction rollback (đơn vẫn RETURN_IN_PROGRESS, không lưu ảnh).
+   */
+  private async recordCustomerAbsence(
+    manager: EntityManager,
+    locked: ServiceOrder,
+    handoverId: string,
+    dto: CancelReturnDto,
+    now: Date,
+  ): Promise<void> {
+    if (locked.customerAbsentCount >= MAX_CUSTOMER_ABSENCES) {
+      throw new ConflictException('ABSENCE_LIMIT_REACHED');
+    }
+    // Lần 2 chỉ được báo từ giờ khách chọn trở đi (không mốc trên — tới trễ thì bộ quét đã/ sẽ ghi trễ riêng);
+    // chưa chọn giờ mà đã vắng 1 lần thì không có lần 2.
+    if (
+      locked.customerAbsentCount === 1 &&
+      (!locked.redeliveryAt ||
+        !canReportSecondAbsence(locked.redeliveryAt, now))
+    ) {
+      throw new ConflictException('CUSTOMER_ABSENT_OUTSIDE_WINDOW');
+    }
+    const photos = dto.photos ?? [];
+    if (photos.length === 0) {
+      throw new BadRequestException('ABSENCE_PHOTO_REQUIRED');
+    }
+    // Đơn có toạ độ lấy cây → bắt buộc ít nhất 1 ảnh ≤ 500 m. Đơn không có toạ độ hợp lệ (dữ liệu cũ: null,
+    // chuỗi rỗng, không phải số) thì không kiểm được khoảng cách: bỏ qua, ảnh vẫn lưu (distanceM = null) để
+    // Admin tự xem lúc xét bỏ cây. Không dùng Number('') vì ra 0 (toạ độ 0,0 giả).
+    const pickupLat = parseCoordinate(locked.pickupGpsLat);
+    const pickupLng = parseCoordinate(locked.pickupGpsLng);
+    const hasPickupGps = pickupLat !== null && pickupLng !== null;
+    const distances = photos.map((photo) =>
+      hasPickupGps
+        ? distanceToPickupMeters(photo, {
+            gpsLat: pickupLat,
+            gpsLng: pickupLng,
+          })
+        : null,
+    );
+    if (hasPickupGps && !hasPhotoWithin(distances, ABSENCE_MAX_DISTANCE_M)) {
+      throw new BadRequestException('ABSENCE_GPS_TOO_FAR');
+    }
+    await manager.save(
+      photos.map((photo, i) =>
+        manager.create(HandoverCancelPhoto, {
+          handoverId,
+          photoUrl: photo.photoUrl,
+          gpsLat: photo.gpsLat?.toString() ?? null,
+          gpsLng: photo.gpsLng?.toString() ?? null,
+          distanceM: distances[i],
+        }),
+      ),
+    );
+    locked.customerAbsentCount += 1;
+    locked.absentReportedAt = now;
+    // Đồng hồ hạn trả dừng tới khi khách chọn giờ giao lại (reschedule đặt lại return_due_at).
+    locked.returnDueAt = null;
+    if (locked.customerAbsentCount >= MAX_CUSTOMER_ABSENCES) {
+      locked.abandonReviewAt = now;
+    }
+    await manager.save(locked);
+  }
+
+  // Thông báo sau commit của nhánh khách vắng: khách (cả 2 lần) + Admin (lần 2 — vào danh sách xét bỏ cây).
+  private async notifyCustomerAbsent(
+    order: ServiceOrder,
+    result: { customerAbsentCount: number; absentReportedAt: Date | null },
+    reason: string,
+  ): Promise<void> {
+    const reportedAt = result.absentReportedAt ?? new Date();
+    if (result.customerAbsentCount < MAX_CUSTOMER_ABSENCES) {
+      const rescheduleDeadline = new Date(
+        reportedAt.getTime() + RESCHEDULE_WINDOW_MS,
+      );
+      // Giờ giao phải cách lúc chọn ≥ 3 giờ và ≤ báo vắng + 48 giờ → khách phải bấm chọn trước báo vắng + 45 giờ.
+      const chooseBy = rescheduleChooseBy(reportedAt);
+      await this.notifications?.notifyOrderCustomerSafe(order, {
+        type: 'SYSTEM_ANNOUNCEMENT',
+        title: 'Nhà vườn không gặp được anh/chị khi trả cây',
+        body: `Nhà vườn báo không gặp được anh/chị khi trả cây đơn ${order.orderCode}. Lý do: ${reason}. Vui lòng chọn lại giờ giao trước ${formatVnHourDay(chooseBy)}.`,
+        refEntity: 'ORDER',
+        refId: order.id,
+        metadata: {
+          event: 'CUSTOMER_ABSENT',
+          orderId: order.id,
+          orderCode: order.orderCode,
+          absentCount: result.customerAbsentCount,
+          rescheduleDeadline: rescheduleDeadline.toISOString(),
+          rescheduleChooseBy: chooseBy.toISOString(),
+        },
+      });
+      return;
+    }
+    await this.notifications?.notifyOrderCustomerSafe(order, {
+      type: 'SYSTEM_ANNOUNCEMENT',
+      title: 'Nhà vườn lại không gặp được anh/chị khi trả cây',
+      body: `Nhà vườn báo không gặp được anh/chị lần 2 khi trả cây đơn ${order.orderCode}. Lý do: ${reason}. Quản trị viên sẽ liên hệ để xử lý.`,
+      refEntity: 'ORDER',
+      refId: order.id,
+      metadata: {
+        event: 'CUSTOMER_ABSENT',
+        orderId: order.id,
+        orderCode: order.orderCode,
+        absentCount: result.customerAbsentCount,
+      },
+    });
+    await this.notifications?.notifyAdminsSafe({
+      type: 'SYSTEM_ANNOUNCEMENT',
+      title: `Đơn ${order.orderCode} chờ xét "khách bỏ cây"`,
+      body: `Nhà vườn báo khách vắng lần 2 khi trả cây đơn ${order.orderCode}. Vui lòng xem ảnh, gọi khách rồi xử lý.`,
+      refEntity: 'ORDER',
+      refId: order.id,
+      metadata: {
+        event: 'ABANDON_REVIEW',
+        orderId: order.id,
+        orderCode: order.orderCode,
+        absentCount: result.customerAbsentCount,
+        abandonReviewAt: reportedAt.toISOString(),
+      },
+    });
   }
 
   /**
@@ -1067,4 +1285,18 @@ export class HandoverService {
     }
     return handover;
   }
+}
+
+// Toạ độ numeric đọc từ DB (chuỗi) → số; null / chuỗi rỗng / không phải số → null (coi như không có toạ độ).
+function parseCoordinate(
+  value: string | number | null | undefined,
+): number | null {
+  if (value === null || value === undefined) {
+    return null;
+  }
+  if (typeof value === 'string' && value.trim() === '') {
+    return null;
+  }
+  const n = Number(value);
+  return Number.isFinite(n) ? n : null;
 }

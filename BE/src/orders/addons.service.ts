@@ -12,15 +12,10 @@ import type { Role } from '../common/constants/roles';
 import { CustomerProfile } from '../customers/entities/customer-profile.entity';
 import { formatVnd } from '../notifications/notification.constants';
 import { NotificationsService } from '../notifications/notifications.service';
-import { PaymentComponent } from '../payments/entities/payment-component.entity';
-import { escrowBalance } from '../payments/escrow-balance';
-import {
-  createCustomerDisbursement,
-  writeLedgerEntries,
-} from '../payments/settle-order';
 import { customerFeeFor } from '../payments/settlement';
 import { ProviderProfile } from '../providers/entities/provider-profile.entity';
 import { expireAddon, expireOverdueAddons } from './addon-expiry';
+import { refundPaidAddon } from './addon-refund';
 import {
   ADDON_MAX_OPEN_PER_ORDER,
   ADDON_MAX_PRICE,
@@ -28,6 +23,7 @@ import {
   ADDON_OPEN_STATUSES,
   assertAddonTransition,
   generateAddonCode,
+  isAddonBlockedByReturn,
   isAddonProposable,
   overdueReason,
   paymentDueAt,
@@ -80,6 +76,10 @@ export class AddonsService {
     const order = await this.getOrderAsProvider(accountId, orderId);
     if (!isAddonProposable(order.status)) {
       throw new ConflictException('INVALID_STATE_TRANSITION');
+    }
+    // Kiểm sớm cho nhanh; kiểm lại sau khi khoá đơn trong insertProposal.
+    if (isAddonBlockedByReturn(order)) {
+      throw new ConflictException('ADDON_BLOCKED_RETURNING');
     }
     const price = BigInt(dto.price);
     if (price < ADDON_MIN_PRICE || price > ADDON_MAX_PRICE) {
@@ -136,6 +136,10 @@ export class AddonsService {
     const locked = await this.orderState.lock(manager, orderId);
     if (!locked || !isAddonProposable(locked.status)) {
       throw new ConflictException('INVALID_STATE_TRANSITION');
+    }
+    // Khách vừa bấm lấy sớm / vườn vừa báo vắng (cùng lúc với request này) → không tạo lọt.
+    if (isAddonBlockedByReturn(locked)) {
+      throw new ConflictException('ADDON_BLOCKED_RETURNING');
     }
     if (dto.plantId) {
       // Chỉ nhận cây vườn đang giữ / sẽ giữ: cây bị từ chối lúc nhận ở lại nhà khách.
@@ -219,6 +223,10 @@ export class AddonsService {
           // Chưa vào kỳ chăm thì chưa có tiền add-on nào: đồng ý phải chờ đơn IN_CARE.
           if (lockedOrder.status !== 'IN_CARE') {
             throw new ConflictException('ADDON_ORDER_NOT_IN_CARE');
+          }
+          // Cây sắp về nhà khách (lấy sớm / đã báo vắng) → không mở thêm khoản phải trả. Từ chối vẫn được.
+          if (isAddonBlockedByReturn(lockedOrder)) {
+            throw new ConflictException('ADDON_BLOCKED_RETURNING');
           }
           proposal.status = 'ACCEPTED';
           proposal.customerFee = customerFeeFor(
@@ -306,9 +314,9 @@ export class AddonsService {
   /**
    * POST /orders/:orderId/addons/:addonId/refund — vườn trả lại add-on khách đã trả tiền mà không làm được.
    * Chỉ khi add-on PAID và đơn IN_CARE (PAID chỉ tồn tại lúc đang chăm: bắt đầu trả cây bị chặn ADDON_OPEN).
-   * Một transaction, khoá ĐƠN trước rồi khoá ĐỀ XUẤT (cùng thứ tự webhook tiền add-on):
-   * đề xuất → REFUNDED, dòng hoá đơn ADD_ON → REFUNDED, sổ đơn REFUND −(giá + 6%), lệnh chi REFUND cho khách
-   * chi ngay. Nền tảng không giữ đồng phí nào; chia tiền cuối đơn chỉ đọc dòng PAID nên tự bỏ add-on này.
+   * Một transaction, khoá ĐƠN trước rồi khoá ĐỀ XUẤT (cùng thứ tự webhook tiền add-on); phần ghi tiền ở
+   * refundPaidAddon (addon-refund.ts): đề xuất → REFUNDED, dòng hoá đơn ADD_ON → REFUNDED,
+   * sổ đơn REFUND −(giá + 6%), lệnh chi REFUND cho khách chi ngay. Nền tảng không giữ đồng phí nào; chia tiền cuối đơn chỉ đọc dòng PAID nên tự bỏ add-on này.
    * Đơn mẫu: add-on 100.000 khách đã chuyển 106.000 → hoàn 106.000, sổ đơn 590.000 → 484.000.
    */
   async refund(
@@ -330,30 +338,10 @@ export class AddonsService {
       if (!locked || locked.status !== 'IN_CARE') {
         throw new ConflictException('INVALID_STATE_TRANSITION');
       }
-      assertAddonTransition(proposal.status, 'REFUNDED');
-
-      const now = new Date();
-      const amount = BigInt(proposal.price) + BigInt(proposal.customerFee);
-      await manager.update(
-        PaymentComponent,
-        { addonId: proposal.id, componentType: 'ADD_ON', status: 'PAID' },
-        { status: 'REFUNDED' },
-      );
-      const balance = await escrowBalance(manager, locked.id, 'ORDER');
-      await writeLedgerEntries(manager, locked.id, 'ORDER', balance, [
-        {
-          type: 'REFUND',
-          amount,
-          note: `Vườn trả lại add-on ${proposal.addonCode} của đơn ${locked.orderCode}: giá + phí 6%`,
-        },
-      ]);
-      await createCustomerDisbursement(manager, locked, 'REFUND', amount, now);
-
-      proposal.status = 'REFUNDED';
-      proposal.refundedAt = now;
-      proposal.refundedByAccountId = accountId;
-      proposal.refundReason = dto.reason;
-      return manager.save(proposal);
+      return refundPaidAddon(manager, locked, proposal, new Date(), {
+        byAccountId: accountId,
+        reason: dto.reason,
+      });
     });
     return (await this.toViews([saved], order.status))[0];
   }

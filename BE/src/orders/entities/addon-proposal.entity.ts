@@ -19,7 +19,7 @@ import { ServiceOrder } from './service-order.entity';
  * từ 01/12/2026) hoặc đang chăm (IN_CARE). Khách chỉ đồng ý được khi đơn IN_CARE; đồng ý thì trả tiền riêng
  * qua `addon_code`; vườn chỉ làm khi tiền đã về (PAID) rồi báo xong (DONE).
  * Đề xuất bị từ chối / hết hạn KHÔNG xoá: là bằng chứng vườn đã cảnh báo nếu sau này cây xấu đi.
- * Tên ràng buộc khớp sql/2026-11-13-addons.sql (+ 2026-12-01-addon-expired-reasons.sql) để DB synchronize
+ * Tên ràng buộc khớp sql/2026-11-13-addons.sql (+ 2026-12-01-addon-expired-reasons.sql, 2026-12-05-early-return.sql) để DB synchronize
  * và DB chạy SQL tay giống nhau.
  */
 @Entity({ name: 'addon_proposals' })
@@ -30,7 +30,7 @@ import { ServiceOrder } from './service-order.entity';
 @Check('CHK_addon_proposals_price', `"price" > 0`)
 @Check(
   'CHK_addon_proposals_expired_reason',
-  `"expired_reason" IS NULL OR "expired_reason" IN ('NO_RESPONSE','NOT_PAID','ORDER_RETURNING','ORDER_CANCELLED','PLANT_REJECTED')`,
+  `"expired_reason" IS NULL OR "expired_reason" IN ('NO_RESPONSE','NOT_PAID','ORDER_RETURNING','ORDER_CANCELLED','PLANT_REJECTED','EARLY_RETURN')`,
 )
 @Check(
   'CHK_addon_proposals_done_plant_health',
