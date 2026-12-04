@@ -43,7 +43,6 @@ import { AgreementSignature } from './entities/agreement-signature.entity';
 import { AssessmentPhoto } from './entities/assessment-photo.entity';
 import { Handover } from './entities/handover.entity';
 import { HandoverCancelPhoto } from './entities/handover-cancel-photo.entity';
-import { HandoverItem } from './entities/handover-item.entity';
 import { HandoverObjectionPhoto } from './entities/handover-objection-photo.entity';
 import { Plant } from './entities/plant.entity';
 import { PlantAssessment } from './entities/plant-assessment.entity';
@@ -249,16 +248,6 @@ export class HandoverService {
           .filter((plant) => plant.handoverDecision === 'REJECT')
           .map((plant) => plant.id),
         new Date(),
-      );
-      // Chốt từng cây: high_risk_flag đóng băng tại thời điểm complete.
-      await manager.save(
-        plants.map((plant) =>
-          manager.create(HandoverItem, {
-            handoverId: handover.id,
-            plantId: plant.id,
-            highRiskFlag: plant.isHighRisk,
-          }),
-        ),
       );
       // Mức đền cho MỌI cây được nhận: có khai giá = giá khai, không khai = 2 × giá gói.
       // (isValueDeclared mà thiếu declaredValue là dữ liệu cũ — coi như không khai.)
@@ -969,7 +958,7 @@ export class HandoverService {
     await manager.update(
       Handover,
       { id: handoverId, status: 'AWAITING_CUSTOMER' },
-      { status: mode, confirmedAt: now, lockedAt: now },
+      { status: mode, confirmedAt: now },
     );
     return now;
   }

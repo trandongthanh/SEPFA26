@@ -167,14 +167,14 @@ export async function settleOrder(
   await manager.update(
     PaymentComponent,
     { serviceOrderId: order.id, status: 'PAID' },
-    { status: 'RELEASED', disburseBufferUntilAt: eligibleAt },
+    { status: 'RELEASED' },
   );
   // Dòng tiền bảo đảm khai giá trả đủ cho khách thì là REFUNDED (không có gì chờ chi cho vườn).
   if (declaredForfeit === 0n) {
     await manager.update(
       PaymentComponent,
       { serviceOrderId: order.id, componentType: 'DECLARED_DEPOSIT' },
-      { status: 'REFUNDED', disburseBufferUntilAt: null },
+      { status: 'REFUNDED' },
     );
   }
   // Phí vườn 12% chỉ tính trên giá dịch vụ → ghi vào dòng PACKAGE_PRICE (dòng gói có cây bị từ chối

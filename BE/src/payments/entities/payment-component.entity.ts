@@ -63,11 +63,4 @@ export class PaymentComponent extends BaseEntity {
 
   @Column({ type: 'varchar', length: 20, default: 'PENDING' })
   status!: 'PENDING' | 'PAID' | 'REFUNDED' | 'RELEASED' | 'CANCELLED';
-
-  @Column({
-    type: 'timestamptz',
-    name: 'disburse_buffer_until_at',
-    nullable: true,
-  })
-  disburseBufferUntilAt!: Date | null;
 }

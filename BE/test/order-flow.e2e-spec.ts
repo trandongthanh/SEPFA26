@@ -181,18 +181,16 @@ describe('Order flow DRAFT → IN_CARE (e2e)', () => {
     await seed.paySecurityDeposit(orderId);
     expect(await statusOf(orderId, c.customer.auth)).toBe('IN_CARE');
     const [order] = (await ctx.dataSource.query(
-      'SELECT care_started_at, care_due_at, final_locked_at FROM service_orders WHERE id = $1',
+      'SELECT care_started_at, care_due_at FROM service_orders WHERE id = $1',
       [orderId],
     )) as {
       care_started_at: Date;
       care_due_at: Date;
-      final_locked_at: Date;
     }[];
     const days =
       (order.care_due_at.getTime() - order.care_started_at.getTime()) /
       86_400_000;
     expect(days).toBe(30);
-    expect(order.final_locked_at).not.toBeNull();
   });
 
   it('vườn REJECT → REJECTED, sau đó ACCEPT bị 409', async () => {

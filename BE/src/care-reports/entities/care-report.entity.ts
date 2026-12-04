@@ -8,7 +8,7 @@ import {
   OneToMany,
   PrimaryGeneratedColumn,
 } from 'typeorm';
-import { BaseEntity } from '../../common/entities/base.entity';
+import { AppendOnlyEntity } from '../../common/entities/append-only.entity';
 import { ServiceOrder } from '../../orders/entities/service-order.entity';
 import { numericColumn } from '../care-report.constants';
 import { CareReportPlant } from './care-report-plant.entity';
@@ -33,7 +33,7 @@ import { CareReportPlant } from './care-report-plant.entity';
   'CHK_care_reports_fertilizing',
   `("fertilized" AND "fertilizer_type" IS NOT NULL) OR (NOT "fertilized" AND "fertilizer_type" IS NULL)`,
 )
-export class CareReport extends BaseEntity {
+export class CareReport extends AppendOnlyEntity {
   @PrimaryGeneratedColumn('uuid')
   id!: string;
 

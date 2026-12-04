@@ -859,11 +859,10 @@ export class PaymentsService {
           handoverType: 'IN',
           status: 'AWAITING_DEPOSIT',
         },
-        { status: 'CONFIRMED', confirmedAt: now, lockedAt: now },
+        { status: 'CONFIRMED', confirmedAt: now },
       );
 
       // Điểm khoá giá CHÍNH THỨC + bắt đầu kỳ chăm: gói 30 ngày → care_due_at = now + 30 ngày.
-      order.finalLockedAt = now;
       order.careStartedAt = now;
       order.careDueAt = new Date(
         now.getTime() + order.durationDaysSnapshot * 24 * 60 * 60 * 1000,

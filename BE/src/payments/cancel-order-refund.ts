@@ -140,7 +140,7 @@ export async function refundCancelledOrder(
     await manager.update(
       PaymentComponent,
       { serviceOrderId: order.id, componentType: 'PICKUP_FEE' },
-      { status: 'RELEASED', disburseBufferUntilAt: eligibleAt },
+      { status: 'RELEASED' },
     );
   } else {
     await manager.update(
@@ -176,7 +176,7 @@ export async function refundCancelledOrder(
   await manager.update(
     PaymentComponent,
     { serviceOrderId: order.id, componentType: 'DECLARED_DEPOSIT' },
-    { status: 'REFUNDED', disburseBufferUntilAt: null },
+    { status: 'REFUNDED' },
   );
   await createCustomerDisbursement(
     manager,

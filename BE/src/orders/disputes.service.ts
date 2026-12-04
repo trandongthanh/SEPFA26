@@ -901,7 +901,7 @@ export class DisputesService {
     await manager.update(
       Handover,
       { serviceOrderId: locked.id, handoverType: 'OUT', status: 'DISPUTED' },
-      { status: 'CONFIRMED', confirmedAt: now, lockedAt: now },
+      { status: 'CONFIRMED', confirmedAt: now },
     );
     await settleOrder(manager, locked, now, {
       refund: input.refund,
