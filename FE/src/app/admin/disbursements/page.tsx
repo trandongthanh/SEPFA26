@@ -100,7 +100,9 @@ function resolveDisbursementQr(item: DisbursementItem, banks: BankItem[]): Disbu
   }
 
   const amount = Math.round(Number(item.amount || 0));
-  const addInfo = item.orderCode ? `${item.orderCode} GIAI NGAN` : 'LANCARE GIAI NGAN';
+  const addInfo =
+    item.transferContent ||
+    (item.payoutCode ? `${item.payoutCode} GIAI NGAN` : item.orderCode ? `${item.orderCode} GIAI NGAN` : 'LANCARE GIAI NGAN');
   const holder = item.bank.bankHolder || '';
   return {
     url:
@@ -327,6 +329,11 @@ export default function AdminDisbursementsPage() {
           <div className="text-[11px] text-[#6E6A8A] mt-0.5">
             {TYPE_LABELS[record.type] ?? record.type}
           </div>
+          {record.payoutCode && (
+            <div className="text-[10px] font-mono text-[#4B4764] mt-0.5">
+              Mã lệnh: <span className="font-semibold">{record.payoutCode}</span>
+            </div>
+          )}
         </div>
       ),
     },
@@ -435,9 +442,21 @@ export default function AdminDisbursementsPage() {
       render: (_, record) =>
         record.status === 'PAID' ? (
           <div className="text-xs">
-            <Tag color="success" icon={<CheckCircleOutlined />} className="!rounded-lg">
-              Đã chuyển
-            </Tag>
+            <div className="flex items-center gap-1 flex-wrap">
+              <Tag color="success" icon={<CheckCircleOutlined />} className="!rounded-lg !m-0">
+                Đã chuyển
+              </Tag>
+              {record.paidSource === 'BANK' && (
+                <Tag color="cyan" className="!rounded-lg !m-0 !text-[10px]">
+                  Ngân hàng tự xác nhận
+                </Tag>
+              )}
+              {record.paidSource === 'ADMIN' && (
+                <Tag color="default" className="!rounded-lg !m-0 !text-[10px]">
+                  Xác nhận tay
+                </Tag>
+              )}
+            </div>
             {record.transferCode && (
               <div className="text-[11px] font-mono text-[#4B4764] mt-1">
                 Mã GD: {record.transferCode}
@@ -668,7 +687,40 @@ export default function AdminDisbursementsPage() {
                   </span>
                 </div>
               )}
+              {selectedItem.payoutCode && (
+                <div className="flex justify-between gap-2">
+                  <span className="text-[#6E6A8A] shrink-0">Mã lệnh chi:</span>
+                  <span className="font-mono font-bold text-[#6027D2] text-right">
+                    {selectedItem.payoutCode}
+                  </span>
+                </div>
+              )}
+              {selectedItem.transferContent && (
+                <div className="flex items-center justify-between gap-2 pt-1 border-t border-[#ECE7FA]">
+                  <span className="text-[#6E6A8A] shrink-0">Nội dung CK:</span>
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span className="font-mono font-bold text-[#1E1B2E] truncate">
+                      {selectedItem.transferContent}
+                    </span>
+                    <Button
+                      size="small"
+                      type="text"
+                      icon={<CopyOutlined />}
+                      onClick={() => {
+                        navigator.clipboard?.writeText(selectedItem.transferContent || '');
+                        message.success('Đã sao chép nội dung chuyển khoản');
+                      }}
+                      className="!px-1.5 !h-6 !text-[#6027D2]"
+                    />
+                  </div>
+                </div>
+              )}
             </div>
+            {selectedItem.transferContent && (
+              <div className="px-3 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-[11px] text-emerald-800 leading-relaxed">
+                Giữ nguyên nội dung <b>{selectedItem.transferContent}</b> khi chuyển khoản — ngân hàng (SePay) sẽ tự động xác nhận <b>Đã chuyển</b> mà không cần nhập mã giao dịch tay.
+              </div>
+            )}
 
             {(() => {
               const qr = resolveDisbursementQr(selectedItem, banks);
