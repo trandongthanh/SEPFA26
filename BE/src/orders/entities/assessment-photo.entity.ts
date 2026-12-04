@@ -12,8 +12,7 @@ import { PlantAssessment } from './plant-assessment.entity';
 /**
  * Ảnh bằng chứng thẩm định — append-only, bắt buộc ≥1/cây (service check),
  * đối xứng với INITIAL_PHOTO của khách lúc tạo đơn: trách nhiệm đổi tay phải
- * có bằng chứng 2 phía. GPS chống gian lận chụp sai chỗ; perceptualHash
- * (chống tái sử dụng ảnh cũ) để null Phase 1 — cần xử lý ảnh.
+ * có bằng chứng 2 phía. GPS chống gian lận chụp sai chỗ.
  */
 @Entity({ name: 'assessment_photos' })
 export class AssessmentPhoto extends AppendOnlyEntity {
@@ -51,12 +50,4 @@ export class AssessmentPhoto extends AppendOnlyEntity {
     nullable: true,
   })
   gpsLng!: string | null;
-
-  @Column({
-    type: 'varchar',
-    length: 64,
-    name: 'perceptual_hash',
-    nullable: true,
-  })
-  perceptualHash!: string | null;
 }

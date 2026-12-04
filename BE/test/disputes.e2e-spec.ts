@@ -225,7 +225,7 @@ describe('Tranh chấp lúc trả cây (e2e)', () => {
   const outHandover = async (orderId: string) =>
     (
       await sql(
-        `SELECT status, confirmed_at, locked_at FROM handovers
+        `SELECT status, confirmed_at FROM handovers
           WHERE service_order_id = $1 AND handover_type = 'OUT'`,
         [orderId],
       )
@@ -686,7 +686,6 @@ describe('Tranh chấp lúc trả cây (e2e)', () => {
     const out = await outHandover(id);
     expect(out.status).toBe('CONFIRMED');
     expect(out.confirmed_at).not.toBeNull();
-    expect(out.locked_at).not.toBeNull();
 
     // Sổ đơn 484.000 = khách 106.000 + nền tảng 54.000 + vườn 324.000 → 0.
     expect(await ledger(id, 'ORDER')).toEqual([

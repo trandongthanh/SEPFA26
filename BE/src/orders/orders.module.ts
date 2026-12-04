@@ -15,7 +15,6 @@ import { AddonProposal } from './entities/addon-proposal.entity';
 import { AgreementSignature } from './entities/agreement-signature.entity';
 import { AssessmentPhoto } from './entities/assessment-photo.entity';
 import { Handover } from './entities/handover.entity';
-import { HandoverItem } from './entities/handover-item.entity';
 import { HandoverCancelPhoto } from './entities/handover-cancel-photo.entity';
 import { HandoverObjectionPhoto } from './entities/handover-objection-photo.entity';
 import { InitialPhoto } from './entities/initial-photo.entity';
@@ -58,7 +57,6 @@ import { ContractTemplateService } from './contract-template.service';
       ServiceAgreement,
       AgreementSignature,
       Handover,
-      HandoverItem,
       HandoverObjectionPhoto,
       HandoverCancelPhoto,
       PlantAssessment,

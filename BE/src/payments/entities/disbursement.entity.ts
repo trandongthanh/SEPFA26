@@ -18,12 +18,14 @@ import { PaymentTransaction } from './payment-transaction.entity';
  * Lệnh chi — tiền thật phải chuyển ra khỏi tài khoản nền tảng. Mỗi dòng có ĐÚNG MỘT người nhận:
  * vườn (`provider_id`) hoặc khách (`customer_id`).
  * PAYOUT (vườn): sinh lúc chia tiền cuối đơn (cùng transaction với bút toán PAYOUT trong escrow_ledger),
- * chờ `eligible_at` (+3 ngày để admin đối soát) rồi admin chuyển khoản tay và bấm "đã chuyển".
+ * chờ `eligible_at` (thời gian admin đối soát, env DISBURSE_HOLD_MINUTES, mặc định 3 ngày) rồi mới chi.
+ * Cách chi: admin quét VietQR có `payout_code` trong nội dung → SePay báo tiền ra → webhook khớp mã + số tiền
+ * → tự PAID (`paid_source` = BANK, bank-payout.ts). Bấm "Đã chuyển" tay (`paid_source` = ADMIN) chỉ để dự phòng.
  * REFUND (khách): tiền sổ đơn hoàn cho khách — phần chênh cây bị từ chối lúc nhận, tiền công hoàn
  * khi vườn có lỗi — kèm 6% tương ứng; chi được ngay (`eligible_at` = lúc chia tiền).
  * COMPENSATION (khách) / SECURITY_RETURN (vườn): hai dòng của sổ bảo đảm, khai sẵn kiểu, ghi từ
  * đợt tiền bảo đảm.
- * DECLARED_RETURN (khách, chi ngay) / DECLARED_FORFEIT (vườn, chờ 3 ngày): hai dòng của sổ bảo đảm khai giá.
+ * DECLARED_RETURN (khách, chi ngay) / DECLARED_FORFEIT (vườn, chờ đối soát): hai dòng của sổ bảo đảm khai giá.
  * OVERPAY_RETURN (khách hoặc vườn, chi ngay): trả lại tiền chuyển dư (overpay.ts).
  * UNMATCHED_REFUND (chi ngay): admin hoàn một khoản tiền chưa khớp (transactions PENDING) — có thể không gắn
  * đơn, không gắn người nhận (admin nhập tài khoản đích); tiền này chưa từng vào sổ nên không có bút toán.
@@ -41,6 +43,10 @@ import { PaymentTransaction } from './payment-transaction.entity';
   `("type" <> 'UNMATCHED_REFUND' AND ("customer_id" IS NULL) <> ("provider_id" IS NULL)) OR ("type" = 'UNMATCHED_REFUND' AND ("customer_id" IS NULL OR "provider_id" IS NULL) AND "bank_account" IS NOT NULL)`,
 )
 @Check('CHK_disbursements_status', `"status" IN ('PENDING','PAID')`)
+@Check(
+  'CHK_disbursements_paid_source',
+  `"paid_source" IS NULL OR "paid_source" IN ('ADMIN','BANK')`,
+)
 @Check('CHK_disbursements_amount', `"amount" > 0`)
 // Mỗi đơn chỉ được trả vườn đúng 1 lần (bấm 2 lần / cron chạy chồng → DB chặn).
 @Index('UQ_disbursements_order_payout', ['serviceOrderId'], {
@@ -140,6 +146,22 @@ export class Disbursement extends BaseEntity {
 
   @Column({ type: 'text', nullable: true })
   note!: string | null;
+
+  // Mã riêng của lệnh (GIAINGAN + 8 hex), nằm đầu nội dung chuyển khoản trong QR — webhook tiền ra bóc mã này
+  // để biết tiền đi cho lệnh nào. Null với lệnh tạo trước khi có tính năng (SQL 04/12 điền bù lệnh PENDING).
+  @Index('UQ_disbursements_payout_code', { unique: true })
+  @Column({ type: 'varchar', length: 20, name: 'payout_code', nullable: true })
+  payoutCode!: string | null;
+
+  // Ai xác nhận đã chuyển: BANK = webhook SePay tiền ra khớp; ADMIN = bấm tay. Null khi PENDING.
+  @Column({ type: 'varchar', length: 10, name: 'paid_source', nullable: true })
+  paidSource!: 'ADMIN' | 'BANK' | null;
+
+  // id giao dịch SePay của lần chuyển đã khớp lệnh này. UNIQUE → một giao dịch không gắn được 2 lệnh;
+  // lệnh đã có giá trị thì lần chuyển thứ 2 cùng mã là chuyển đúp (OUT_DUPLICATE).
+  @Index('UQ_disbursements_bank_txn_id', { unique: true })
+  @Column({ type: 'varchar', length: 100, name: 'bank_txn_id', nullable: true })
+  bankTxnId!: string | null;
 
   // Ảnh biên lai admin đính lúc bấm "Đã chuyển" (không bắt buộc) — người nhận xem lại được.
   @Column({ type: 'varchar', length: 500, name: 'receipt_url', nullable: true })

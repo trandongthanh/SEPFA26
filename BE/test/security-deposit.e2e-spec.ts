@@ -128,7 +128,7 @@ describe('Tiền bảo đảm lúc nhận cây + huỷ tại chỗ (e2e)', () =>
   const inHandover = async (orderId: string) =>
     (
       await sql(
-        `SELECT status, note, customer_objection_note, confirmed_at, locked_at
+        `SELECT status, note, customer_objection_note, confirmed_at
            FROM handovers WHERE service_order_id = $1 AND handover_type = 'IN'`,
         [orderId],
       )
@@ -146,7 +146,7 @@ describe('Tiền bảo đảm lúc nhận cây + huỷ tại chỗ (e2e)', () =>
   const orderRow = async (orderId: string) =>
     (
       await sql(
-        `SELECT status, final_locked_at, care_started_at, care_due_at,
+        `SELECT status, care_started_at, care_due_at,
                 cancelled_by, cancelled_at, cancel_reason
            FROM service_orders WHERE id = $1`,
         [orderId],
@@ -175,10 +175,9 @@ describe('Tiền bảo đảm lúc nhận cây + huỷ tại chỗ (e2e)', () =>
       finalTotal: '400000',
       securityDepositAmount: '3400000',
     });
-    // Đơn CHƯA sang IN_CARE, chưa tính ngày chăm, chưa khoá giá.
+    // Đơn CHƯA sang IN_CARE, chưa tính ngày chăm.
     expect(await orderRow(id)).toMatchObject({
       status: 'HANDOVER_AWAITING_CONFIRM',
-      final_locked_at: null,
       care_started_at: null,
       care_due_at: null,
     });
@@ -279,7 +278,6 @@ describe('Tiền bảo đảm lúc nhận cây + huỷ tại chỗ (e2e)', () =>
     });
     const order = await orderRow(id);
     expect(order.status).toBe('IN_CARE');
-    expect(order.final_locked_at).not.toBeNull();
     // Ngày chăm tính từ lúc tiền bảo đảm về: gói 30 ngày.
     expect(
       new Date(order.care_due_at).getTime() -
@@ -292,7 +290,6 @@ describe('Tiền bảo đảm lúc nhận cây + huỷ tại chỗ (e2e)', () =>
     const handover = await inHandover(id);
     expect(handover.status).toBe('CONFIRMED');
     expect(handover.confirmed_at).not.toBeNull();
-    expect(handover.locked_at).not.toBeNull();
 
     // Hai sổ tách nhau: sổ đơn vẫn 484.000, sổ bảo đảm 3.400.000.
     expect(await ledger(id, 'ORDER')).toEqual([

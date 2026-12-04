@@ -183,7 +183,7 @@ describe('Bộ quét ba hạn tự chạy (e2e)', () => {
   const handover = async (orderId: string, type: 'IN' | 'OUT') =>
     (
       await sql(
-        `SELECT status, note, confirmed_at, locked_at FROM handovers
+        `SELECT status, note, confirmed_at FROM handovers
           WHERE service_order_id = $1 AND handover_type = $2`,
         [orderId, type],
       )
@@ -281,7 +281,6 @@ describe('Bộ quét ba hạn tự chạy (e2e)', () => {
     const out = await handover(id, 'OUT');
     expect(out.status).toBe('AUTO_CONFIRMED');
     expect(out.confirmed_at).not.toBeNull();
-    expect(out.locked_at).not.toBeNull();
     // Không tranh chấp → không hoàn công (R = 0), không đền (C = 0); hai sổ đều về 0.
     expect(await moves(id, 'ORDER')).toEqual([
       ['PLATFORM_FEE', '-72000'],

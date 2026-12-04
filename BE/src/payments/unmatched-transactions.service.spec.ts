@@ -55,6 +55,8 @@ describe('UnmatchedTransactionsService.refund', () => {
         throw new Error(`findOne ngoài dự kiến: ${entity.name}`);
       },
     ),
+    // Kiểm trùng mã lệnh chi (newPayoutCode) — chưa lệnh nào dùng.
+    exists: jest.fn().mockResolvedValue(false),
     create: jest.fn((_entity: unknown, value: object) => value),
     save: jest.fn((value: Record<string, unknown>) =>
       Promise.resolve(

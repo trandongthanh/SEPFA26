@@ -6,6 +6,7 @@ import {
   NotFoundException,
   Optional,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, EntityManager, Not, Repository } from 'typeorm';
 import { CareReport } from '../care-reports/entities/care-report.entity';
@@ -19,7 +20,7 @@ import {
 } from '../payments/customer-settlement';
 import { PaymentComponent } from '../payments/entities/payment-component.entity';
 import { escrowBalance } from '../payments/escrow-balance';
-import { settleOrder } from '../payments/settle-order';
+import { disburseHoldMs, settleOrder } from '../payments/settle-order';
 import { ProviderProfile } from '../providers/entities/provider-profile.entity';
 import {
   type DisputeCaps,
@@ -90,6 +91,7 @@ export class DisputesService {
     private readonly providerRepo: Repository<ProviderProfile>,
     private readonly dataSource: DataSource,
     private readonly orderState: OrderStateService,
+    private readonly config: ConfigService,
     @Optional() private readonly notifications?: NotificationsService,
   ) {}
 
@@ -901,9 +903,9 @@ export class DisputesService {
     await manager.update(
       Handover,
       { serviceOrderId: locked.id, handoverType: 'OUT', status: 'DISPUTED' },
-      { status: 'CONFIRMED', confirmedAt: now, lockedAt: now },
+      { status: 'CONFIRMED', confirmedAt: now },
     );
-    await settleOrder(manager, locked, now, {
+    await settleOrder(manager, locked, now, disburseHoldMs(this.config), {
       refund: input.refund,
       compensation: input.compensation,
       declaredForfeit: input.declaredForfeit,
