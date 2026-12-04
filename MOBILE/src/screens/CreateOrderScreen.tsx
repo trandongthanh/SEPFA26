@@ -1,8 +1,9 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   ActivityIndicator,
   Alert,
   Image,
+  Modal,
   ScrollView,
   StyleSheet,
   Text,
@@ -164,11 +165,86 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
     providerCoords.lng,
   );
 
-  // Scheduled pickup (Default tomorrow 09:00 AM)
-  const tomorrow = new Date();
-  tomorrow.setDate(tomorrow.getDate() + 1);
-  tomorrow.setHours(9, 0, 0, 0);
-  const [scheduledPickupAt, setScheduledPickupAt] = useState<Date>(tomorrow);
+  // Scheduled pickup (Mặc định 09:00 ngày mai; nếu vì lệch giờ mà <= 3 tiếng thì đẩy sang +4 tiếng)
+  const MIN_PICKUP_LEAD_MS = 3 * 60 * 60 * 1000;
+  const [scheduledPickupAt, setScheduledPickupAt] = useState<Date>(() => {
+    const t = new Date();
+    t.setDate(t.getDate() + 1);
+    t.setHours(9, 0, 0, 0);
+    if (t.getTime() - Date.now() <= MIN_PICKUP_LEAD_MS) {
+      const fallback = new Date(Date.now() + 4 * 60 * 60 * 1000);
+      fallback.setSeconds(0, 0);
+      return fallback;
+    }
+    return t;
+  });
+  const [showDatePicker, setShowDatePicker] = useState<boolean>(false);
+  const [draftDate, setDraftDate] = useState<Date>(scheduledPickupAt);
+
+  // Danh sách 30 ngày tính từ hôm nay cho bộ chọn ngày
+  const dayOptions = useMemo(() => {
+    const list: Date[] = [];
+    const base = new Date();
+    base.setHours(0, 0, 0, 0);
+    for (let i = 0; i < 30; i++) {
+      const d = new Date(base);
+      d.setDate(base.getDate() + i);
+      list.push(d);
+    }
+    return list;
+  }, [showDatePicker]);
+
+  const isPickupValid = (d: Date) => d.getTime() - Date.now() > MIN_PICKUP_LEAD_MS;
+  const minAllowedTimeText = () => {
+    const minDate = new Date(Date.now() + MIN_PICKUP_LEAD_MS + 60 * 1000);
+    const time = minDate.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
+    const day = minDate.toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit' });
+    return `${time} ngày ${day}`;
+  };
+
+  const openDatePicker = () => {
+    setDraftDate(new Date(scheduledPickupAt.getTime()));
+    setShowDatePicker(true);
+  };
+
+  const handleSelectDay = (day: Date) => {
+    setDraftDate((prev) => {
+      const next = new Date(prev.getTime());
+      next.setFullYear(day.getFullYear(), day.getMonth(), day.getDate());
+      next.setSeconds(0, 0);
+      return next;
+    });
+  };
+
+  const handleSelectHour = (hour: number) => {
+    setDraftDate((prev) => {
+      const next = new Date(prev.getTime());
+      next.setHours(hour);
+      next.setSeconds(0, 0);
+      return next;
+    });
+  };
+
+  const handleSelectMinute = (minute: number) => {
+    setDraftDate((prev) => {
+      const next = new Date(prev.getTime());
+      next.setMinutes(minute);
+      next.setSeconds(0, 0);
+      return next;
+    });
+  };
+
+  const handleConfirmDate = () => {
+    if (!isPickupValid(draftDate)) {
+      Alert.alert(
+        'Giờ hẹn quá gần',
+        `Thời gian hẹn lấy cây phải cách hiện tại hơn 3 tiếng (từ ${minAllowedTimeText()} trở đi).`
+      );
+      return;
+    }
+    setScheduledPickupAt(new Date(draftDate.getTime()));
+    setShowDatePicker(false);
+  };
 
   // Customer note
   const [customerNote, setCustomerNote] = useState<string>('');
@@ -298,6 +374,14 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
 
     if (!pickupAddress.trim()) {
       Alert.alert('Lỗi', 'Vui lòng chọn hoặc nhập địa chỉ lấy cây.');
+      return;
+    }
+
+    if (!isPickupValid(scheduledPickupAt)) {
+      Alert.alert(
+        'Giờ hẹn lấy cây không hợp lệ',
+        `Thời gian hẹn nhà vườn đến lấy cây phải cách hiện tại hơn 3 tiếng (từ ${minAllowedTimeText()} trở đi). Vui lòng chọn lại lịch hẹn.`
+      );
       return;
     }
 
@@ -666,16 +750,31 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
         {/* Section 3: Scheduled Pickup Time */}
         <View style={styles.sectionContainer}>
           <Text style={styles.sectionTitle}>Lịch hẹn nhà vườn đến lấy cây</Text>
-          <View style={styles.datePickerDisplay}>
+          <TouchableOpacity
+            style={styles.datePickerDisplay}
+            activeOpacity={0.75}
+            onPress={openDatePicker}
+          >
             <Ionicons name="calendar-outline" size={20} color="#6027D2" />
-            <Text style={styles.datePickerText}>
+            <Text style={[styles.datePickerText, { flex: 1 }]}>
               {scheduledPickupAt.toLocaleDateString('vi-VN')} -{' '}
               {scheduledPickupAt.toLocaleTimeString('vi-VN', {
                 hour: '2-digit',
                 minute: '2-digit',
               })}
             </Text>
-          </View>
+            <Ionicons name="chevron-forward" size={18} color="#A0AEC0" />
+          </TouchableOpacity>
+          <Text
+            style={[
+              styles.pickupTimeHint,
+              !isPickupValid(scheduledPickupAt) && styles.pickupTimeHintError,
+            ]}
+          >
+            {isPickupValid(scheduledPickupAt)
+              ? 'Chạm để đổi ngày/giờ. Giờ hẹn phải cách hiện tại hơn 3 tiếng.'
+              : `Giờ hẹn phải cách hiện tại hơn 3 tiếng (từ ${minAllowedTimeText()} trở đi).`}
+          </Text>
         </View>
 
         {/* Section 4: Customer Note */}
@@ -736,6 +835,164 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
           setShowLocationPicker(false);
         }}
       />
+
+      {/* Date & Time Picker Modal (thuần React Native, kiểm tra luật > 3 tiếng) */}
+      <Modal
+        visible={showDatePicker}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setShowDatePicker(false)}
+      >
+        <View style={styles.pickerModalOverlay}>
+          <View style={styles.pickerModalSheet}>
+            <View style={styles.pickerModalHeader}>
+              <Text style={styles.pickerModalTitle}>Chọn lịch hẹn lấy cây</Text>
+              <TouchableOpacity
+                onPress={() => setShowDatePicker(false)}
+                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+              >
+                <Ionicons name="close" size={22} color="#4A5568" />
+              </TouchableOpacity>
+            </View>
+
+            <ScrollView
+              showsVerticalScrollIndicator={false}
+              contentContainerStyle={{ paddingBottom: 12 }}
+            >
+              {/* 1. Chọn ngày */}
+              <Text style={styles.pickerSectionLabel}>Chọn ngày</Text>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.dayChipsRow}
+              >
+                {dayOptions.map((day, idx) => {
+                  const selected =
+                    day.getFullYear() === draftDate.getFullYear() &&
+                    day.getMonth() === draftDate.getMonth() &&
+                    day.getDate() === draftDate.getDate();
+                  const weekdayLabel =
+                    idx === 0
+                      ? 'Hôm nay'
+                      : idx === 1
+                      ? 'Ngày mai'
+                      : ['CN', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7'][day.getDay()];
+                  const dateText = `${String(day.getDate()).padStart(2, '0')}/${String(
+                    day.getMonth() + 1
+                  ).padStart(2, '0')}`;
+                  return (
+                    <TouchableOpacity
+                      key={day.toISOString()}
+                      style={[styles.dayChip, selected && styles.dayChipSelected]}
+                      onPress={() => handleSelectDay(day)}
+                      activeOpacity={0.75}
+                    >
+                      <Text style={[styles.dayChipWeekday, selected && styles.dayChipTextSelected]}>
+                        {weekdayLabel}
+                      </Text>
+                      <Text style={[styles.dayChipDate, selected && styles.dayChipTextSelected]}>
+                        {dateText}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </ScrollView>
+
+              {/* 2. Chọn giờ (00 - 23) */}
+              <Text style={[styles.pickerSectionLabel, { marginTop: 14 }]}>Chọn giờ</Text>
+              <View style={styles.hourGrid}>
+                {Array.from({ length: 24 }, (_, h) => {
+                  const selected = draftDate.getHours() === h;
+                  return (
+                    <TouchableOpacity
+                      key={h}
+                      style={[styles.hourCell, selected && styles.hourCellSelected]}
+                      onPress={() => handleSelectHour(h)}
+                      activeOpacity={0.75}
+                    >
+                      <Text style={[styles.hourCellText, selected && styles.hourCellTextSelected]}>
+                        {String(h).padStart(2, '0')}h
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+
+              {/* 3. Chọn phút */}
+              <Text style={[styles.pickerSectionLabel, { marginTop: 14 }]}>Chọn phút</Text>
+              <View style={styles.minuteRow}>
+                {[0, 15, 30, 45].map((m) => {
+                  const selected = draftDate.getMinutes() === m;
+                  return (
+                    <TouchableOpacity
+                      key={m}
+                      style={[styles.minuteChip, selected && styles.minuteChipSelected]}
+                      onPress={() => handleSelectMinute(m)}
+                      activeOpacity={0.75}
+                    >
+                      <Text style={[styles.minuteChipText, selected && styles.minuteChipTextSelected]}>
+                        :{String(m).padStart(2, '0')}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+
+              {/* Xem trước & kiểm tra luật > 3 tiếng */}
+              <View
+                style={[
+                  styles.pickerPreviewBox,
+                  !isPickupValid(draftDate) && styles.pickerPreviewBoxError,
+                ]}
+              >
+                <Ionicons
+                  name={isPickupValid(draftDate) ? 'checkmark-circle' : 'alert-circle'}
+                  size={18}
+                  color={isPickupValid(draftDate) ? '#059669' : '#DC2626'}
+                />
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.pickerPreviewTitle}>
+                    Đã chọn: {draftDate.toLocaleDateString('vi-VN')} lúc{' '}
+                    {draftDate.toLocaleTimeString('vi-VN', {
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    })}
+                  </Text>
+                  <Text
+                    style={[
+                      styles.pickerPreviewSub,
+                      !isPickupValid(draftDate) && { color: '#B91C1C' },
+                    ]}
+                  >
+                    {isPickupValid(draftDate)
+                      ? 'Hợp lệ (cách hiện tại hơn 3 tiếng).'
+                      : `Chưa hợp lệ: giờ hẹn phải cách hiện tại hơn 3 tiếng (từ ${minAllowedTimeText()} trở đi).`}
+                  </Text>
+                </View>
+              </View>
+            </ScrollView>
+
+            <View style={styles.pickerModalActions}>
+              <TouchableOpacity
+                style={styles.pickerCancelBtn}
+                onPress={() => setShowDatePicker(false)}
+              >
+                <Text style={styles.pickerCancelText}>Huỷ</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[
+                  styles.pickerConfirmBtn,
+                  !isPickupValid(draftDate) && styles.pickerConfirmBtnDisabled,
+                ]}
+                onPress={handleConfirmDate}
+                disabled={!isPickupValid(draftDate)}
+              >
+                <Text style={styles.pickerConfirmText}>Xác nhận lịch hẹn</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 };
@@ -1180,5 +1437,186 @@ const styles = StyleSheet.create({
     color: '#B91C1C',
     flex: 1,
     lineHeight: 15,
+  },
+  pickupTimeHint: {
+    fontSize: 11.5,
+    color: '#6E6A8A',
+    marginTop: 6,
+  },
+  pickupTimeHintError: {
+    color: '#DC2626',
+    fontWeight: '600',
+  },
+  pickerModalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 14, 26, 0.5)',
+    justifyContent: 'flex-end',
+  },
+  pickerModalSheet: {
+    backgroundColor: '#FFFFFF',
+    borderTopLeftRadius: 22,
+    borderTopRightRadius: 22,
+    paddingHorizontal: 18,
+    paddingTop: 16,
+    paddingBottom: 22,
+    maxHeight: '85%',
+  },
+  pickerModalHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 14,
+  },
+  pickerModalTitle: {
+    fontSize: 16,
+    fontWeight: '700',
+    color: '#1E1B2E',
+  },
+  pickerSectionLabel: {
+    fontSize: 12.5,
+    fontWeight: '700',
+    color: '#4A4660',
+    marginBottom: 8,
+  },
+  dayChipsRow: {
+    gap: 8,
+    paddingVertical: 2,
+  },
+  dayChip: {
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 12,
+    backgroundColor: '#F6F4FC',
+    borderWidth: 1,
+    borderColor: '#ECE7FA',
+    alignItems: 'center',
+    minWidth: 68,
+  },
+  dayChipSelected: {
+    backgroundColor: '#6027D2',
+    borderColor: '#6027D2',
+  },
+  dayChipWeekday: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: '#6E6A8A',
+  },
+  dayChipDate: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#1E1B2E',
+    marginTop: 2,
+  },
+  dayChipTextSelected: {
+    color: '#FFFFFF',
+  },
+  hourGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  hourCell: {
+    width: '15%',
+    paddingVertical: 8,
+    borderRadius: 10,
+    backgroundColor: '#F6F4FC',
+    borderWidth: 1,
+    borderColor: '#ECE7FA',
+    alignItems: 'center',
+  },
+  hourCellSelected: {
+    backgroundColor: '#6027D2',
+    borderColor: '#6027D2',
+  },
+  hourCellText: {
+    fontSize: 12.5,
+    fontWeight: '600',
+    color: '#1E1B2E',
+  },
+  hourCellTextSelected: {
+    color: '#FFFFFF',
+  },
+  minuteRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  minuteChip: {
+    flex: 1,
+    paddingVertical: 10,
+    borderRadius: 10,
+    backgroundColor: '#F6F4FC',
+    borderWidth: 1,
+    borderColor: '#ECE7FA',
+    alignItems: 'center',
+  },
+  minuteChipSelected: {
+    backgroundColor: '#6027D2',
+    borderColor: '#6027D2',
+  },
+  minuteChipText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#1E1B2E',
+  },
+  minuteChipTextSelected: {
+    color: '#FFFFFF',
+  },
+  pickerPreviewBox: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+    marginTop: 14,
+    padding: 12,
+    borderRadius: 12,
+    backgroundColor: '#ECFDF5',
+    borderWidth: 1,
+    borderColor: '#A7F3D0',
+  },
+  pickerPreviewBoxError: {
+    backgroundColor: '#FEF2F2',
+    borderColor: '#FECACA',
+  },
+  pickerPreviewTitle: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#1E1B2E',
+  },
+  pickerPreviewSub: {
+    fontSize: 11.5,
+    color: '#047857',
+    marginTop: 2,
+    lineHeight: 16,
+  },
+  pickerModalActions: {
+    flexDirection: 'row',
+    gap: 10,
+    marginTop: 12,
+  },
+  pickerCancelBtn: {
+    flex: 1,
+    paddingVertical: 12,
+    borderRadius: 12,
+    backgroundColor: '#F3F4F6',
+    alignItems: 'center',
+  },
+  pickerCancelText: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: '#4B5563',
+  },
+  pickerConfirmBtn: {
+    flex: 2,
+    paddingVertical: 12,
+    borderRadius: 12,
+    backgroundColor: '#6027D2',
+    alignItems: 'center',
+  },
+  pickerConfirmBtnDisabled: {
+    backgroundColor: '#C4B5FD',
+  },
+  pickerConfirmText: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: '#FFFFFF',
   },
 });
