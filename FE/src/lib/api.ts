@@ -183,6 +183,15 @@ const FE_ERROR_CODE_MAP: Record<string, string> = {
   ADDON_OPEN: 'Còn add-on khách đã thanh toán. Hãy báo hoàn tất hoặc trả lại tiền add-on đó trước khi trả cây.',
   ADDON_AWAITING_PAYMENT: 'Còn add-on khách đã đồng ý và đang trong 24 giờ thanh toán. Chờ khách thanh toán hoặc hết hạn rồi mới trả cây.',
   ADDON_INVALID_STATE: 'Add-on này không còn ở trạng thái thực hiện được thao tác này. Vui lòng tải lại trang.',
+  ADDON_BLOCKED_RETURNING: 'Khách đã bấm lấy cây về sớm hoặc vườn đã báo khách vắng, không đề xuất thêm dịch vụ được nữa.',
+  // Trả cây: khách vắng / chờ khách chọn giờ / chờ Admin (handover.service — return/start, return/cancel)
+  AWAITING_REDELIVERY_TIME: 'Khách vắng 1 lần và chưa chọn giờ giao lại. Chờ khách chọn giờ rồi mới bắt đầu trả cây.',
+  AWAITING_ADMIN_REVIEW: 'Đơn đang chờ Admin xét "khách bỏ cây", chưa bắt đầu trả cây được.',
+  ABSENCE_GPS_TOO_FAR: 'Không ảnh nào chụp gần nhà khách (trong 500 m). Hãy bật định vị và chụp lại tại địa chỉ khách.',
+  CUSTOMER_ABSENT_OUTSIDE_WINDOW: 'Chưa tới giờ giao lại khách đã chọn nên chưa báo vắng lần 2 được.',
+  ABSENCE_LIMIT_REACHED: 'Khách đã vắng đủ 2 lần, đơn đang chờ Admin xét.',
+  NOT_ABANDONED: 'Đơn này không phải đơn khách bỏ cây.',
+  ALREADY_COLLECTED: 'Đã ghi nhận khách lấy cây trước đó.',
   ADDON_NOT_FOUND: 'Không tìm thấy add-on này. Vui lòng tải lại trang.',
   // Admin hoàn tiền chưa khớp (POST /admin/unmatched-transactions/:id/refund)
   REFUND_BANK_INFO_REQUIRED: 'Chưa có tài khoản nhận tiền. Hãy nhập ngân hàng, số tài khoản và chủ tài khoản.',

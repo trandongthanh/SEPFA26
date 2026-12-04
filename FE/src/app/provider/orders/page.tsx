@@ -47,6 +47,8 @@ import { useOrderLiveRefresh } from '@/lib/useOrderLiveRefresh';
 import dayjs from 'dayjs';
 import OrderCancelModal, { PROVIDER_CANCELLABLE_STATUSES } from '../components/OrderCancelModal';
 import RefundAddonModal from '../components/RefundAddonModal';
+import ReturnCancelModal from '../components/ReturnCancelModal';
+import { returnStartBlockedReason } from '../components/ReturnSchedulePanel';
 import { useUrlParam } from '@/lib/search';
 
 const ORDERS_PAGE_SIZE = 10;
@@ -104,6 +106,7 @@ function OrdersPageContent() {
   const [completingReturn, setCompletingReturn] = useState(false);
   const [cancellingReturn, setCancellingReturn] = useState(false);
   const [cancelReturnReason, setCancelReturnReason] = useState('');
+  const [absentReturnOrder, setAbsentReturnOrder] = useState<any | null>(null);
 
   // State for Contract Modal
   const [contractModalOpen, setContractModalOpen] = useState(false);
@@ -753,7 +756,8 @@ function OrdersPageContent() {
     }
     setCancellingReturn(true);
     try {
-      await providerApi.cancelReturn(returnOrder.id, cancelReturnReason.trim());
+      // Ô nhanh này chỉ cho "lý do khác" (hẹn lại); khách vắng nhà đi qua ReturnCancelModal (bắt ảnh + GPS).
+      await providerApi.cancelReturn(returnOrder.id, { reason: cancelReturnReason.trim(), reasonCode: 'OTHER' });
       message.info('Đã hủy phiên trả và đưa đơn về trạng thái Đang chăm sóc để hẹn lại.');
       setReturnModalOpen(false);
       loadData();
@@ -1212,7 +1216,9 @@ function OrdersPageContent() {
                               icon={<EnvironmentOutlined />}
                               loading={actionLoading === order.id}
                               onClick={() => handleStartReturn(order.id)}
-                              className="!h-9 !px-4 !rounded-xl !bg-[#F3EFFF] !border !border-[#DDD6FE] !text-[#6027D2] hover:!bg-[#E9D8FD] !font-semibold text-xs"
+                              disabled={!!returnStartBlockedReason(order)}
+                              title={returnStartBlockedReason(order) ?? undefined}
+                              className="!h-9 !px-4 !rounded-xl !bg-[#F3EFFF] !border !border-[#DDD6FE] !text-[#6027D2] hover:!bg-[#E9D8FD] !font-semibold text-xs disabled:!bg-[#F5F4F8] disabled:!text-[#6E6A8A] disabled:!border-[#E4E2EC]"
                             >
                               Bắt đầu trả cây
                             </Button>
@@ -2223,14 +2229,21 @@ function OrdersPageContent() {
 
             {/* Hủy phiên trả để hẹn lại */}
             <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 space-y-2">
-              <p className="text-xs font-bold text-amber-800">
-                Khách vắng nhà hoặc chưa giao trả được?
-              </p>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs font-bold text-amber-800 m-0">Chưa giao trả được?</p>
+                <Button
+                  size="small"
+                  onClick={() => setAbsentReturnOrder(returnOrder)}
+                  className="!rounded-xl !text-xs !font-semibold !border-amber-300 !text-amber-800"
+                >
+                  Khách vắng nhà – báo vắng kèm ảnh
+                </Button>
+              </div>
               <div className="flex items-center gap-2">
                 <Input
                   value={cancelReturnReason}
                   onChange={(e) => setCancelReturnReason(e.target.value)}
-                  placeholder="Nhập lý do hủy phiên trả để hẹn lại..."
+                  placeholder="Lý do khác (xe hỏng, khách xin dời…) – huỷ phiên để hẹn lại"
                   className="!rounded-xl text-xs bg-white"
                 />
                 <Button
@@ -2246,6 +2259,17 @@ function OrdersPageContent() {
           </div>
         ) : null}
       </Modal>
+
+      {/* Báo khách vắng lúc trả cây (ảnh + GPS) — dùng chung với chi tiết đơn */}
+      <ReturnCancelModal
+        order={absentReturnOrder}
+        open={!!absentReturnOrder}
+        onClose={() => setAbsentReturnOrder(null)}
+        onCancelled={() => {
+          setReturnModalOpen(false);
+          loadData();
+        }}
+      />
 
       {/* Dispute Room Modal */}
       <Modal

@@ -17,6 +17,7 @@ import {
   HandoverCancelReasonCode,
   providerApi,
 } from '@/lib/provider.api';
+import { readGps } from '@/lib/geo';
 
 /**
  * Vườn huỷ ở chặng nhận cây — POST /orders/:id/handover/cancel. Luật lấy đúng theo BE
@@ -67,22 +68,6 @@ function remaining(ms: number) {
   const h = Math.floor(totalMin / 60);
   const m = totalMin % 60;
   return h > 0 ? `${h} giờ ${m} phút` : `${m} phút`;
-}
-
-/** Vị trí điện thoại lúc chụp — BE cho phép bỏ trống (tắt định vị, mất sóng). */
-function readGps(): Promise<{ gpsLat?: number; gpsLng?: number }> {
-  return new Promise((resolve) => {
-    if (typeof navigator === 'undefined' || !navigator.geolocation) return resolve({});
-    navigator.geolocation.getCurrentPosition(
-      (pos) =>
-        resolve({
-          gpsLat: Number(pos.coords.latitude.toFixed(6)),
-          gpsLng: Number(pos.coords.longitude.toFixed(6)),
-        }),
-      () => resolve({}),
-      { timeout: 8000, maximumAge: 60000 },
-    );
-  });
 }
 
 const OPTION_TEXT: Record<Choice, { title: string; desc: string; placeholder: string }> = {
