@@ -7,12 +7,9 @@ import { returnOverpay } from './overpay';
 import {
   createCustomerDisbursement,
   createProviderDisbursement,
-  DISBURSE_HOLD_DAYS,
   writeLedgerEntries,
 } from './settle-order';
 import { computeHandoverCancelSettlement } from './settlement';
-
-const DAY_MS = 24 * 60 * 60 * 1000;
 
 /**
  * Hai cách chia sổ đơn khi đơn huỷ TRƯỚC khi vào kỳ chăm (chưa có add-on, chưa có tiền bảo đảm của vườn):
@@ -76,7 +73,7 @@ export async function computeCancelRefund(
  * Công thức ở `computeHandoverCancelSettlement` (settlement.ts). Đơn mẫu sổ đơn 484.000:
  *   KEEP_PICKUP_FEE (khách không giao cây, khách vắng nhà, khách huỷ trong 3 giờ cuối, khách im lặng với
  *     biên bản): REFUND −424.000, PAYOUT −60.000 → 0; hoá đơn PACKAGE_PRICE → REFUNDED, PICKUP_FEE → RELEASED;
- *     lệnh chi REFUND 424.000 cho khách (chi ngay) + PAYOUT 60.000 cho vườn (chờ 3 ngày, phí lấy cây = 0
+ *     lệnh chi REFUND 424.000 cho khách (chi ngay) + PAYOUT 60.000 cho vườn (chờ đối soát `holdMs`, phí lấy cây = 0
  *     thì không tạo).
  *   FULL (vườn không nộp tiền bảo đảm, vườn huỷ / không tới / không nhận, khách huỷ sớm): REFUND −484.000 → 0;
  *     mọi dòng hoá đơn → REFUNDED; 1 lệnh chi REFUND 484.000 cho khách.
@@ -91,6 +88,8 @@ export async function refundCancelledOrder(
   manager: EntityManager,
   order: ServiceOrder,
   now: Date,
+  // Khoảng chờ đối soát của lệnh PAYOUT phí lấy cây cho vườn (`disburseHoldMs(config)`); hoàn khách chi ngay.
+  holdMs: number,
   mode: CancelRefundMode,
   label: string,
 ): Promise<{ customerRefund: bigint; declaredReturn: bigint }> {
@@ -114,7 +113,7 @@ export async function refundCancelledOrder(
       {
         type: 'PAYOUT',
         amount: providerReceives,
-        note: `Phí lấy cây trả vườn cho đơn ${order.orderCode} (${label}), chi sau ${DISBURSE_HOLD_DAYS} ngày`,
+        note: `Phí lấy cây trả vườn cho đơn ${order.orderCode} (${label}), chờ đối soát trước khi chi`,
       },
     ],
   );
@@ -130,7 +129,7 @@ export async function refundCancelledOrder(
     null,
   );
 
-  const eligibleAt = new Date(now.getTime() + DISBURSE_HOLD_DAYS * DAY_MS);
+  const eligibleAt = new Date(now.getTime() + holdMs);
   if (mode === 'KEEP_PICKUP_FEE') {
     await manager.update(
       PaymentComponent,

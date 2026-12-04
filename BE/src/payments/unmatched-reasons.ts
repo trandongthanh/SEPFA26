@@ -21,6 +21,15 @@ export const UNMATCHED_REASONS = [
   'DEPOSIT_NOT_PENDING',
   'DEPOSIT_EXPIRED',
   'DEPOSIT_INSUFFICIENT',
+  // ---- Tiền RA (direction OUT, webhook SePay transferType 'out') — chỉ lưu, không vào màn tiền chưa khớp ----
+  // Nội dung không có mã lệnh chi GIAINGAN… (admin chuyển tay không quét QR, phí ngân hàng...).
+  'OUT_NO_CODE',
+  // Có mã nhưng không lệnh chi nào mang mã đó.
+  'OUT_CODE_NOT_FOUND',
+  // Đúng mã nhưng số tiền ra khác số của lệnh → lệnh không tự đánh dấu đã chuyển.
+  'OUT_AMOUNT_MISMATCH',
+  // Lệnh đã gắn một giao dịch ngân hàng khác → lần chuyển này là chuyển đúp, cần thu hồi.
+  'OUT_DUPLICATE',
 ] as const;
 export type UnmatchedReason = (typeof UNMATCHED_REASONS)[number];
 

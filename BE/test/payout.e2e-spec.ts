@@ -542,10 +542,11 @@ describe('Payout: settlement trong chi tiết đơn + admin trả tiền vườn
     const withBank = (await listDisbursements(admin.auth).expect(200)).body
       .data as Record<string, any>[];
     expect(withBank[0].bank).toEqual(customerBank);
-    // Hồ sơ có BIN → admin có ảnh VietQR đúng TK khách, số tiền, nội dung "<mã đơn> HOAN TIEN".
+    // Hồ sơ có BIN → admin có ảnh VietQR đúng TK khách, số tiền, nội dung "<mã lệnh GIAINGAN…> HOAN TIEN".
+    expect(withBank[0].payoutCode).toMatch(/^GIAINGAN[0-9A-F]{8}$/);
     expect(withBank[0].qrImageUrl).toBe(
       'https://img.vietqr.io/image/970436-9876543210-compact2.png' +
-        `?amount=212000&addInfo=${encodeURIComponent(`${c.order.orderCode} HOAN TIEN`)}` +
+        `?amount=212000&addInfo=${encodeURIComponent(`${withBank[0].payoutCode} HOAN TIEN`)}` +
         '&accountName=NGUYEN%20VAN%20MINH',
     );
     // Lệnh của vườn: tài khoản không có BIN → không vẽ QR.

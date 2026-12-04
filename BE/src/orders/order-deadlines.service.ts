@@ -1,10 +1,11 @@
 import { Injectable, Logger, Optional } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, type EntityManager, Repository } from 'typeorm';
 import { NotificationsService } from '../notifications/notifications.service';
 import { SecurityDeposit } from '../payments/entities/security-deposit.entity';
-import { settleOrder } from '../payments/settle-order';
+import { disburseHoldMs, settleOrder } from '../payments/settle-order';
 import {
   type CancelCode,
   type CancelRefund,
@@ -68,6 +69,7 @@ export class OrderDeadlinesService {
     @InjectRepository(ServiceOrder)
     private readonly orderRepo: Repository<ServiceOrder>,
     private readonly orderCancel: OrderCancelService,
+    private readonly config: ConfigService,
     @Optional() private readonly notifications?: NotificationsService,
   ) {}
 
@@ -225,7 +227,7 @@ export class OrderDeadlinesService {
           'AUTO_CONFIRMED',
         );
         // Không tranh chấp → không hoàn công, không đền; cả hai sổ chia hết về 0.
-        await settleOrder(manager, order, now);
+        await settleOrder(manager, order, now, disburseHoldMs(this.config));
         return async () => {
           await this.notifications?.notifyOrderPartiesSafe(order, {
             customer: {

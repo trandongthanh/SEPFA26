@@ -30,6 +30,8 @@ import {
 import { OrderStateService } from '../orders/order-state.service';
 import { assertTransition } from '../orders/order-status';
 import { ProviderProfile } from '../providers/entities/provider-profile.entity';
+import { applyBankPayout } from './bank-payout';
+import { DisbursementsService } from './disbursements.service';
 import { SepayWebhookDto } from './dto/sepay-webhook.dto';
 import { EscrowLedger } from './entities/escrow-ledger.entity';
 import { PaymentComponent } from './entities/payment-component.entity';
@@ -77,6 +79,7 @@ export class PaymentsService {
     private readonly config: ConfigService,
     private readonly dataSource: DataSource,
     private readonly orderState: OrderStateService,
+    private readonly disbursements: DisbursementsService,
     @Optional() private readonly notifications?: NotificationsService,
   ) {}
 
@@ -228,7 +231,8 @@ export class PaymentsService {
    *     đã xử lý: phải đọc lại processed — false là lần trước chết dở, xử lý tiếp.
    * (2) Soi Apikey constant-time.
    * (3) Tự validate body thô bằng DTO với luật mềm (field lạ bỏ qua, không 400).
-   * (4) Đối chiếu: đúng chiều tiền vào + ĐÚNG số tài khoản của mình.
+   * (4) Đối chiếu: ĐÚNG số tài khoản của mình; tiền RA rẽ sang handleOutgoingTransfer (ngân hàng tự xác
+   *     nhận lệnh chi), còn lại phải là tiền vào.
    * (5) Mọi ca tiền thật vào mà không xử lý được → vẫn ghi transactions
    *     (PENDING, có thể chưa gắn đơn) — sổ tài chính không được trắng.
    * (6) Đủ tiền → 1 transaction DB: TRANSACTION + DEPOSIT ledger
@@ -310,16 +314,12 @@ export class PaymentsService {
       return { success: true, ignored: 'INVALID_PAYLOAD' };
     }
 
-    if (dto.transferType !== 'in') {
-      return { success: true, ignored: 'NOT_INCOMING' };
-    }
-
-    // (4) Tiền phải vào ĐÚNG tài khoản mình theo dõi — lệch là không phải
+    // (4) Biến động phải ở ĐÚNG tài khoản mình theo dõi (cả tiền vào lẫn tiền ra) — lệch là không phải
     // tiền của hệ thống, chỉ ghi log, không ghi sổ tài chính.
     const expectedAccount = this.config.get<string>('BANK_ACCOUNT_NUMBER')!;
     if (dto.accountNumber !== expectedAccount) {
       this.logger.warn(
-        `Webhook ${sepayTxnId}: tài khoản nhận ${dto.accountNumber} không khớp cấu hình`,
+        `Webhook ${sepayTxnId}: tài khoản ${dto.accountNumber} không khớp cấu hình`,
       );
       return { success: true, ignored: 'ACCOUNT_MISMATCH' };
     }
@@ -328,6 +328,20 @@ export class PaymentsService {
     if (transferAmount <= 0n) {
       this.logger.warn(`Webhook ${sepayTxnId}: số tiền 0, bỏ qua`);
       return { success: true, ignored: 'ZERO_AMOUNT' };
+    }
+
+    // Tiền RA khỏi tài khoản nền tảng: admin vừa chuyển cho một lệnh chi → ngân hàng tự xác nhận lệnh đó.
+    if (dto.transferType === 'out') {
+      return this.handleOutgoingTransfer(
+        log,
+        sepayTxnId,
+        dto,
+        rawBody,
+        transferAmount,
+      );
+    }
+    if (dto.transferType !== 'in') {
+      return { success: true, ignored: 'NOT_INCOMING' };
     }
 
     // Từ đây trở xuống: tiền THẬT đã vào tài khoản mình — mọi nhánh thoát
@@ -955,6 +969,109 @@ export class PaymentsService {
   }
 
   // ---- helpers ----
+
+  /**
+   * Webhook tiền RA (transferType 'out'): admin vừa quét QR chuyển cho một lệnh chi → khớp mã GIAINGAN… +
+   * số tiền (bank-payout.ts) rồi ghi dòng transactions OUT, cùng một transaction với việc đổi lệnh chi và
+   * đánh dấu log đã xử lý. KHÔNG ghi escrow_ledger (bút toán đã ghi lúc tạo lệnh chi).
+   *   khớp (PAID / ATTACHED) → transactions OUT SUCCESS gắn đơn của lệnh;
+   *   không khớp (OUT_*)     → transactions OUT PENDING kèm lý do, lệnh không đổi — đợt này chỉ lưu,
+   *                            màn tiền chưa khớp lọc IN nên không ai đem dòng này đi hoàn;
+   *   REPLAY                 → lệnh đã gắn chính giao dịch này, không ghi gì thêm.
+   * Hai webhook cùng id SePay chạy song song: cùng khoá dòng lệnh chi → người sau thấy REPLAY; ca không
+   * khớp thì người sau đụng UNIQUE sepay_txn_id → trả duplicated (không 500 để SePay khỏi gửi lại mãi).
+   * Thông báo cho người nhận gửi SAU commit; lỗi gửi không làm hỏng việc đã ghi.
+   */
+  private async handleOutgoingTransfer(
+    log: PaymentWebhookLog,
+    sepayTxnId: string,
+    dto: SepayWebhookDto,
+    rawBody: Record<string, unknown>,
+    transferAmount: bigint,
+  ) {
+    const now = new Date();
+    let result: Awaited<ReturnType<typeof applyBankPayout>>;
+    try {
+      result = await this.dataSource.transaction(async (manager) => {
+        const payout = await applyBankPayout(manager, {
+          content: dto.content ?? '',
+          amount: transferAmount,
+          sepayTxnId,
+          referenceCode: dto.referenceCode,
+          now,
+        });
+        const orderId = payout.disbursement?.serviceOrderId ?? null;
+        const recorded = await manager.exists(PaymentTransaction, {
+          where: { sepayTxnId },
+        });
+        if (payout.outcome !== 'REPLAY' && !recorded) {
+          const matched =
+            payout.outcome === 'PAID' || payout.outcome === 'ATTACHED';
+          await manager.save(
+            manager.create(PaymentTransaction, {
+              serviceOrderId: orderId,
+              direction: 'OUT' as const,
+              amount: transferAmount.toString(),
+              sepayTxnId,
+              transferContent: dto.content?.slice(0, 255) ?? null,
+              status: matched ? ('SUCCESS' as const) : ('PENDING' as const),
+              rawPayload: rawBody,
+              unmatchedReason: matched
+                ? null
+                : (payout.outcome as UnmatchedReason),
+            }),
+          );
+        }
+        await manager.update(PaymentWebhookLog, log.id, {
+          processed: true,
+          matchedOrderId: orderId,
+        });
+        return payout;
+      });
+    } catch (err) {
+      // Chỉ nuốt đúng ca webhook cùng id SePay chạy song song đụng UNIQUE transactions.sepay_txn_id
+      // (tên index do TypeORM sinh, khác nhau giữa DB → nhận theo detail của Postgres). Trùng khoá khác
+      // là lỗi thật → ném tiếp, SePay gửi lại; không trả 200 làm mất giao dịch tiền ra.
+      const pgError = err as {
+        code?: string;
+        detail?: string;
+        driverError?: { detail?: string };
+      };
+      const detail = pgError.driverError?.detail ?? pgError.detail ?? '';
+      if (
+        pgError.code !== PG_UNIQUE_VIOLATION ||
+        !detail.includes('(sepay_txn_id)')
+      ) {
+        throw err;
+      }
+      this.logger.warn(
+        `Webhook ${sepayTxnId}: tiền ra đã có dòng transactions (webhook trùng chạy song song)`,
+      );
+      return { success: true, duplicated: true };
+    }
+
+    const { outcome, disbursement, early } = result;
+    if (outcome !== 'PAID' && outcome !== 'ATTACHED' && outcome !== 'REPLAY') {
+      this.logger.warn(
+        `Webhook ${sepayTxnId}: tiền ra ${transferAmount}đ không khớp lệnh chi (${outcome})`,
+      );
+    }
+    if (early && disbursement) {
+      this.logger.warn(
+        `Webhook ${sepayTxnId}: lệnh chi ${disbursement.id} được chuyển TRƯỚC hạn đối soát (${disbursement.eligibleAt.toISOString()})`,
+      );
+    }
+    if (outcome === 'PAID' && disbursement) {
+      try {
+        await this.disbursements.notifyPaid(disbursement.id);
+      } catch (err) {
+        this.logger.warn(
+          `Webhook ${sepayTxnId}: đã đánh dấu lệnh chi ${disbursement.id} nhưng gửi thông báo lỗi: ${(err as Error).message}`,
+        );
+      }
+    }
+    return { success: true, payout: outcome };
+  }
 
   /**
    * Ghi giao dịch tiền vào thành công. Retry sau crash có thể đã để lại dòng PENDING cùng

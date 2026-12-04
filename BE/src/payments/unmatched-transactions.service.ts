@@ -18,6 +18,7 @@ import { Disbursement } from './entities/disbursement.entity';
 import { PaymentClaim } from './entities/payment-claim.entity';
 import { PaymentTransaction } from './entities/payment-transaction.entity';
 import { assertClaimUsableForTransaction } from './payment-claim-rules';
+import { newPayoutCode } from './payout-code';
 import {
   RecipientType,
   resolveRefundTarget,
@@ -152,6 +153,7 @@ export class UnmatchedTransactionsService {
           type: 'UNMATCHED_REFUND' as const,
           amount: txn.amount,
           eligibleAt: now,
+          payoutCode: await newPayoutCode(manager),
           bankName: target.bank.bankName,
           bankAccount: target.bank.bankAccount,
           bankHolder: target.bank.bankHolder,

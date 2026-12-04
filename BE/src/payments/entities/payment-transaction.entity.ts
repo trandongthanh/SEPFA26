@@ -25,7 +25,7 @@ import { Disbursement } from './disbursement.entity';
 // Tên cố định để SQL tay đổi được danh sách về sau (mảng ở unmatched-reasons.ts).
 @Check(
   'CHK_transactions_unmatched_reason',
-  `"unmatched_reason" IS NULL OR "unmatched_reason" IN ('NO_CODE','CODE_NOT_FOUND','ORDER_NOT_AWAITING_PAYMENT','PAYMENT_DEADLINE_PASSED','INSUFFICIENT_AMOUNT','ADDON_NOT_PAYABLE','ADDON_INSUFFICIENT','DEPOSIT_NOT_PENDING','DEPOSIT_EXPIRED','DEPOSIT_INSUFFICIENT')`,
+  `"unmatched_reason" IS NULL OR "unmatched_reason" IN ('NO_CODE','CODE_NOT_FOUND','ORDER_NOT_AWAITING_PAYMENT','PAYMENT_DEADLINE_PASSED','INSUFFICIENT_AMOUNT','ADDON_NOT_PAYABLE','ADDON_INSUFFICIENT','DEPOSIT_NOT_PENDING','DEPOSIT_EXPIRED','DEPOSIT_INSUFFICIENT','OUT_NO_CODE','OUT_CODE_NOT_FOUND','OUT_AMOUNT_MISMATCH','OUT_DUPLICATE')`,
 )
 export class PaymentTransaction extends BaseEntity {
   @PrimaryGeneratedColumn('uuid')
@@ -41,7 +41,9 @@ export class PaymentTransaction extends BaseEntity {
   @JoinColumn({ name: 'service_order_id' })
   serviceOrder!: ServiceOrder | null;
 
-  // Giờ chỉ IN (tiền vào); OUT khai sẵn cho payout Phase 2.
+  // IN = tiền vào (khách/vườn trả). OUT = tiền ra khỏi TK nền tảng (admin chuyển cho lệnh chi, webhook
+  // SePay transferType 'out'): SUCCESS khi khớp lệnh chi, PENDING + lý do OUT_* khi không khớp. Màn tiền
+  // chưa khớp chỉ lọc IN nên dòng OUT không bị đem đi hoàn.
   @Column({ type: 'varchar', length: 10 })
   direction!: 'IN' | 'OUT';
 

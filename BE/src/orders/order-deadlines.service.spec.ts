@@ -1,4 +1,5 @@
 import { Logger } from '@nestjs/common';
+import type { ConfigService } from '@nestjs/config';
 import type { DataSource, EntityManager, Repository } from 'typeorm';
 import type { SecurityDeposit } from '../payments/entities/security-deposit.entity';
 import { settleOrder } from '../payments/settle-order';
@@ -16,7 +17,12 @@ import {
 import type { OrderStateService } from './order-state.service';
 
 // Chia tiền đã có test riêng (settlement.spec.ts + e2e) — ở đây chỉ kiểm bộ quét có gọi hay không.
-jest.mock('../payments/settle-order', () => ({ settleOrder: jest.fn() }));
+// Khoảng chờ đối soát mặc định 3 ngày (env DISBURSE_HOLD_MINUTES = 4320).
+const HOLD_MS = 4320 * 60 * 1000;
+jest.mock('../payments/settle-order', () => ({
+  settleOrder: jest.fn(),
+  disburseHoldMs: jest.fn(() => 4320 * 60 * 1000),
+}));
 
 const NOW = new Date('2026-11-18T09:00:00Z');
 const PAST = new Date(NOW.getTime() - 60_000);
@@ -81,6 +87,7 @@ function build(
     disputesService as unknown as DisputesService,
     orders.repo as unknown as Repository<ServiceOrder>,
     orderCancel as unknown as OrderCancelService,
+    { get: jest.fn() } as unknown as ConfigService,
   );
   return {
     service,
@@ -254,7 +261,7 @@ describe('OrderDeadlinesService', () => {
         'AUTO_CONFIRMED',
       );
       // Không truyền R / C → mặc định 0 / 0.
-      expect(settleOrder).toHaveBeenCalledWith(t.manager, order, NOW);
+      expect(settleOrder).toHaveBeenCalledWith(t.manager, order, NOW, HOLD_MS);
     });
 
     it.each([
