@@ -529,6 +529,21 @@ export default function AdminDisputeDetailPage() {
                   {d.order.careStartedAt ? dayjs(d.order.careStartedAt).format('DD/MM/YYYY') : '—'} →{' '}
                   {d.order.careDueAt ? dayjs(d.order.careDueAt).format('DD/MM/YYYY') : '—'}
                 </dd>
+                {d.order.earlyReturn && (
+                  <>
+                    <dt className="text-[#6E6A8A]">Lấy cây về sớm</dt>
+                    <dd className="m-0">
+                      <Tag color="purple" className="!rounded-md !text-[10px] !m-0 !mr-1.5">
+                        {dayjs(d.order.earlyReturn.serviceEndAt).format('DD/MM/YYYY HH:mm')}
+                      </Tag>
+                      Đã chăm <b>{d.order.earlyReturn.usedDays}/{d.order.earlyReturn.durationDays}</b> ngày
+                      <div className="text-[11px] text-[#8B86A4] mt-0.5">
+                        Phần công đã dùng {formatVnd(d.order.earlyReturn.usedAmount)} · mỗi cây lỗi hoàn tối đa{' '}
+                        {formatVnd(d.order.earlyReturn.refundPerPlant)}
+                      </div>
+                    </dd>
+                  </>
+                )}
                 <dt className="text-[#6E6A8A]">Báo cáo chăm</dt>
                 <dd className="m-0">
                   Đã nộp <b>{d.careReports.submittedCount}</b> kỳ
@@ -604,9 +619,20 @@ export default function AdminDisputeDetailPage() {
             </ul>
             {(() => {
               // Xem trước số tiền — đúng công thức BE (computeVerdictAmounts + customerReceives).
+              const er = d.order.earlyReturn;
               const preview = computeVerdictPreview(
                 d.order.basePrice,
-                d.plants.map((p) => ({ verdict: verdicts[p.plantId], compensationCap: p.compensationCap }))
+                d.plants.map((p) => ({ verdict: verdicts[p.plantId], compensationCap: p.compensationCap })),
+                er
+                  ? {
+                      usedAmount: er.usedAmount,
+                      refundPerPlant: er.refundPerPlant,
+                      // Cây vườn đã nhận chăm — giống isCaredPlant của BE.
+                      caredPlantCount: d.orderPlants.filter(
+                        (op) => op.handoverDecision === 'ACCEPT' || op.handoverDecision === 'ACCEPT_HIGH_RISK'
+                      ).length,
+                    }
+                  : null
               );
               const lostNames = d.plants
                 .filter((p) => verdicts[p.plantId] === 'VALUE_LOST')
@@ -632,7 +658,9 @@ export default function AdminDisputeDetailPage() {
                     <>
                       Hoàn tiền công{' '}
                       <span className="text-[#6E6A8A]">
-                        ({preview.faultyCount} cây vườn có lỗi × {formatVnd(d.order.basePrice)})
+                        {preview.refundIsFullUsed
+                          ? '(mọi cây đang chăm đều lỗi → hoàn trọn phần công đã dùng)'
+                          : `(${preview.faultyCount} cây vườn có lỗi × ${formatVnd(preview.refundPerPlant)}${er ? ' phần công đã dùng/cây' : ''})`}
                       </span>
                     </>,
                     preview.refund
@@ -654,6 +682,12 @@ export default function AdminDisputeDetailPage() {
                       {formatVnd(preview.customerReceives)}
                     </span>
                   </div>
+                  {er && (
+                    <div className="text-[11px] text-[#5F5A7A] leading-relaxed">
+                      Khách đã lấy cây về sớm (chăm {er.usedDays}/{er.durationDays} ngày): phần công chưa dùng hệ thống tự
+                      hoàn riêng lúc chia tiền, không tính ở đây. Dòng 6% có thể lệch 1 đồng so với số chốt cuối.
+                    </div>
+                  )}
                   {forfeitNames.length > 0 && (
                     <div className="text-xs text-[#4B4764] leading-relaxed bg-white border border-dashed border-[#DDD6FE] rounded-lg px-2.5 py-2">
                       <b>{forfeitNames.join(', ')}</b> có khai giá: tiền bảo đảm khai giá khách nộp cho{' '}

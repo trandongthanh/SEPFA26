@@ -12,12 +12,14 @@ import {
   SettingOutlined,
   ShoppingOutlined,
   TeamOutlined,
+  UserDeleteOutlined,
 } from '@ant-design/icons';
 import { App, Avatar, Dropdown, Menu } from 'antd';
 import type { MenuProps } from 'antd';
 import { useAuthStore } from '@/lib/auth.store';
 import { authApi } from '@/lib/api';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { adminApi } from '@/lib/admin.api';
 import { KeyOutlined } from '@ant-design/icons';
 import ChangePasswordModal from '@/features/auth/components/ChangePasswordModal';
 
@@ -46,6 +48,20 @@ export default function AdminSidebar({ variant = 'fixed' }: { variant?: 'fixed' 
 
   const [passwordOpen, setPasswordOpen] = useState(false);
 
+  // Số đơn chờ xét "khách bỏ cây" cho chấm đỏ ở menu (lỗi thì thôi, không hiện số).
+  const [abandonCount, setAbandonCount] = useState(0);
+  useEffect(() => {
+    if (user?.role !== 'ADMIN') return;
+    let alive = true;
+    adminApi
+      .listAbandonReviews({ page: 1, limit: 1 })
+      .then((res) => alive && setAbandonCount(res.total || 0))
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [user?.role, pathname]);
+
   // Xác định selectedKeys và openKeys dựa trên pathname
   const getSelectedKeys = (): string[] => {
     if (pathname.startsWith('/admin/verify/providers')) return ['/admin/verify/providers'];
@@ -53,6 +69,7 @@ export default function AdminSidebar({ variant = 'fixed' }: { variant?: 'fixed' 
     if (pathname.startsWith('/admin/verify/packages')) return ['/admin/verify/packages'];
     if (pathname.startsWith('/admin/users')) return ['/admin/users'];
     if (pathname.startsWith('/admin/disputes')) return ['/admin/disputes'];
+    if (pathname.startsWith('/admin/abandon-reviews')) return ['/admin/abandon-reviews'];
     if (pathname.startsWith('/admin/legal-documents')) return ['/admin/legal-documents'];
     return [pathname];
   };
@@ -91,6 +108,21 @@ export default function AdminSidebar({ variant = 'fixed' }: { variant?: 'fixed' 
       icon: <InteractionOutlined />,
       label: 'Tranh chấp',
       onClick: () => router.push('/admin/disputes'),
+    },
+    {
+      key: '/admin/abandon-reviews',
+      icon: <UserDeleteOutlined />,
+      label: (
+        <span className="flex items-center justify-between gap-2">
+          Khách bỏ cây
+          {abandonCount > 0 && (
+            <span className="min-w-[20px] h-5 px-1.5 rounded-full bg-[#C0262D] text-white text-[11px] font-bold leading-5 text-center">
+              {abandonCount}
+            </span>
+          )}
+        </span>
+      ),
+      onClick: () => router.push('/admin/abandon-reviews'),
     },
     {
       key: '/admin/disbursements',

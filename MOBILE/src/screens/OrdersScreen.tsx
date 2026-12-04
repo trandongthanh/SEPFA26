@@ -14,6 +14,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
 import { OrderItem, orderService } from '../services/orderService';
 import { useOrderLiveRefresh } from '../hooks/useOrderLiveRefresh';
+import { OrderReturnNotice, returnNoticeOf } from '../components/order/OrderReturnNotice';
 import {
   videoCallService,
   CALLABLE_ORDER_STATUSES,
@@ -196,9 +197,12 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({ navigation, route })
       ? new Date(item.scheduledPickupAt).toLocaleDateString('vi-VN')
       : '';
 
+    // Chặng trả cây: lấy sớm / bị báo vắng / không nhận lại cây (đọc cột của đơn trong danh sách).
+    const returnNotice = returnNoticeOf(item);
+
     return (
       <TouchableOpacity
-        style={styles.orderCard}
+        style={[styles.orderCard, returnNotice?.needsAction && { borderWidth: 1.5, borderColor: '#F59E0B' }]}
         activeOpacity={0.8}
         onPress={() => navigation.navigate('OrderDetail', { orderId: item.id })}
       >
@@ -232,6 +236,8 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({ navigation, route })
             ) : null}
           </View>
         </View>
+
+        <OrderReturnNotice notice={returnNotice} />
 
         {item.status === 'RETURN_AWAITING_CONFIRM' && (
           <View

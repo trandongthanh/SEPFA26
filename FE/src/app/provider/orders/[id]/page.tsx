@@ -43,6 +43,16 @@ import HandoverCancelModal, { canCancelHandover } from '../../components/Handove
 import HandoverAssessModal from '../../components/HandoverAssessModal';
 import OrderDeadline from '../../components/OrderDeadline';
 import CancelledOrderInfo from '../../components/CancelledOrderInfo';
+import ReturnCancelModal from '../../components/ReturnCancelModal';
+import ReturnSchedulePanel, {
+  isAddonBlockedByReturn,
+  returnStartBlockedReason,
+} from '../../components/ReturnSchedulePanel';
+import EarlyReturnInfo from '../../components/EarlyReturnInfo';
+import AbandonedOrderInfo from '../../components/AbandonedOrderInfo';
+
+// Khách đã bấm lấy cây về sớm / vườn đã báo khách vắng → BE chặn đề xuất add-on (409 ADDON_BLOCKED_RETURNING).
+const isAddonBlocked = isAddonBlockedByReturn;
 import OrderCancelModal, { PROVIDER_CANCELLABLE_STATUSES } from '../../components/OrderCancelModal';
 import RefundAddonModal from '../../components/RefundAddonModal';
 import PaymentClaimsModal from '../../components/PaymentClaimsModal';
@@ -74,6 +84,7 @@ export default function ProviderOrderDetailPage() {
   const [order, setOrder] = useState<any | null>(null);
   const [cancelHandoverOpen, setCancelHandoverOpen] = useState(false);
   const [cancelOrderOpen, setCancelOrderOpen] = useState(false);
+  const [cancelReturnOpen, setCancelReturnOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [actionLoading, setActionLoading] = useState<string | null>(null);
   // Đơn đang mở hộp thẩm định & bàn giao nhận cây (components/HandoverAssessModal).
@@ -909,13 +920,15 @@ export default function ProviderOrderDetailPage() {
 
               {order.status === 'IN_CARE' && (
                 <>
-                  <Button
-                    icon={<AppstoreAddOutlined />}
-                    onClick={handleOpenAddonModal}
-                    className="!h-9 !px-4 !rounded-xl !bg-[#F5F3FF] !border !border-[#DDD6FE] !text-[#6027D2] hover:!bg-[#EDE9FE] font-semibold text-xs"
-                  >
-                    + Đề xuất dịch vụ thêm
-                  </Button>
+                  {!isAddonBlocked(order) && (
+                    <Button
+                      icon={<AppstoreAddOutlined />}
+                      onClick={handleOpenAddonModal}
+                      className="!h-9 !px-4 !rounded-xl !bg-[#F5F3FF] !border !border-[#DDD6FE] !text-[#6027D2] hover:!bg-[#EDE9FE] font-semibold text-xs"
+                    >
+                      + Đề xuất dịch vụ thêm
+                    </Button>
+                  )}
                   <Button
                     icon={<FormOutlined />}
                     onClick={() => router.push(`/provider/reports?orderId=${order.id}`)}
@@ -923,26 +936,46 @@ export default function ProviderOrderDetailPage() {
                   >
                     Nộp báo cáo
                   </Button>
-                  <Button
-                    icon={<EnvironmentOutlined />}
-                    loading={actionLoading === 'RETURN'}
-                    onClick={handleStartReturn}
-                    className="!h-9 !px-4 !rounded-xl !bg-[#F3EFFF] !border !border-[#DDD6FE] !text-[#6027D2] hover:!bg-[#E9D8FD] font-semibold text-xs"
-                  >
-                    Bắt đầu trả cây
-                  </Button>
+                  {/* Khách vắng chưa chọn giờ / chờ Admin xét → BE chặn return/start (409), khoá sẵn kèm lý do. */}
+                  {(() => {
+                    const blocked = returnStartBlockedReason(order);
+                    return (
+                      <>
+                        <Button
+                          icon={<EnvironmentOutlined />}
+                          loading={actionLoading === 'RETURN'}
+                          onClick={handleStartReturn}
+                          disabled={!!blocked}
+                          title={blocked ?? undefined}
+                          className="!h-9 !px-4 !rounded-xl !bg-[#F3EFFF] !border !border-[#DDD6FE] !text-[#6027D2] hover:!bg-[#E9D8FD] font-semibold text-xs disabled:!bg-[#F5F4F8] disabled:!text-[#6E6A8A] disabled:!border-[#E4E2EC]"
+                        >
+                          Bắt đầu trả cây
+                        </Button>
+                        {blocked && <span className="text-xs text-[#4B4764] self-center">{blocked}</span>}
+                      </>
+                    );
+                  })()}
                 </>
               )}
 
               {order.status === 'RETURN_IN_PROGRESS' && (
-                <Button
-                  type="primary"
-                  icon={<AuditOutlined />}
-                  onClick={handleOpenReturnModal}
-                  className="!h-9 !px-5 !rounded-xl !bg-[#6027D2] hover:!bg-[#4E1BA8] !border-none font-semibold text-xs text-white shadow-xs"
-                >
-                  Ghi nhận & Hoàn tất trả cây
-                </Button>
+                <>
+                  <Button
+                    type="primary"
+                    icon={<AuditOutlined />}
+                    onClick={handleOpenReturnModal}
+                    className="!h-9 !px-5 !rounded-xl !bg-[#6027D2] hover:!bg-[#4E1BA8] !border-none font-semibold text-xs text-white shadow-xs"
+                  >
+                    Ghi nhận & Hoàn tất trả cây
+                  </Button>
+                  <Button
+                    icon={<CloseCircleOutlined />}
+                    onClick={() => setCancelReturnOpen(true)}
+                    className="!h-9 !px-4 !rounded-xl !bg-white !border !border-[#FDE68A] !text-[#B45309] hover:!bg-[#FFFBEB] font-semibold text-xs"
+                  >
+                    Huỷ phiên trả
+                  </Button>
+                </>
               )}
 
               {order.status === 'DISPUTED' && (
@@ -980,6 +1013,15 @@ export default function ProviderOrderDetailPage() {
 
           {/* Hạn chót của bước hiện tại (trả lời đơn / ký HĐ / thanh toán / tới lấy cây) */}
           <OrderDeadline order={order} className="!rounded-2xl !p-3" />
+
+          {/* Chặng trả cây: hạn chốt biên bản 24 giờ, khách vắng, chờ Admin xét (BE returnSchedule) */}
+          <ReturnSchedulePanel order={order} />
+
+          {/* Khách lấy cây về sớm: số ngày đã chăm, tiền công vườn được tính (BE earlyReturn) */}
+          <EarlyReturnInfo order={order} />
+
+          {/* Admin chốt khách bỏ cây: vườn giữ cây 14 ngày, bấm khi khách tới lấy (BE abandonment) */}
+          <AbandonedOrderInfo order={order} onChanged={() => loadData(true)} />
 
           {/* Đơn đã huỷ: lý do, ai huỷ, có tính lỗi cho vườn không, tiền đi đâu — tự ẩn với trạng thái khác */}
           <CancelledOrderInfo order={order} />
@@ -1079,6 +1121,10 @@ export default function ProviderOrderDetailPage() {
                     <CopyOutlined />
                   </button>
                   {getStatusBadge(order.status, order.handoverStatus)}
+                  {order.serviceEndAt && !order.abandonment && (
+                    <Tag color="purple" className="!rounded-md">Khách lấy cây về sớm</Tag>
+                  )}
+                  {order.abandonment && <Tag color="error" className="!rounded-md">Khách bỏ cây</Tag>}
                 </div>
                 <p className="text-xs text-[#8B86A4] mt-1">
                   Khởi tạo lúc: {order.createdAt ? new Date(order.createdAt).toLocaleString('vi-VN') : '--'}
@@ -1368,7 +1414,7 @@ export default function ProviderOrderDetailPage() {
                 </Button>
               )}
 
-              {order.status === 'IN_CARE' && (
+              {order.status === 'IN_CARE' && !isAddonBlocked(order) && (
                 <Button
                   type="primary"
                   icon={<AppstoreAddOutlined />}
@@ -1377,6 +1423,13 @@ export default function ProviderOrderDetailPage() {
                 >
                   + Đề xuất dịch vụ thêm
                 </Button>
+              )}
+              {order.status === 'IN_CARE' && isAddonBlocked(order) && (
+                <span className="text-xs text-[#6E6A8A] max-w-xs">
+                  {order.serviceEndAt
+                    ? 'Khách đã bấm lấy cây về sớm, không đề xuất thêm dịch vụ được nữa.'
+                    : 'Vườn đã báo khách vắng, không đề xuất thêm dịch vụ được nữa.'}
+                </span>
               )}
             </div>
 
@@ -1755,6 +1808,14 @@ export default function ProviderOrderDetailPage() {
           onChanged={() => loadData(true)}
         />
       </div>
+
+      {/* Modal: Huỷ phiên trả cây — khách vắng nhà (ảnh + GPS) hoặc lý do khác để hẹn lại */}
+      <ReturnCancelModal
+        order={order}
+        open={cancelReturnOpen}
+        onClose={() => setCancelReturnOpen(false)}
+        onCancelled={() => loadData(true)}
+      />
 
       {/* Modal: Trả lại add-on đã thanh toán */}
       <RefundAddonModal

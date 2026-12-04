@@ -163,6 +163,19 @@ const ERROR_CODE_MAP: Record<string, string> = {
   ORDER_NOT_EDITABLE: 'Đơn hàng đã gửi nên không thể chỉnh sửa thêm.',
   ORDER_NOT_IN_CARE: 'Chỉ có thể thực hiện thao tác này khi đơn hàng đang trong giai đoạn chăm sóc.',
   CARE_NOT_DUE: 'Gói chăm sóc chưa đến hạn trả cây.',
+  // Lấy cây về sớm (POST /orders/:id/early-return)
+  ADDON_DECISION_REQUIRED: 'Vui lòng chọn Giữ hoặc Huỷ cho từng dịch vụ thêm đã thanh toán. Danh sách có thể vừa thay đổi, hãy tải lại đơn.',
+  EARLY_RETURN_ALREADY_REQUESTED: 'Bạn đã yêu cầu lấy cây về sớm cho đơn này rồi.',
+  CARE_ALREADY_DUE: 'Gói chăm sóc đã tới hạn. Nhà vườn sẽ trả cây theo lịch bình thường.',
+  RETURN_ABSENCE_PENDING: 'Nhà vườn đã báo không gặp được bạn khi trả cây. Hãy chọn giờ giao lại thay vì lấy sớm.',
+  // Chọn giờ giao lại (POST /orders/:id/return/reschedule)
+  REDELIVERY_TOO_SOON: 'Giờ giao lại phải cách hiện tại ít nhất 3 giờ. Vui lòng chọn giờ muộn hơn.',
+  REDELIVERY_TOO_LATE: 'Giờ giao lại phải trong vòng 48 giờ kể từ lúc nhà vườn báo vắng. Vui lòng chọn giờ sớm hơn.',
+  RESCHEDULE_NOT_AVAILABLE: 'Đơn này hiện không cần chọn giờ giao lại.',
+  RESCHEDULE_ALREADY_USED: 'Bạn đã chọn giờ giao lại rồi (mỗi đơn chỉ chọn được 1 lần).',
+  RESCHEDULE_WINDOW_CLOSED: 'Đã quá hạn chọn giờ giao lại. Đơn đang chờ quản trị viên xử lý.',
+  // Add-on bị chặn vì đã lấy sớm / bị báo vắng
+  ADDON_BLOCKED_RETURNING: 'Cây đang chuẩn bị trả về nên không đồng ý thêm dịch vụ được nữa.',
   // Add-on vừa đổi trạng thái (vd vườn đã trả lại, đã hết hạn trả tiền) trong lúc bạn đang thao tác.
   ADDON_INVALID_STATE: 'Dịch vụ thêm này vừa thay đổi trạng thái. Vui lòng tải lại đơn hàng.',
   ADDON_NOT_FOUND: 'Không tìm thấy dịch vụ thêm này. Vui lòng tải lại đơn hàng.',

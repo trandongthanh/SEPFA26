@@ -71,6 +71,14 @@ export interface CancelHandoverPayload {
   photos?: { photoUrl: string; gpsLat?: number; gpsLng?: number }[]; // tối đa 5
 }
 
+// Body POST /orders/:id/return/cancel — BE CancelReturnDto.
+export type ReturnCancelReasonCode = 'CUSTOMER_ABSENT' | 'OTHER';
+export interface CancelReturnPayload {
+  reason: string; // bắt buộc, tối đa 500 ký tự
+  reasonCode?: ReturnCancelReasonCode;
+  photos?: { photoUrl: string; gpsLat?: number; gpsLng?: number }[]; // tối đa 5
+}
+
 export type OrderStatus =
   | 'DRAFT'
   | 'PENDING_PROVIDER'
@@ -119,6 +127,17 @@ export interface OrderItem {
   isOverdue?: boolean;
   careReportSchedule?: CareReportSchedule | null;
   handoverStatus?: string | null;
+  // Chặng trả cây (cột của đơn, có trong danh sách): lấy sớm, hạn trả, khách vắng, khách bỏ cây.
+  serviceEndAt?: string | null;
+  returnDueAt?: string | null;
+  returnLateAt?: string | null;
+  customerAbsentCount?: number;
+  absentReportedAt?: string | null;
+  redeliveryAt?: string | null;
+  abandonReviewAt?: string | null;
+  abandonedAt?: string | null;
+  plantHoldUntil?: string | null;
+  plantsCollectedAt?: string | null;
   plants?: OrderPlantSummary[];
   customer?: {
     account?: {
@@ -546,8 +565,17 @@ export const providerApi = {
   },
 
   // Huỷ phiên trả để hẹn lại (POST /api/v1/orders/:orderId/return/cancel)
-  cancelReturn: async (orderId: string, reason: string) => {
-    const res = await api.post(`/api/v1/orders/${orderId}/return/cancel`, { reason });
+  // Đơn Admin chốt "khách bỏ cây": vườn ghi khách đã tới lấy cây (409 NOT_ABANDONED | ALREADY_COLLECTED).
+  markPlantsCollected: async (orderId: string) => {
+    const res = await api.post<{ orderId: string; plantsCollectedAt: string }>(
+      `/api/v1/orders/${orderId}/plants-collected`,
+    );
+    return res.data;
+  },
+
+  // reasonCode bỏ trống = OTHER (hẹn lại). CUSTOMER_ABSENT: bắt buộc 1–5 ảnh, ít nhất 1 ảnh cách nhà khách ≤ 500 m.
+  cancelReturn: async (orderId: string, payload: CancelReturnPayload) => {
+    const res = await api.post(`/api/v1/orders/${orderId}/return/cancel`, payload);
     return res.data;
   },
 
