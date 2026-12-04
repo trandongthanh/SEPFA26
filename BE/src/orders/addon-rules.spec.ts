@@ -8,6 +8,7 @@ import {
   assertAddonTransition,
   extractAddonCode,
   generateAddonCode,
+  isAddonBlockedByReturn,
   isAddonProposable,
   overdueReason,
   paymentDueAt,
@@ -123,13 +124,14 @@ describe('addon-rules', () => {
       expect(isAddonProposable('HANDOVER_AWAITING_CONFIRM')).toBe(false);
     });
 
-    it('có 2 lý do đóng mới: ORDER_CANCELLED, PLANT_REJECTED (vừa cột varchar(20))', () => {
+    it('lý do đóng có ORDER_CANCELLED, PLANT_REJECTED, EARLY_RETURN (vừa cột varchar(20))', () => {
       expect([...ADDON_EXPIRED_REASONS]).toEqual([
         'NO_RESPONSE',
         'NOT_PAID',
         'ORDER_RETURNING',
         'ORDER_CANCELLED',
         'PLANT_REJECTED',
+        'EARLY_RETURN',
       ]);
       for (const reason of ADDON_EXPIRED_REASONS) {
         expect(reason.length).toBeLessThanOrEqual(20);
@@ -195,6 +197,27 @@ describe('addon-rules', () => {
         expect(extractOrderCode(both)).toBe(orderCode);
         expect(extractAddonCode(both)).toBe(addonCode);
       }
+    });
+  });
+
+  describe('isAddonBlockedByReturn', () => {
+    it('đơn thường, chưa báo vắng → không chặn', () => {
+      expect(
+        isAddonBlockedByReturn({ serviceEndAt: null, customerAbsentCount: 0 }),
+      ).toBe(false);
+    });
+    it('khách đã bấm lấy sớm → chặn', () => {
+      expect(
+        isAddonBlockedByReturn({
+          serviceEndAt: new Date('2026-12-10T07:00:00Z'),
+          customerAbsentCount: 0,
+        }),
+      ).toBe(true);
+    });
+    it('đã báo khách vắng 1 lần (đơn thường) → chặn', () => {
+      expect(
+        isAddonBlockedByReturn({ serviceEndAt: null, customerAbsentCount: 1 }),
+      ).toBe(true);
     });
   });
 });

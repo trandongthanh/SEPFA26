@@ -93,10 +93,13 @@ export class CareReportsService {
           throw new BadRequestException('ORDER_NOT_IN_CARE');
         }
 
+        // Khách đã lấy cây về sớm: chỉ còn các kỳ kết thúc trước/đúng lúc bấm → kỳ sau mốc cắt
+        // không tồn tại, nộp nữa ra ALL_PERIODS_SUBMITTED như đơn đã nộp đủ.
         const window = {
           careStartedAt: order.careStartedAt,
           careDueAt: order.careDueAt,
           reportFrequencyDays: order.reportFrequencySnapshot,
+          serviceEndAt: order.serviceEndAt,
         };
         const submitted = await manager
           .getRepository(CareReport)

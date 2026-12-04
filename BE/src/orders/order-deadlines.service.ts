@@ -6,6 +6,7 @@ import { DataSource, type EntityManager, Repository } from 'typeorm';
 import { NotificationsService } from '../notifications/notifications.service';
 import { SecurityDeposit } from '../payments/entities/security-deposit.entity';
 import { disburseHoldMs, settleOrder } from '../payments/settle-order';
+import { ProviderProfile } from '../providers/entities/provider-profile.entity';
 import {
   type CancelCode,
   type CancelRefund,
@@ -23,6 +24,16 @@ import {
   systemCancelledNotice,
 } from './order-cancel.service';
 import { OrderStateService } from './order-state.service';
+import {
+  RESCHEDULE_WINDOW_MS,
+  RETURN_REMIND_BEFORE_MS,
+} from './return-deadlines';
+import {
+  isAbandonReviewDue,
+  isReturnLate,
+  isReturnReminderDue,
+  RETURN_SWEEP_STATUSES,
+} from './return-sweep-rules';
 
 // Mỗi lượt quét chỉ lấy tối đa 50 dòng cho mỗi loại hạn: lượt sau (1 phút nữa) lấy tiếp, không để một
 // lượt ôm cả nghìn transaction. Dòng tới hạn sớm nhất được xử trước.
@@ -43,6 +54,11 @@ export const UNPAID_DEPOSIT_EXPIRED_REASON =
  *   7. quá giờ hẹn 24 giờ mà vườn chưa chốt biên bản (chưa tới, hoặc mở phiên rồi bỏ dở) → huỷ, hoàn khách 100%;
  *   8. khách không trả lời biên bản nhận cây trong 2 giờ → huỷ như khách không giao cây (vườn giữ phí lấy cây).
  * Hạn 7 và 8 áp cho mọi đơn (từ 03/12 cột payment_due_at không còn được dùng làm dấu "đơn đời mới").
+ * Ba bước thêm 05/12 (chặng trả cây: khách lấy sớm / khách vắng) — chỉ ghi mốc + thông báo, KHÔNG đổi trạng thái,
+ * KHÔNG phạt tiền:
+ *   9. còn 6 giờ tới return_due_at → nhắc vườn (return_reminded_at);
+ *  10. quá return_due_at → đánh dấu trễ (return_late_at), vườn +1 lần trả trễ, báo khách + vườn + Admin;
+ *  11. khách vắng 1 lần mà quá 48 giờ chưa chọn giờ giao lại → vào hàng chờ Admin xét "bỏ cây" (abandon_review_at).
  * Nguyên tắc: MỖI dòng một transaction riêng; trong transaction khoá dòng rồi KIỂM LẠI trạng thái + hạn
  * (câu lọc ban đầu chạy ngoài transaction nên chỉ là danh sách ứng viên). Người dùng bấm cùng lúc hoặc hai
  * lượt quét chồng nhau → chỉ một bên thắng, bên kia bỏ qua êm. Lỗi ở một dòng chỉ ghi log rồi đi tiếp.
@@ -87,6 +103,9 @@ export class OrderDeadlinesService {
     cancelledUnpaid: number;
     cancelledNoShows: number;
     cancelledUnconfirmed: number;
+    remindedReturns: number;
+    lateReturns: number;
+    abandonReviews: number;
   } | null> {
     if (this.running) {
       return null;
@@ -118,6 +137,15 @@ export class OrderDeadlinesService {
         cancelledUnconfirmed: await this.runStep(
           'cancelUnconfirmedHandovers',
           () => this.cancelUnconfirmedHandovers(now),
+        ),
+        remindedReturns: await this.runStep('remindReturnsDue', () =>
+          this.remindReturnsDue(now),
+        ),
+        lateReturns: await this.runStep('flagLateReturns', () =>
+          this.flagLateReturns(now),
+        ),
+        abandonReviews: await this.runStep('flagAbandonReviews', () =>
+          this.flagAbandonReviews(now),
         ),
       };
     } finally {
@@ -484,6 +512,191 @@ export class OrderDeadlinesService {
             'CONFIRM_TIMEOUT',
             SYSTEM_CANCEL_REASONS.CONFIRM_TIMEOUT,
           );
+      },
+    );
+  }
+
+  /**
+   * Nhắc vườn còn 6 giờ tới hạn trả: đơn IN_CARE / RETURN_IN_PROGRESS có return_due_at, hạn − 6 giờ ≤ now < hạn,
+   * chưa nhắc → ghi return_reminded_at = now, báo vườn RETURN_DUE_SOON. Mỗi đơn nhắc một lần.
+   * Ví dụ hạn 19:00 → lượt quét đầu tiên từ 13:00 nhắc. Trả số đơn đã nhắc.
+   */
+  async remindReturnsDue(now: Date = new Date()): Promise<number> {
+    const orders = await this.orderRepo
+      .createQueryBuilder('o')
+      .select(['o.id'])
+      .where('o.status IN (:...statuses)', {
+        statuses: [...RETURN_SWEEP_STATUSES],
+      })
+      .andWhere('o.returnDueAt IS NOT NULL')
+      .andWhere('o.returnRemindedAt IS NULL')
+      .andWhere('o.returnDueAt > :now', { now })
+      .andWhere('o.returnDueAt <= :remindFrom', {
+        remindFrom: new Date(now.getTime() + RETURN_REMIND_BEFORE_MS),
+      })
+      .orderBy('o.returnDueAt', 'ASC')
+      .limit(SWEEP_BATCH_SIZE)
+      .getMany();
+
+    return this.processEach(
+      'Nhắc vườn còn 6 giờ tới hạn trả cây',
+      orders.map((order) => ({ id: order.id, orderId: order.id })),
+      async (manager, { orderId }) => {
+        const order = await this.orderState.lock(manager, orderId);
+        if (!order || !isReturnReminderDue(order, now)) {
+          return false;
+        }
+        await manager.update(
+          ServiceOrder,
+          { id: order.id },
+          { returnRemindedAt: now },
+        );
+        const returnDueAt = order.returnDueAt;
+        return async () => {
+          await this.notifications?.notifyOrderProviderSafe(order, {
+            type: 'SYSTEM_ANNOUNCEMENT',
+            title: `Đơn ${order.orderCode} sắp tới hạn trả cây`,
+            body: `Còn khoảng 6 giờ tới hạn trả cây cho đơn ${order.orderCode}. Vui lòng sắp xếp trả cây cho khách đúng hạn.`,
+            refEntity: 'ORDER',
+            refId: order.id,
+            metadata: {
+              event: 'RETURN_DUE_SOON',
+              orderId: order.id,
+              orderCode: order.orderCode,
+              returnDueAt: returnDueAt?.toISOString() ?? null,
+            },
+          });
+        };
+      },
+    );
+  }
+
+  /**
+   * Vườn trễ hạn trả: đơn IN_CARE / RETURN_IN_PROGRESS đã qua return_due_at, chưa đánh dấu trễ →
+   * return_late_at = now, provider_profiles.late_return_count + 1 (một lần mỗi đơn nhờ return_late_at),
+   * báo khách + vườn + Admin RETURN_LATE. Không phạt tiền, không đổi trạng thái — vườn vẫn trả cây như thường.
+   * Trả số đơn đã đánh dấu trễ.
+   */
+  async flagLateReturns(now: Date = new Date()): Promise<number> {
+    const orders = await this.orderRepo
+      .createQueryBuilder('o')
+      .select(['o.id'])
+      .where('o.status IN (:...statuses)', {
+        statuses: [...RETURN_SWEEP_STATUSES],
+      })
+      .andWhere('o.returnDueAt <= :now', { now })
+      .andWhere('o.returnLateAt IS NULL')
+      .orderBy('o.returnDueAt', 'ASC')
+      .limit(SWEEP_BATCH_SIZE)
+      .getMany();
+
+    return this.processEach(
+      'Đánh dấu vườn trễ hạn trả cây',
+      orders.map((order) => ({ id: order.id, orderId: order.id })),
+      async (manager, { orderId }) => {
+        const order = await this.orderState.lock(manager, orderId);
+        if (!order || !isReturnLate(order, now)) {
+          return false;
+        }
+        await manager.update(
+          ServiceOrder,
+          { id: order.id },
+          { returnLateAt: now },
+        );
+        await manager.increment(
+          ProviderProfile,
+          { id: order.providerId },
+          'lateReturnCount',
+          1,
+        );
+        const metadata = {
+          event: 'RETURN_LATE',
+          orderId: order.id,
+          orderCode: order.orderCode,
+          returnDueAt: order.returnDueAt?.toISOString() ?? null,
+        };
+        return async () => {
+          await this.notifications?.notifyOrderPartiesSafe(order, {
+            customer: {
+              type: 'SYSTEM_ANNOUNCEMENT',
+              title: `Đơn ${order.orderCode} đã quá hạn trả cây`,
+              body: `Vườn chưa trả cây đúng hạn cho đơn ${order.orderCode}. Quản trị viên đã được thông báo để theo dõi.`,
+              refEntity: 'ORDER',
+              refId: order.id,
+              metadata,
+            },
+            provider: {
+              type: 'SYSTEM_ANNOUNCEMENT',
+              title: `Đơn ${order.orderCode} đã quá hạn trả cây`,
+              body: `Đơn ${order.orderCode} đã quá hạn trả cây và được ghi nhận một lần trả trễ. Vui lòng trả cây cho khách sớm nhất.`,
+              refEntity: 'ORDER',
+              refId: order.id,
+              metadata,
+            },
+          });
+          await this.notifications?.notifyAdminsSafe({
+            type: 'SYSTEM_ANNOUNCEMENT',
+            title: `Vườn trễ hạn trả cây (${order.orderCode})`,
+            body: `Đơn ${order.orderCode} đã quá hạn trả cây mà vườn chưa hoàn tất trả.`,
+            refEntity: 'ORDER',
+            refId: order.id,
+            metadata,
+          });
+        };
+      },
+    );
+  }
+
+  /**
+   * Khách vắng 1 lần mà quá 48 giờ (tính từ absent_reported_at) chưa chọn giờ giao lại: đơn IN_CARE,
+   * customer_absent_count = 1, redelivery_at rỗng → abandon_review_at = now, báo Admin ABANDON_REVIEW.
+   * Đúng mốc 48 giờ khách vẫn còn chọn được nên chưa đưa vào hàng chờ. Trả số đơn đã đưa vào hàng chờ.
+   */
+  async flagAbandonReviews(now: Date = new Date()): Promise<number> {
+    const orders = await this.orderRepo
+      .createQueryBuilder('o')
+      .select(['o.id'])
+      .where('o.status = :status', { status: 'IN_CARE' })
+      .andWhere('o.customerAbsentCount = 1')
+      .andWhere('o.redeliveryAt IS NULL')
+      .andWhere('o.absentReportedAt < :cutoff', {
+        cutoff: new Date(now.getTime() - RESCHEDULE_WINDOW_MS),
+      })
+      .andWhere('o.abandonReviewAt IS NULL')
+      .andWhere('o.abandonedAt IS NULL')
+      .orderBy('o.absentReportedAt', 'ASC')
+      .limit(SWEEP_BATCH_SIZE)
+      .getMany();
+
+    return this.processEach(
+      'Đưa đơn khách vắng quá 48 giờ vào hàng chờ xét bỏ cây',
+      orders.map((order) => ({ id: order.id, orderId: order.id })),
+      async (manager, { orderId }) => {
+        const order = await this.orderState.lock(manager, orderId);
+        if (!order || !isAbandonReviewDue(order, now)) {
+          return false;
+        }
+        await manager.update(
+          ServiceOrder,
+          { id: order.id },
+          { abandonReviewAt: now },
+        );
+        return async () => {
+          await this.notifications?.notifyAdminsSafe({
+            type: 'SYSTEM_ANNOUNCEMENT',
+            title: `Có đơn chờ xét khách bỏ cây (${order.orderCode})`,
+            body: `Khách đơn ${order.orderCode} vắng khi vườn trả cây và đã quá 48 giờ chưa chọn giờ giao lại.`,
+            refEntity: 'ORDER',
+            refId: order.id,
+            metadata: {
+              event: 'ABANDON_REVIEW',
+              orderId: order.id,
+              orderCode: order.orderCode,
+              absentCount: order.customerAbsentCount,
+              absentReportedAt: order.absentReportedAt?.toISOString() ?? null,
+            },
+          });
+        };
       },
     );
   }

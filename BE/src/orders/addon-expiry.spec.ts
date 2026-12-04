@@ -56,6 +56,7 @@ describe('addon-expiry', () => {
           serviceOrderId: 'order-1',
           status: In(['PENDING', 'ACCEPTED', 'PAID']),
         },
+        order: { id: 'ASC' },
         lock: { mode: 'pessimistic_write' },
       });
       for (const item of [a, b]) {
@@ -101,6 +102,7 @@ describe('addon-expiry', () => {
           plantId: In(['plant-x']),
           status: In(['PENDING', 'ACCEPTED', 'PAID']),
         },
+        order: { id: 'ASC' },
         lock: { mode: 'pessimistic_write' },
       });
       expect(onRejected).toMatchObject({
@@ -137,6 +139,7 @@ describe('addon-expiry', () => {
       expect(await restartAddonRespondWindow(manager, 'order-1', now)).toBe(2);
       expect(find).toHaveBeenCalledWith(AddonProposal, {
         where: { serviceOrderId: 'order-1', status: 'PENDING' },
+        order: { id: 'ASC' },
         lock: { mode: 'pessimistic_write' },
       });
       expect(update).toHaveBeenCalledWith(

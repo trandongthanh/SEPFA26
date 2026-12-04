@@ -42,6 +42,7 @@ describe('ORDER_TRANSITIONS', () => {
     ['HANDOVER_IN_PROGRESS', 'CANCELLED'],
     ['HANDOVER_AWAITING_CONFIRM', 'CANCELLED'], // khách không giao cây / vườn không nộp bảo đảm
     ['RETURN_IN_PROGRESS', 'IN_CARE'], // vườn hủy phiên trả, hẹn lại
+    ['IN_CARE', 'COMPLETED'], // Admin chốt "khách bỏ cây"
     ['RETURN_AWAITING_CONFIRM', 'DISPUTED'],
     ['DISPUTED', 'COMPLETED'],
   ];
@@ -59,7 +60,6 @@ describe('ORDER_TRANSITIONS', () => {
     ['AWAITING_PAYMENT', 'HANDOVER_IN_PROGRESS'], // chưa trả tiền đã đi lấy cây
     ['PAID', 'IN_CARE'], // bỏ qua bàn giao thẩm định
     ['HANDOVER_AWAITING_CONFIRM', 'RETURN_IN_PROGRESS'], // chưa nộp bảo đảm thì chưa có kỳ chăm
-    ['IN_CARE', 'COMPLETED'], // bỏ qua trả cây
     ['IN_CARE', 'CANCELLED'], // đã nhận cây thì dừng giữa chừng, không hủy
     ['IN_CARE', 'DISPUTED'], // tranh chấp chỉ mở sau khi trả cây
     ['RETURN_IN_PROGRESS', 'COMPLETED'], // khách chưa xem kết quả trả cây

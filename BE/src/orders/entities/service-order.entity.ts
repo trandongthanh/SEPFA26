@@ -8,6 +8,7 @@ import {
   OneToMany,
   PrimaryGeneratedColumn,
 } from 'typeorm';
+import { Account } from '../../accounts/entities/account.entity';
 import { BaseEntity } from '../../common/entities/base.entity';
 import { CustomerProfile } from '../../customers/entities/customer-profile.entity';
 import { ProviderProfile } from '../../providers/entities/provider-profile.entity';
@@ -30,6 +31,8 @@ import { Plant } from './plant.entity';
 )
 // Bộ quét hạn chạy mỗi phút lọc theo trạng thái (+ giờ hẹn với hạn "vườn không tới") — không quét cả bảng.
 @Index('IDX_service_orders_status_pickup', ['status', 'scheduledPickupAt'])
+// Bộ quét hạn trả cây (nhắc 6 giờ, ghi trễ) lọc đơn IN_CARE / RETURN_IN_PROGRESS theo return_due_at.
+@Index('IDX_service_orders_status_return_due', ['status', 'returnDueAt'])
 export class ServiceOrder extends BaseEntity {
   @PrimaryGeneratedColumn('uuid')
   id!: string;
@@ -179,6 +182,72 @@ export class ServiceOrder extends BaseEntity {
     nullable: true,
   })
   cancelReason!: string | null;
+
+  // ---- Lấy cây về sớm + khách vắng khi trả + Admin "khách bỏ cây" (sql/2026-12-05-early-return.sql) ----
+
+  // Lúc khách bấm "lấy cây về sớm" = mốc tính số ngày đã dùng. Null = đơn thường (chăm đủ hạn).
+  @Column({ type: 'timestamptz', name: 'service_end_at', nullable: true })
+  serviceEndAt!: Date | null;
+
+  // Hạn vườn chốt biên bản trả: lúc bấm + 24 giờ, hoặc giờ giao lại khách chọn + 30 phút.
+  // Null khi đồng hồ dừng (vườn vừa báo khách vắng, khách chưa chọn giờ) hoặc đơn thường.
+  @Column({ type: 'timestamptz', name: 'return_due_at', nullable: true })
+  returnDueAt!: Date | null;
+
+  // Bộ quét đã nhắc vườn "còn 6 giờ tới hạn trả" (chọn giờ giao lại thì đặt lại null).
+  @Column({ type: 'timestamptz', name: 'return_reminded_at', nullable: true })
+  returnRemindedAt!: Date | null;
+
+  // Bộ quét đã ghi vườn trả trễ (tối đa 1 lần/đơn — cộng late_return_count của vườn đúng 1 lần).
+  @Column({ type: 'timestamptz', name: 'return_late_at', nullable: true })
+  returnLateAt!: Date | null;
+
+  // Số lần vườn báo khách vắng trong đợt trả (0–2).
+  @Column({
+    type: 'smallint',
+    name: 'customer_absent_count',
+    default: 0,
+  })
+  customerAbsentCount!: number;
+
+  // Lần vườn báo khách vắng gần nhất — mốc của khung 48 giờ khách chọn giờ giao lại.
+  @Column({ type: 'timestamptz', name: 'absent_reported_at', nullable: true })
+  absentReportedAt!: Date | null;
+
+  // Giờ giao lại khách chọn (chỉ được chọn 1 lần).
+  @Column({ type: 'timestamptz', name: 'redelivery_at', nullable: true })
+  redeliveryAt!: Date | null;
+
+  // Lúc đơn đủ điều kiện để Admin xét "khách bỏ cây": báo vắng lần 2, hoặc bộ quét thấy quá 48 giờ chưa chọn giờ.
+  @Column({ type: 'timestamptz', name: 'abandon_review_at', nullable: true })
+  abandonReviewAt!: Date | null;
+
+  // Admin chốt "khách bỏ cây" (IN_CARE → COMPLETED).
+  @Column({ type: 'timestamptz', name: 'abandoned_at', nullable: true })
+  abandonedAt!: Date | null;
+
+  @Column({ type: 'uuid', name: 'abandoned_by_account_id', nullable: true })
+  abandonedByAccountId!: string | null;
+
+  @ManyToOne(() => Account, { onDelete: 'RESTRICT', nullable: true })
+  @JoinColumn({ name: 'abandoned_by_account_id' })
+  abandonedBy!: Account | null;
+
+  @Column({
+    type: 'varchar',
+    length: 500,
+    name: 'abandon_note',
+    nullable: true,
+  })
+  abandonNote!: string | null;
+
+  // Vườn giữ cây cho khách tới lấy đến mốc này = abandoned_at + 14 ngày.
+  @Column({ type: 'timestamptz', name: 'plant_hold_until', nullable: true })
+  plantHoldUntil!: Date | null;
+
+  // Vườn bấm "khách đã tới lấy cây" (đơn bỏ cây).
+  @Column({ type: 'timestamptz', name: 'plants_collected_at', nullable: true })
+  plantsCollectedAt!: Date | null;
 
   @OneToMany(() => Plant, (plant) => plant.serviceOrder, {
     cascade: ['insert'],

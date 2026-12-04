@@ -255,6 +255,21 @@ describe('CareReportsService.createCareReport', () => {
     ).rejects.toThrow(new ConflictException('ALL_PERIODS_SUBMITTED'));
   });
 
+  it('khách lấy sớm ngày 9,25: kỳ 1 vẫn nộp được, kỳ 2 (đang dở lúc bấm) → 409 ALL_PERIODS_SUBMITTED', async () => {
+    jest.setSystemTime(new Date(CARE_START.getTime() + 10 * DAY));
+    managerOrderRepo.findOne.mockResolvedValue({
+      ...inCareOrder,
+      serviceEndAt: new Date(CARE_START.getTime() + 9.25 * DAY),
+    });
+    const first = await service.createCareReport('acc-1', 'PROVIDER', dto());
+    expect(first.periodIndex).toBe(1);
+
+    managerReportRepo.count.mockResolvedValue(1);
+    await expect(
+      service.createCareReport('acc-1', 'PROVIDER', dto()),
+    ).rejects.toThrow(new ConflictException('ALL_PERIODS_SUBMITTED'));
+  });
+
   it('kỳ cuối ngắn (kỳ 5) vẫn nộp được, kết thúc đúng hạn chăm', async () => {
     jest.setSystemTime(new Date(CARE_START.getTime() + 40 * DAY));
     managerReportRepo.count.mockResolvedValue(4);

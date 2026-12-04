@@ -32,9 +32,13 @@ import { CreateOrderDto } from './dto/create-order.dto';
 import { DeclineHandoverDto } from './dto/decline-handover.dto';
 import { QueryOrderDto } from './dto/query-order.dto';
 import { QueryPickupFeeQuoteDto } from './dto/query-pickup-fee-quote.dto';
+import { RequestEarlyReturnDto } from './dto/request-early-return.dto';
+import { RescheduleReturnDto } from './dto/reschedule-return.dto';
 import { RespondNegotiationDto } from './dto/respond-negotiation.dto';
 import { ContractTemplateService } from './contract-template.service';
+import { EarlyReturnService } from './early-return.service';
 import { HandoverService } from './handover.service';
+import { OrderAbandonService } from './order-abandon.service';
 import { OrderCancelService } from './order-cancel.service';
 import { OrdersService } from './orders.service';
 
@@ -47,6 +51,8 @@ export class OrdersController {
     private readonly handoverService: HandoverService,
     private readonly contractTemplate: ContractTemplateService,
     private readonly orderCancel: OrderCancelService,
+    private readonly earlyReturn: EarlyReturnService,
+    private readonly orderAbandon: OrderAbandonService,
   ) {}
 
   @Roles('CUSTOMER')
@@ -349,7 +355,7 @@ export class OrdersController {
   @ApiResponse({
     status: 409,
     description:
-      'CARE_NOT_DUE | INVALID_STATE_TRANSITION | ADDON_OPEN (còn add-on khách đã trả tiền mà vườn chưa báo xong hoặc trả lại) | ADDON_AWAITING_PAYMENT (còn add-on khách đã đồng ý, đang trong 24 giờ trả tiền)',
+      'CARE_NOT_DUE (đơn thường chưa tới hạn chăm; đơn lấy sớm / đã chọn lại giờ giao thì không chặn) | INVALID_STATE_TRANSITION | ADDON_OPEN (đơn thường còn add-on khách đã trả tiền mà vườn chưa báo xong hoặc trả lại; đơn lấy sớm thì tự hoàn) | ADDON_AWAITING_PAYMENT (còn add-on khách đã đồng ý, đang trong 24 giờ trả tiền) | AWAITING_REDELIVERY_TIME (khách vắng 1 lần, chưa chọn lại giờ giao) | AWAITING_ADMIN_REVIEW (khách vắng 2 lần, chờ Admin xét "khách bỏ cây")',
   })
   @ApiResponse({ status: 403, description: 'PROFILE_NOT_APPROVED' })
   @ApiResponse({ status: 404, description: 'ORDER_NOT_FOUND' })
@@ -404,15 +410,98 @@ export class OrdersController {
   @Post(':orderId/return/cancel')
   @HttpCode(200)
   @ApiOperation({
-    summary: 'Vườn huỷ phiên trả để hẹn lại (RETURN_IN_PROGRESS → IN_CARE)',
+    summary:
+      'Vườn huỷ phiên trả (RETURN_IN_PROGRESS → IN_CARE): lý do khác, hoặc khách vắng (reasonCode CUSTOMER_ABSENT, kèm 1–5 ảnh có GPS)',
   })
-  @ApiResponse({ status: 409, description: 'INVALID_STATE_TRANSITION' })
+  @ApiResponse({
+    status: 400,
+    description:
+      'ABSENCE_PHOTO_REQUIRED (khách vắng mà không có ảnh) | ABSENCE_GPS_TOO_FAR (không ảnh nào cách địa chỉ ≤ 500 m) | reason thiếu, reasonCode / ảnh sai, quá 5 ảnh',
+  })
+  @ApiResponse({ status: 404, description: 'ORDER_NOT_FOUND' })
+  @ApiResponse({
+    status: 409,
+    description:
+      'INVALID_STATE_TRANSITION | CUSTOMER_ABSENT_OUTSIDE_WINDOW (vắng lần 2 chỉ báo được từ giờ giao lại khách chọn trở đi; chưa chọn giờ → cũng lỗi này) | ABSENCE_LIMIT_REACHED (đã vắng 2 lần)',
+  })
   cancelReturn(
     @CurrentUser() user: CurrentUserData,
     @Param('orderId', ParseUUIDPipe) orderId: string,
     @Body() dto: CancelReturnDto,
   ) {
     return this.handoverService.cancelReturn(user.accountId, orderId, dto);
+  }
+
+  // ---- Lấy cây về sớm / khách vắng lúc trả / khách bỏ cây ----
+
+  @Roles('CUSTOMER')
+  @Post(':orderId/early-return')
+  @HttpCode(200)
+  @ApiOperation({
+    summary:
+      'Khách lấy cây về sớm: chốt số ngày đã dùng, vườn có 24 giờ để trả; add-on đã trả tiền phải chọn giữ hoặc huỷ (huỷ → hoàn ngay)',
+  })
+  @ApiResponse({
+    status: 400,
+    description:
+      'ADDON_DECISION_REQUIRED (thiếu quyết định cho add-on đã trả tiền mà vườn chưa làm xong) | addonDecisions sai dạng, quá 20 phần tử',
+  })
+  @ApiResponse({ status: 404, description: 'ORDER_NOT_FOUND' })
+  @ApiResponse({
+    status: 409,
+    description:
+      'INVALID_STATE_TRANSITION (đơn không đang chăm) | EARLY_RETURN_ALREADY_REQUESTED | CARE_ALREADY_DUE (đã tới hạn chăm, chờ vườn trả như thường) | RETURN_ABSENCE_PENDING (vườn đã báo khách vắng, chọn lại giờ giao)',
+  })
+  requestEarlyReturn(
+    @CurrentUser() user: CurrentUserData,
+    @Param('orderId', ParseUUIDPipe) orderId: string,
+    @Body() dto: RequestEarlyReturnDto,
+  ) {
+    return this.earlyReturn.request(user.accountId, orderId, dto);
+  }
+
+  @Roles('CUSTOMER')
+  @Post(':orderId/return/reschedule')
+  @HttpCode(200)
+  @ApiOperation({
+    summary:
+      'Khách chọn giờ giao lại sau khi vườn báo vắng (1 lần, trong 48 giờ; giờ chọn trong [lúc chọn + 3 giờ, lúc báo vắng + 48 giờ])',
+  })
+  @ApiResponse({
+    status: 400,
+    description:
+      'REDELIVERY_TOO_SOON (sớm hơn lúc chọn + 3 giờ) | REDELIVERY_TOO_LATE (muộn hơn lúc báo vắng + 48 giờ) | redeliveryAt sai định dạng hoặc thiếu múi giờ',
+  })
+  @ApiResponse({ status: 404, description: 'ORDER_NOT_FOUND' })
+  @ApiResponse({
+    status: 409,
+    description:
+      'RESCHEDULE_NOT_AVAILABLE (đơn không đang chăm hoặc chưa có lần vắng nào) | RESCHEDULE_ALREADY_USED (đã chọn 1 lần, hoặc đã vắng 2 lần) | RESCHEDULE_WINDOW_CLOSED (quá 48 giờ kể từ lúc báo vắng)',
+  })
+  rescheduleReturn(
+    @CurrentUser() user: CurrentUserData,
+    @Param('orderId', ParseUUIDPipe) orderId: string,
+    @Body() dto: RescheduleReturnDto,
+  ) {
+    return this.earlyReturn.reschedule(user.accountId, orderId, dto);
+  }
+
+  @Roles('PROVIDER')
+  @Post(':orderId/plants-collected')
+  @HttpCode(200)
+  @ApiOperation({
+    summary: 'Vườn ghi "khách đã tới lấy cây" cho đơn Admin chốt bỏ cây',
+  })
+  @ApiResponse({ status: 404, description: 'ORDER_NOT_FOUND' })
+  @ApiResponse({
+    status: 409,
+    description: 'NOT_ABANDONED | ALREADY_COLLECTED',
+  })
+  markPlantsCollected(
+    @CurrentUser() user: CurrentUserData,
+    @Param('orderId', ParseUUIDPipe) orderId: string,
+  ) {
+    return this.orderAbandon.markPlantsCollected(user.accountId, orderId);
   }
 
   @Roles('CUSTOMER')

@@ -45,7 +45,7 @@ export class AddonsController {
   @ApiResponse({
     status: 409,
     description:
-      'INVALID_STATE_TRANSITION (đơn không ở HANDOVER_IN_PROGRESS / IN_CARE — kể cả sau khi vườn đã chốt biên bản) | ADDON_LIMIT_REACHED (đã có 3 đề xuất đang mở)',
+      'INVALID_STATE_TRANSITION (đơn không ở HANDOVER_IN_PROGRESS / IN_CARE — kể cả sau khi vườn đã chốt biên bản) | ADDON_LIMIT_REACHED (đã có 3 đề xuất đang mở) | ADDON_BLOCKED_RETURNING (khách đã bấm lấy cây về sớm / vườn đã báo khách vắng)',
   })
   create(
     @CurrentUser() user: CurrentUserData,
@@ -84,7 +84,7 @@ export class AddonsController {
   @ApiResponse({
     status: 409,
     description:
-      'ADDON_EXPIRED (quá 48 giờ kể từ lúc đơn IN_CARE, hoặc đã bị đóng) | ADDON_INVALID_STATE (đã trả lời rồi) | ADDON_ORDER_NOT_IN_CARE (đồng ý khi đơn chưa vào kỳ chăm — đề xuất vẫn PENDING)',
+      'ADDON_EXPIRED (quá 48 giờ kể từ lúc đơn IN_CARE, hoặc đã bị đóng) | ADDON_INVALID_STATE (đã trả lời rồi) | ADDON_ORDER_NOT_IN_CARE (đồng ý khi đơn chưa vào kỳ chăm — đề xuất vẫn PENDING) | ADDON_BLOCKED_RETURNING (đồng ý khi khách đã bấm lấy sớm / vườn đã báo vắng)',
   })
   respond(
     @CurrentUser() user: CurrentUserData,

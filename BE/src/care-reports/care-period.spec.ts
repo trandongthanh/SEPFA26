@@ -68,4 +68,47 @@ describe('care-period', () => {
       0,
     );
   });
+
+  describe('lấy cây về sớm (serviceEndAt)', () => {
+    // Bắt đầu 08:00 01/12 (+07), bấm lấy sớm 14:00 10/12 (+07) = 07:00Z.
+    const cut = {
+      ...window30x7,
+      serviceEndAt: new Date('2026-12-10T07:00:00Z'),
+    };
+
+    it('bấm 14:00 10/12 → chỉ còn 1 kỳ (01–08/12), kỳ 2 đang dở bỏ', () => {
+      expect(countTotalPeriods(cut)).toBe(1);
+      expect(computeCarePeriod(cut, 1)).toEqual({
+        index: 1,
+        start,
+        end: new Date('2026-12-08T01:00:00Z'),
+      });
+      expect(computeCarePeriod(cut, 2)).toBeNull();
+      expect(countEndedPeriods(cut, new Date('2026-12-20T00:00:00Z'))).toBe(1);
+    });
+
+    it('bấm đúng lúc kỳ 2 kết thúc → kỳ 2 vẫn tính', () => {
+      const w = {
+        ...window30x7,
+        serviceEndAt: new Date(start.getTime() + 14 * DAY),
+      };
+      expect(countTotalPeriods(w)).toBe(2);
+      expect(
+        countTotalPeriods({
+          ...w,
+          serviceEndAt: new Date(start.getTime() + 14 * DAY - 1),
+        }),
+      ).toBe(1);
+    });
+
+    it('bấm trong kỳ 1 → 0 kỳ; serviceEndAt null → như đơn thường', () => {
+      expect(
+        countTotalPeriods({
+          ...window30x7,
+          serviceEndAt: new Date(start.getTime() + DAY),
+        }),
+      ).toBe(0);
+      expect(countTotalPeriods({ ...window30x7, serviceEndAt: null })).toBe(5);
+    });
+  });
 });

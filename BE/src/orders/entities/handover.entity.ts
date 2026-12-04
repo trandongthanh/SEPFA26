@@ -21,6 +21,12 @@ export const HANDOVER_STATUSES = [
 ] as const;
 export type HandoverStatus = (typeof HANDOVER_STATUSES)[number];
 
+// Mã lý do vườn huỷ phiên TRẢ cây (return/cancel): CUSTOMER_ABSENT = khách vắng (bắt buộc ảnh + GPS, tính lần vắng);
+// OTHER = lý do khác (chỉ chữ tự do, không tính lần vắng). Phiên nhận cây không ghi cột này (mã lý do nằm ở đơn).
+export const RETURN_CANCEL_REASON_CODES = ['CUSTOMER_ABSENT', 'OTHER'] as const;
+export type ReturnCancelReasonCode =
+  (typeof RETURN_CANCEL_REASON_CODES)[number];
+
 /**
  * Phiên bàn giao — khoảnh khắc "quyền kiểm soát cây" đổi tay.
  * IN = vườn nhận cây (PAID → IN_CARE); OUT = vườn trả cây (IN_CARE → COMPLETED).
@@ -39,6 +45,10 @@ export type HandoverStatus = (typeof HANDOVER_STATUSES)[number];
 @Check(`"handover_type" IN ('IN','OUT')`)
 @Check(
   `"status" IN ('IN_PROGRESS','AWAITING_CUSTOMER','AWAITING_DEPOSIT','CONFIRMED','AUTO_CONFIRMED','DISPUTED','CANCELLED')`,
+)
+@Check(
+  'CHK_handovers_cancel_reason_code',
+  `"cancel_reason_code" IS NULL OR "cancel_reason_code" IN ('CUSTOMER_ABSENT','OTHER')`,
 )
 // Bộ quét hạn 2 giờ biên bản (mỗi phút) lọc phiên theo trạng thái + hạn khách trả lời.
 @Index('IDX_handovers_status_confirm_due', ['status', 'customerConfirmDueAt'])
@@ -79,4 +89,13 @@ export class Handover extends BaseEntity {
   // handover_objection_photos. Null = khách đồng ý không có ý kiến.
   @Column({ type: 'text', name: 'customer_objection_note', nullable: true })
   customerObjectionNote!: string | null;
+
+  // Chỉ có ở phiên OUT bị huỷ (xem RETURN_CANCEL_REASON_CODES); phiên cũ trước 05/12/2026 = null.
+  @Column({
+    type: 'varchar',
+    length: 30,
+    name: 'cancel_reason_code',
+    nullable: true,
+  })
+  cancelReasonCode!: ReturnCancelReasonCode | null;
 }

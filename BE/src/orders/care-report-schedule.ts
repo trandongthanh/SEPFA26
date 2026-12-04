@@ -13,9 +13,12 @@ export interface CareReportSchedule {
   /** Đơn IN_CARE mà số báo cáo đã gửi ít hơn số kỳ đã kết thúc. */
   isReportOverdue: boolean;
   submittedCount: number;
-  /** Số kỳ đã kết thúc tính tới min(bây giờ, care_due_at). */
+  /** Số kỳ đã kết thúc tính tới min(bây giờ, care_due_at), đã cắt theo service_end_at nếu lấy sớm. */
   expectedCount: number;
-  /** Tổng số kỳ của gói (kỳ cuối có thể ngắn) — FE hiện "kỳ 2/5". */
+  /**
+   * Tổng số kỳ của gói (kỳ cuối có thể ngắn; lấy sớm thì chỉ còn kỳ kết thúc trước lúc bấm, nhưng không nhỏ hơn
+   * số báo cáo đã nộp) — FE hiện "kỳ 2/5".
+   */
   totalPeriods: number;
 }
 
@@ -26,6 +29,8 @@ export function computeCareReportSchedule(input: {
   reportFrequencyDays: number;
   submittedCount: number;
   now?: Date;
+  // Khách lấy cây về sớm: chỉ còn các kỳ kết thúc trước/đúng mốc này (xem care-period.ts).
+  serviceEndAt?: Date | null;
 }): CareReportSchedule | null {
   const {
     status,
@@ -37,7 +42,12 @@ export function computeCareReportSchedule(input: {
   if (!careStartedAt || !careDueAt || reportFrequencyDays <= 0) {
     return null;
   }
-  const window = { careStartedAt, careDueAt, reportFrequencyDays };
+  const window = {
+    careStartedAt,
+    careDueAt,
+    reportFrequencyDays,
+    serviceEndAt: input.serviceEndAt ?? null,
+  };
   const now = input.now ?? new Date();
   const expectedCount = countEndedPeriods(window, now);
   const inCare = status === 'IN_CARE';
@@ -47,6 +57,8 @@ export function computeCareReportSchedule(input: {
     isReportOverdue: inCare && submittedCount < expectedCount,
     submittedCount,
     expectedCount,
-    totalPeriods: countTotalPeriods(window),
+    // Lấy sớm cắt bớt kỳ: vườn có thể đã nộp kỳ đang dở trước lúc khách bấm (nộp kỳ 2 ngày 09/12, bấm 10/12 →
+    // chỉ còn 1 kỳ) → không cho tổng nhỏ hơn số đã nộp, tránh FE hiện "2/1".
+    totalPeriods: Math.max(countTotalPeriods(window), submittedCount),
   };
 }
