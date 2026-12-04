@@ -44,12 +44,15 @@ import HandoverAssessModal from '../../components/HandoverAssessModal';
 import OrderDeadline from '../../components/OrderDeadline';
 import CancelledOrderInfo from '../../components/CancelledOrderInfo';
 import ReturnCancelModal from '../../components/ReturnCancelModal';
-import ReturnSchedulePanel, { returnStartBlockedReason } from '../../components/ReturnSchedulePanel';
+import ReturnSchedulePanel, {
+  isAddonBlockedByReturn,
+  returnStartBlockedReason,
+} from '../../components/ReturnSchedulePanel';
 import EarlyReturnInfo from '../../components/EarlyReturnInfo';
 import AbandonedOrderInfo from '../../components/AbandonedOrderInfo';
 
 // Khách đã bấm lấy cây về sớm / vườn đã báo khách vắng → BE chặn đề xuất add-on (409 ADDON_BLOCKED_RETURNING).
-const isAddonBlocked = (o: any) => !!o?.serviceEndAt || (o?.customerAbsentCount ?? 0) > 0;
+const isAddonBlocked = isAddonBlockedByReturn;
 import OrderCancelModal, { PROVIDER_CANCELLABLE_STATUSES } from '../../components/OrderCancelModal';
 import RefundAddonModal from '../../components/RefundAddonModal';
 import PaymentClaimsModal from '../../components/PaymentClaimsModal';

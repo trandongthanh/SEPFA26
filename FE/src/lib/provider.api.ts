@@ -127,6 +127,17 @@ export interface OrderItem {
   isOverdue?: boolean;
   careReportSchedule?: CareReportSchedule | null;
   handoverStatus?: string | null;
+  // Chặng trả cây (cột của đơn, có trong danh sách): lấy sớm, hạn trả, khách vắng, khách bỏ cây.
+  serviceEndAt?: string | null;
+  returnDueAt?: string | null;
+  returnLateAt?: string | null;
+  customerAbsentCount?: number;
+  absentReportedAt?: string | null;
+  redeliveryAt?: string | null;
+  abandonReviewAt?: string | null;
+  abandonedAt?: string | null;
+  plantHoldUntil?: string | null;
+  plantsCollectedAt?: string | null;
   plants?: OrderPlantSummary[];
   customer?: {
     account?: {

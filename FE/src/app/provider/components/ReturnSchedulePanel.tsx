@@ -29,6 +29,13 @@ interface OrderWithSchedule {
   redeliveryAt?: string | null;
   abandonReviewAt?: string | null;
   abandonedAt?: string | null;
+  serviceEndAt?: string | null;
+  careDueAt?: string | null;
+}
+
+/** Khách đã bấm lấy cây về sớm, hoặc vườn đã báo khách vắng ≥ 1 lần → BE chặn add-on mới (addon-rules.ts). */
+export function isAddonBlockedByReturn(order: { serviceEndAt?: string | null; customerAbsentCount?: number } | null | undefined) {
+  return !!order?.serviceEndAt || (order?.customerAbsentCount ?? 0) > 0;
 }
 
 const RETURN_WINDOW_MS = 24 * 3600_000;
@@ -50,9 +57,16 @@ function duration(ms: number) {
 /**
  * Vì sao chưa được bấm "Bắt đầu trả cây" (khớp 409 của BE return/start) — null = bấm được.
  * AWAITING_ADMIN_REVIEW: đang chờ Admin xét bỏ cây. AWAITING_REDELIVERY_TIME: vắng 1 lần, khách chưa chọn giờ.
+ * CARE_NOT_DUE: đơn thường (khách không lấy sớm, chưa có giờ giao lại) mà chưa tới hạn chăm careDueAt.
  */
 export function returnStartBlockedReason(order: OrderWithSchedule | null | undefined): string | null {
   if (!order || order.status !== 'IN_CARE') return null;
+  const returnScheduled = !!order.serviceEndAt || !!order.redeliveryAt;
+  if (!returnScheduled && (!order.careDueAt || Date.now() < new Date(order.careDueAt).getTime())) {
+    return order.careDueAt
+      ? `Chưa tới hạn trả cây (${dayjs(order.careDueAt).format('DD/MM/YYYY HH:mm')}).`
+      : 'Chưa tới hạn trả cây.';
+  }
   const rs = order.returnSchedule;
   const awaitingAdmin = rs ? rs.awaitingAdmin : !!order.abandonReviewAt && !order.abandonedAt;
   const absentCount = rs ? rs.absentCount : order.customerAbsentCount ?? 0;
@@ -100,10 +114,14 @@ export default function ReturnSchedulePanel({ order }: { order: OrderWithSchedul
     head = 'Chờ khách chọn giờ giao lại';
     sub = `Báo vắng lúc ${fmt(rs.absentReportedAt)}. Khách có đến ${fmt(rs.rescheduleDeadline)} để chọn giờ. Đồng hồ hạn trả tạm dừng.`;
   } else if (rs.absentCount === 1 && rs.redeliveryAt) {
-    tone = 'warn';
-    tag = 'Khách vắng 1/2';
-    head = `Giao lại lúc ${fmt(rs.redeliveryAt)}`;
-    sub = `Đến đúng giờ hẹn. Nếu khách vẫn vắng, báo vắng lần 2 được từ ${fmt(rs.secondAbsenceWindow?.from ?? rs.redeliveryAt)} trở đi.`;
+    // BE đặt returnDueAt = giờ giao lại + 30 phút; quá mốc đó mà chưa chốt biên bản là trễ.
+    const overdue = !!rs.returnDueAt && now > new Date(rs.returnDueAt).getTime();
+    tone = overdue ? 'danger' : 'warn';
+    tag = overdue ? 'Trả trễ' : 'Khách vắng 1/2';
+    head = overdue ? `Quá hạn giao lại ${duration(new Date(rs.returnDueAt!).getTime() - now)}` : `Giao lại lúc ${fmt(rs.redeliveryAt)}`;
+    sub = overdue
+      ? `Khách hẹn giao lại lúc ${fmt(rs.redeliveryAt)}, hạn chốt biên bản là ${fmt(rs.returnDueAt)}. Hãy trả cây sớm nhất có thể; nếu khách vẫn vắng thì báo vắng lần 2.`
+      : `Đến đúng giờ hẹn (hạn chốt biên bản ${fmt(rs.returnDueAt ?? rs.redeliveryAt)}). Nếu khách vẫn vắng, báo vắng lần 2 được từ ${fmt(rs.secondAbsenceWindow?.from ?? rs.redeliveryAt)} trở đi.`;
   } else if (rs.returnDueAt) {
     const left = new Date(rs.returnDueAt).getTime() - now;
     if (left <= 0 || rs.isLate) {

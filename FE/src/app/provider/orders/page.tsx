@@ -48,7 +48,8 @@ import dayjs from 'dayjs';
 import OrderCancelModal, { PROVIDER_CANCELLABLE_STATUSES } from '../components/OrderCancelModal';
 import RefundAddonModal from '../components/RefundAddonModal';
 import ReturnCancelModal from '../components/ReturnCancelModal';
-import { returnStartBlockedReason } from '../components/ReturnSchedulePanel';
+import { isAddonBlockedByReturn, returnStartBlockedReason } from '../components/ReturnSchedulePanel';
+import { OrderReturnHint, OrderReturnTags } from '../components/OrderReturnBadges';
 import { useUrlParam } from '@/lib/search';
 
 const ORDERS_PAGE_SIZE = 10;
@@ -1080,6 +1081,7 @@ function OrdersPageContent() {
                               <CopyOutlined className="text-xs" />
                             </button>
                             {getStatusBadge(order.status, order.handoverStatus)}
+                            <OrderReturnTags order={order} />
                           </div>
 
                           <div className="sm:text-right shrink-0">
@@ -1144,6 +1146,9 @@ function OrdersPageContent() {
 
                         {/* Hạn chót của bước hiện tại (trả lời đơn / ký HĐ / thanh toán / tới lấy cây) */}
                         <OrderDeadline order={order} className="mt-3" />
+
+                        {/* Chặng trả cây: hạn trả, khách vắng, chờ Admin, giữ cây cho đơn khách bỏ cây */}
+                        <OrderReturnHint order={order} />
 
                         {/* Bottom Row: Action Buttons */}
                         <div className="mt-4 pt-3 border-t border-[#F3EFFA] flex items-center gap-2 flex-wrap">
@@ -2844,8 +2849,17 @@ function OrdersPageContent() {
             )}
           </div>
 
+          {/* Khách đã lấy sớm / vườn đã báo vắng → BE chặn đề xuất mới (ADDON_BLOCKED_RETURNING) */}
+          {addonOrder && addonOrder.status === 'IN_CARE' && isAddonBlockedByReturn(addonOrder) && (
+            <div className="pt-4 border-t border-gray-100 text-xs text-[#6E6A8A]">
+              {addonOrder.serviceEndAt
+                ? 'Khách đã bấm lấy cây về sớm, không đề xuất thêm dịch vụ được nữa.'
+                : 'Vườn đã báo khách vắng, không đề xuất thêm dịch vụ được nữa.'}
+            </div>
+          )}
+
           {/* Create new addon form when IN_CARE */}
-          {addonOrder && addonOrder.status === 'IN_CARE' && (
+          {addonOrder && addonOrder.status === 'IN_CARE' && !isAddonBlockedByReturn(addonOrder) && (
             <div className="pt-4 border-t border-gray-100 space-y-3.5">
               <h5 className="text-xs font-bold uppercase tracking-wider text-[#6027D2] flex items-center gap-1.5">
                 <ToolOutlined /> Tạo đề xuất dịch vụ phát sinh mới

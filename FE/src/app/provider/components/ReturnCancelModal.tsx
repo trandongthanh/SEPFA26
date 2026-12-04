@@ -12,6 +12,7 @@ import {
   providerApi,
 } from '@/lib/provider.api';
 import { distanceToPickupMeters, mapsLink, readGps } from '@/lib/geo';
+import { getApiErrorCode } from '@/lib/api';
 
 /**
  * Vườn huỷ phiên TRẢ cây — POST /orders/:id/return/cancel (RETURN_IN_PROGRESS → IN_CARE). Luật theo BE
@@ -144,8 +145,20 @@ export default function ReturnCancelModal({ order, open, onClose, onCancelled }:
       onCancelled();
       onClose();
     } catch (err: any) {
-      // Interceptor (lib/api.ts) đã đổi mã lỗi BE thành câu tiếng Việt.
-      message.error(err?.response?.data?.message || 'Huỷ phiên trả cây thất bại.');
+      const code = getApiErrorCode(err);
+      // Đơn đã rời "đang bàn giao trả" (vườn vừa chốt biên bản ở tab khác…) / đã vắng đủ lần → tải lại đơn.
+      if (code === 'INVALID_STATE_TRANSITION' || code === 'ABSENCE_LIMIT_REACHED') {
+        message.error(
+          code === 'INVALID_STATE_TRANSITION'
+            ? 'Đơn không còn ở bước bàn giao trả cây. Trang sẽ tải lại trạng thái mới.'
+            : err?.response?.data?.message,
+        );
+        onCancelled();
+        onClose();
+      } else {
+        // Interceptor (lib/api.ts) đã đổi mã lỗi BE thành câu tiếng Việt.
+        message.error(err?.response?.data?.message || 'Huỷ phiên trả cây thất bại.');
+      }
     } finally {
       setSubmitting(false);
     }
