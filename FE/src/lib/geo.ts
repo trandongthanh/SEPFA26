@@ -1,4 +1,8 @@
-/** Vị trí điện thoại lúc chụp — BE cho phép bỏ trống (tắt định vị, mất sóng). */
+/**
+ * Vị trí điện thoại lúc chụp — BE cho phép bỏ trống (tắt định vị, mất sóng).
+ * maximumAge 0: luôn đo vị trí MỚI cho từng ảnh. Ảnh báo vắng được BE tính khoảng cách tới nhà khách
+ * (≤ 500 m); dùng lại vị trí cũ (trước đây cho tới 60 giây) làm ảnh chụp ngay cổng vẫn bị tính là xa.
+ */
 export function readGps(): Promise<{ gpsLat?: number; gpsLng?: number }> {
   return new Promise((resolve) => {
     if (typeof navigator === 'undefined' || !navigator.geolocation) return resolve({});
@@ -9,7 +13,7 @@ export function readGps(): Promise<{ gpsLat?: number; gpsLng?: number }> {
           gpsLng: Number(pos.coords.longitude.toFixed(6)),
         }),
       () => resolve({}),
-      { timeout: 8000, maximumAge: 60000 },
+      { timeout: 8000, maximumAge: 0 },
     );
   });
 }
