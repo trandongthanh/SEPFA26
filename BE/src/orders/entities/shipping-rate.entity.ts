@@ -4,10 +4,11 @@ import { BaseEntity } from '../../common/entities/base.entity';
 /**
  * Bảng giá phí đi lấy cây theo khoảng cách (bậc thang). Mỗi dòng là 1 bậc km.
  * Phí 1 đơn = base_fee của bậc chứa khoảng cách + (km − min_km) × per_km_fee.
- * Bậc cuối để max_km = null (không giới hạn trên).
+ * (billing_unit_km > 0 thì phần km vượt được làm tròn lên theo block, mỗi block × per_km_fee.)
+ * Bậc bật cuối: max_km = trần khoảng cách nhận đơn (km ≥ trần → PICKUP_TOO_FAR);
+ * max_km = null = không trần.
  *
- * Tính liền mạch giữa các bậc: chỉ nhân per_km_fee cho phần km VƯỢT mốc đầu bậc,
- * không nhân toàn bộ km → phí không giật cục khi qua ranh giới bậc.
+ * Phí có thể nhảy bậc tại ranh giới (km đúng ranh thuộc bậc trên, xem pickTier).
  *
  * Bảng cấu hình độc lập (không FK tới order/provider) — admin sửa giá không cần deploy.
  * Ràng buộc "các bậc không chồng lấn / không hở" là quan hệ GIỮA các dòng nên không
@@ -25,7 +26,7 @@ export class ShippingRate extends BaseEntity {
   @Column({ type: 'numeric', precision: 6, scale: 2, name: 'min_km' })
   minKm!: string;
 
-  // null = bậc cuối, không giới hạn trên.
+  // null = không giới hạn trên (chỉ hợp lệ ở bậc bật cuối). Bậc bật cuối có số = trần km.
   @Column({
     type: 'numeric',
     precision: 6,

@@ -9,17 +9,37 @@ import {
   Post,
   Query,
 } from '@nestjs/common';
-import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import {
+  ApiBearerAuth,
+  ApiOperation,
+  ApiResponse,
+  ApiTags,
+} from '@nestjs/swagger';
+import { Throttle } from '@nestjs/throttler';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
+import { RATE_LIMIT_WINDOW_MS } from '../common/throttle';
 import { Roles } from '../auth/decorators/roles.decorator';
 import type { CurrentUserData } from '../auth/types/current-user.type';
 import { AddInitialPhotoDto } from './dto/add-initial-photo.dto';
 import { AssessPlantDto } from './dto/assess-plant.dto';
+import { AssessReturnPlantDto } from './dto/assess-return-plant.dto';
+import { CancelHandoverDto } from './dto/cancel-handover.dto';
+import { CancelOrderDto } from './dto/cancel-order.dto';
+import { CancelReturnDto } from './dto/cancel-return.dto';
 import { CompleteHandoverDto } from './dto/complete-handover.dto';
+import { ConfirmHandoverDto } from './dto/confirm-handover.dto';
 import { CreateOrderDto } from './dto/create-order.dto';
+import { DeclineHandoverDto } from './dto/decline-handover.dto';
 import { QueryOrderDto } from './dto/query-order.dto';
+import { QueryPickupFeeQuoteDto } from './dto/query-pickup-fee-quote.dto';
+import { RequestEarlyReturnDto } from './dto/request-early-return.dto';
+import { RescheduleReturnDto } from './dto/reschedule-return.dto';
 import { RespondNegotiationDto } from './dto/respond-negotiation.dto';
+import { ContractTemplateService } from './contract-template.service';
+import { EarlyReturnService } from './early-return.service';
 import { HandoverService } from './handover.service';
+import { OrderAbandonService } from './order-abandon.service';
+import { OrderCancelService } from './order-cancel.service';
 import { OrdersService } from './orders.service';
 
 @ApiTags('orders')
@@ -29,11 +49,40 @@ export class OrdersController {
   constructor(
     private readonly ordersService: OrdersService,
     private readonly handoverService: HandoverService,
+    private readonly contractTemplate: ContractTemplateService,
+    private readonly orderCancel: OrderCancelService,
+    private readonly earlyReturn: EarlyReturnService,
+    private readonly orderAbandon: OrderAbandonService,
   ) {}
 
   @Roles('CUSTOMER')
   @Post()
   @ApiOperation({ summary: 'Khách tạo đơn nháp (DRAFT) — server tự tính phí' })
+  @ApiResponse({
+    status: 400,
+    description:
+      'PICKUP_TIME_IN_PAST | PICKUP_TOO_SOON (giờ hẹn còn không quá 3 giờ) | scheduledPickupAt sai định dạng hoặc không phải ngày giờ có thật',
+  })
+  @ApiResponse({
+    status: 403,
+    description:
+      'PROFILE_NOT_APPROVED (khách chưa được duyệt hoặc chưa có SĐT)',
+  })
+  @ApiResponse({
+    status: 409,
+    description:
+      'REFUND_BANK_ACCOUNT_REQUIRED (khách chưa khai đủ tên ngân hàng, số tài khoản, chủ tài khoản)',
+  })
+  @ApiResponse({
+    status: 422,
+    description:
+      'PICKUP_ROUTE_NOT_FOUND | PICKUP_TOO_FAR (km ≥ maxKm của bậc bật cuối)',
+  })
+  @ApiResponse({
+    status: 503,
+    description:
+      'DISTANCE_SERVICE_UNAVAILABLE | PROVIDER_GPS_MISSING | SHIPPING_RATE_NOT_CONFIGURED (chưa có bậc giá bật)',
+  })
   createOrder(
     @CurrentUser() user: CurrentUserData,
     @Body() dto: CreateOrderDto,
@@ -78,6 +127,22 @@ export class OrdersController {
   @HttpCode(200)
   @ApiOperation({
     summary: 'Vườn quyết đơn: ACCEPT → AGREEMENT_PENDING / REJECT → REJECTED',
+    description:
+      'Nhận đơn KHÔNG kèm giá: giá gói đã khoá (chốt 01/12/2026), giá công luôn = giá gói × số cây. Body chỉ có response, pickupLocation, providerNote; gửi thêm trường khác (vd proposedTotal) → 400.',
+  })
+  @ApiResponse({
+    status: 400,
+    description: 'Body sai (gửi proposedTotal hoặc trường lạ)',
+  })
+  @ApiResponse({
+    status: 403,
+    description:
+      'PROFILE_NOT_APPROVED | PROVIDER_IDENTITY_INCOMPLETE (ACCEPT khi vườn chưa đủ SĐT/Địa chỉ/Ngày sinh/Quê quán)',
+  })
+  @ApiResponse({
+    status: 409,
+    description:
+      'PROVIDER_BANK_INFO_REQUIRED (ACCEPT khi vườn chưa khai đủ tên ngân hàng, số tài khoản, chủ tài khoản)',
   })
   respondNegotiation(
     @CurrentUser() user: CurrentUserData,
@@ -106,10 +171,43 @@ export class OrdersController {
     );
   }
 
+  @Roles('CUSTOMER', 'PROVIDER')
+  @Post(':orderId/cancel')
+  @HttpCode(200)
+  @ApiOperation({
+    summary:
+      'Khách hoặc vườn huỷ đơn khi vườn chưa mở phiên nhận cây (→ CANCELLED): server tự quyết mã lý do và tiền hoàn theo giờ hẹn',
+  })
+  @ApiResponse({
+    status: 200,
+    description:
+      'Khách: { status, cancelCode, refundAmount, declaredDepositReturned }. Vườn: { status, cancelCode }. cancelCode: CUSTOMER_WITHDREW | CUSTOMER_CANCELLED_FREE | CUSTOMER_CANCELLED_LATE | PROVIDER_NO_SHOW | PROVIDER_CANCELLED. Đơn đã quá hạn chờ mà hệ thống chưa kịp đóng → đóng ngay như hệ thống: status EXPIRED + cancelCode null (khách huỷ đơn chờ vườn trả lời), hoặc status CANCELLED + cancelCode SIGN_TIMEOUT | PAYMENT_TIMEOUT (không tiền, refundAmount "0")',
+  })
+  @ApiResponse({ status: 403, description: 'PROFILE_NOT_APPROVED' })
+  @ApiResponse({ status: 404, description: 'ORDER_NOT_FOUND' })
+  @ApiResponse({
+    status: 409,
+    description:
+      'INVALID_STATE_TRANSITION (đơn Nháp / đã kết thúc / vườn đã mở phiên nhận cây; vườn huỷ đơn chưa nhận thì dùng nút Từ chối)',
+  })
+  @ApiResponse({ status: 500, description: 'ESCROW_BALANCE_INSUFFICIENT' })
+  cancelOrder(
+    @CurrentUser() user: CurrentUserData,
+    @Param('orderId', ParseUUIDPipe) orderId: string,
+    @Body() dto: CancelOrderDto,
+  ) {
+    return this.orderCancel.cancel(user.accountId, user.role, orderId, dto);
+  }
+
   @Roles('PROVIDER')
   @Post(':orderId/handover/start')
   @ApiOperation({
     summary: 'Vườn mở phiên bàn giao (PAID → HANDOVER_IN_PROGRESS)',
+  })
+  @ApiResponse({
+    status: 409,
+    description:
+      'INVALID_STATE_TRANSITION | ORDER_DEADLINE_PASSED (quá giờ hẹn 24 giờ — đơn chờ hệ thống tự huỷ vì vườn không tới)',
   })
   startHandover(
     @CurrentUser() user: CurrentUserData,
@@ -122,7 +220,17 @@ export class OrdersController {
   @Post(':orderId/handover/plants/:plantId/assess')
   @ApiOperation({
     summary:
-      'Vườn thẩm định từng cây (ảnh bắt buộc, re-assess được trước complete)',
+      'Vườn thẩm định từng cây: ACCEPT | ACCEPT_HIGH_RISK | REJECT (ảnh bắt buộc, re-assess được trước complete)',
+  })
+  @ApiResponse({
+    status: 400,
+    description:
+      'HIGH_RISK_FLAG_MISMATCH | decision không hợp lệ (ADJUST đã bỏ) | thiếu ảnh',
+  })
+  @ApiResponse({
+    status: 409,
+    description:
+      'INVALID_STATE_TRANSITION | ORDER_DEADLINE_PASSED (quá giờ hẹn 24 giờ — đơn chờ hệ thống tự huỷ vì vườn không tới)',
   })
   assessPlant(
     @CurrentUser() user: CurrentUserData,
@@ -142,33 +250,339 @@ export class OrdersController {
   @Post(':orderId/handover/complete')
   @HttpCode(200)
   @ApiOperation({
-    summary: 'Vườn chốt thẩm định (→ HANDOVER_AWAITING_CONFIRM, hẹn khách 48h)',
+    summary:
+      'Vườn chốt thẩm định (→ HANDOVER_AWAITING_CONFIRM): giá công = giá gói × số cây nhận, trả kèm mức đền từng cây và tổng tiền bảo đảm',
+  })
+  @ApiResponse({
+    status: 400,
+    description:
+      'UNASSESSED_PLANTS | ALL_PLANTS_REJECTED | body có field lạ (proposedFinalTotal đã bỏ)',
+  })
+  @ApiResponse({
+    status: 409,
+    description:
+      'INVALID_STATE_TRANSITION | ORDER_DEADLINE_PASSED (quá giờ hẹn 24 giờ — đơn chờ hệ thống tự huỷ vì vườn không tới)',
   })
   completeHandover(
     @CurrentUser() user: CurrentUserData,
     @Param('orderId', ParseUUIDPipe) orderId: string,
-    @Body() dto: CompleteHandoverDto,
+    // Body không còn field nào; giữ DTO rỗng để field lạ (proposedFinalTotal cũ) bị 400.
+    @Body() _dto: CompleteHandoverDto,
   ) {
-    return this.handoverService.completeHandover(user.accountId, orderId, dto);
+    return this.handoverService.completeHandover(user.accountId, orderId);
   }
 
   @Roles('CUSTOMER')
   @Post(':orderId/handover/confirm')
   @HttpCode(200)
   @ApiOperation({
-    summary: 'Khách xác nhận bàn giao (→ IN_CARE) — khóa giá chính thức',
+    summary:
+      'Khách đồng ý biên bản nhận cây (có thể kèm ý kiến phản đối + ảnh) → phiên chờ vườn nộp tiền bảo đảm trong 2 giờ; đơn chỉ sang IN_CARE khi tiền bảo đảm về',
+  })
+  @ApiResponse({ status: 404, description: 'ORDER_NOT_FOUND' })
+  @ApiResponse({
+    status: 409,
+    description: 'INVALID_STATE_TRANSITION (sai chặng hoặc bấm lần 2)',
   })
   confirmHandover(
     @CurrentUser() user: CurrentUserData,
     @Param('orderId', ParseUUIDPipe) orderId: string,
+    @Body() dto: ConfirmHandoverDto,
     @Ip() ip: string,
   ) {
-    return this.handoverService.confirmHandover(user.accountId, orderId, ip);
+    return this.handoverService.confirmHandover(
+      user.accountId,
+      orderId,
+      dto,
+      ip,
+    );
+  }
+
+  @Roles('CUSTOMER')
+  @Post(':orderId/handover/decline')
+  @HttpCode(200)
+  @ApiOperation({
+    summary:
+      'Khách không giao cây sau khi xem biên bản (→ CANCELLED): hoàn giá gói + 6%, vườn giữ phí lấy cây',
+  })
+  @ApiResponse({ status: 404, description: 'ORDER_NOT_FOUND' })
+  @ApiResponse({
+    status: 409,
+    description:
+      'INVALID_STATE_TRANSITION (sai chặng, hoặc khách đã đồng ý biên bản và vườn đang chờ nộp tiền bảo đảm)',
+  })
+  @ApiResponse({ status: 500, description: 'ESCROW_BALANCE_INSUFFICIENT' })
+  declineHandover(
+    @CurrentUser() user: CurrentUserData,
+    @Param('orderId', ParseUUIDPipe) orderId: string,
+    @Body() dto: DeclineHandoverDto,
+  ) {
+    return this.handoverService.declineHandover(user.accountId, orderId, dto);
+  }
+
+  @Roles('PROVIDER')
+  @Post(':orderId/handover/cancel')
+  @HttpCode(200)
+  @ApiOperation({
+    summary:
+      'Vườn huỷ vì không nộp tiền bảo đảm (→ CANCELLED): hoàn khách 100% kể cả phí lấy cây',
+  })
+  @ApiResponse({ status: 403, description: 'PROFILE_NOT_APPROVED' })
+  @ApiResponse({ status: 404, description: 'ORDER_NOT_FOUND' })
+  @ApiResponse({
+    status: 409,
+    description:
+      'SECURITY_DEPOSIT_NOT_PENDING (khách chưa đồng ý biên bản, khoản đã nộp hoặc đã huỷ) | CUSTOMER_ABSENT_TOO_EARLY | ORDER_DEADLINE_PASSED (báo khách vắng sau giờ hẹn 24 giờ)',
+  })
+  @ApiResponse({ status: 500, description: 'ESCROW_BALANCE_INSUFFICIENT' })
+  cancelHandover(
+    @CurrentUser() user: CurrentUserData,
+    @Param('orderId', ParseUUIDPipe) orderId: string,
+    @Body() dto: CancelHandoverDto,
+  ) {
+    return this.handoverService.cancelHandover(user.accountId, orderId, dto);
+  }
+
+  // ---- Trả cây (IN_CARE → COMPLETED) ----
+
+  @Roles('PROVIDER')
+  @Post(':orderId/return/start')
+  @HttpCode(200)
+  @ApiOperation({
+    summary:
+      'Vườn bắt đầu trả cây khi đã hết hạn chăm (IN_CARE → RETURN_IN_PROGRESS)',
+  })
+  @ApiResponse({
+    status: 409,
+    description:
+      'CARE_NOT_DUE (đơn thường chưa tới hạn chăm; đơn lấy sớm / đã chọn lại giờ giao thì không chặn) | INVALID_STATE_TRANSITION | ADDON_OPEN (đơn thường còn add-on khách đã trả tiền mà vườn chưa báo xong hoặc trả lại; đơn lấy sớm thì tự hoàn) | ADDON_AWAITING_PAYMENT (còn add-on khách đã đồng ý, đang trong 24 giờ trả tiền) | AWAITING_REDELIVERY_TIME (khách vắng 1 lần, chưa chọn lại giờ giao) | AWAITING_ADMIN_REVIEW (khách vắng 2 lần, chờ Admin xét "khách bỏ cây")',
+  })
+  @ApiResponse({ status: 403, description: 'PROFILE_NOT_APPROVED' })
+  @ApiResponse({ status: 404, description: 'ORDER_NOT_FOUND' })
+  startReturn(
+    @CurrentUser() user: CurrentUserData,
+    @Param('orderId', ParseUUIDPipe) orderId: string,
+  ) {
+    return this.handoverService.startReturn(user.accountId, orderId);
+  }
+
+  @Roles('PROVIDER')
+  @Post(':orderId/return/plants/:plantId/assess')
+  @ApiOperation({
+    summary: 'Vườn ghi tình trạng từng cây lúc trả (ảnh bắt buộc)',
+  })
+  @ApiResponse({ status: 400, description: 'PLANT_NOT_IN_CARE' })
+  @ApiResponse({
+    status: 404,
+    description: 'ORDER_NOT_FOUND | PLANT_NOT_FOUND',
+  })
+  @ApiResponse({ status: 409, description: 'INVALID_STATE_TRANSITION' })
+  assessReturnPlant(
+    @CurrentUser() user: CurrentUserData,
+    @Param('orderId', ParseUUIDPipe) orderId: string,
+    @Param('plantId', ParseUUIDPipe) plantId: string,
+    @Body() dto: AssessReturnPlantDto,
+  ) {
+    return this.handoverService.assessReturnPlant(
+      user.accountId,
+      orderId,
+      plantId,
+      dto,
+    );
+  }
+
+  @Roles('PROVIDER')
+  @Post(':orderId/return/complete')
+  @HttpCode(200)
+  @ApiOperation({
+    summary: 'Vườn chốt trả cây (→ RETURN_AWAITING_CONFIRM, hẹn khách 48h)',
+  })
+  @ApiResponse({ status: 400, description: 'UNASSESSED_PLANTS' })
+  @ApiResponse({ status: 409, description: 'INVALID_STATE_TRANSITION' })
+  completeReturn(
+    @CurrentUser() user: CurrentUserData,
+    @Param('orderId', ParseUUIDPipe) orderId: string,
+  ) {
+    return this.handoverService.completeReturn(user.accountId, orderId);
+  }
+
+  @Roles('PROVIDER')
+  @Post(':orderId/return/cancel')
+  @HttpCode(200)
+  @ApiOperation({
+    summary:
+      'Vườn huỷ phiên trả (RETURN_IN_PROGRESS → IN_CARE): lý do khác, hoặc khách vắng (reasonCode CUSTOMER_ABSENT, kèm 1–5 ảnh có GPS)',
+  })
+  @ApiResponse({
+    status: 400,
+    description:
+      'ABSENCE_PHOTO_REQUIRED (khách vắng mà không có ảnh) | ABSENCE_GPS_TOO_FAR (không ảnh nào cách địa chỉ ≤ 500 m) | reason thiếu, reasonCode / ảnh sai, quá 5 ảnh',
+  })
+  @ApiResponse({ status: 404, description: 'ORDER_NOT_FOUND' })
+  @ApiResponse({
+    status: 409,
+    description:
+      'INVALID_STATE_TRANSITION | CUSTOMER_ABSENT_OUTSIDE_WINDOW (vắng lần 2 chỉ báo được từ giờ giao lại khách chọn trở đi; chưa chọn giờ → cũng lỗi này) | ABSENCE_LIMIT_REACHED (đã vắng 2 lần)',
+  })
+  cancelReturn(
+    @CurrentUser() user: CurrentUserData,
+    @Param('orderId', ParseUUIDPipe) orderId: string,
+    @Body() dto: CancelReturnDto,
+  ) {
+    return this.handoverService.cancelReturn(user.accountId, orderId, dto);
+  }
+
+  // ---- Lấy cây về sớm / khách vắng lúc trả / khách bỏ cây ----
+
+  @Roles('CUSTOMER')
+  @Post(':orderId/early-return')
+  @HttpCode(200)
+  @ApiOperation({
+    summary:
+      'Khách lấy cây về sớm: chốt số ngày đã dùng, vườn có 24 giờ để trả; add-on đã trả tiền phải chọn giữ hoặc huỷ (huỷ → hoàn ngay)',
+  })
+  @ApiResponse({
+    status: 400,
+    description:
+      'ADDON_DECISION_REQUIRED (thiếu quyết định cho add-on đã trả tiền mà vườn chưa làm xong) | addonDecisions sai dạng, quá 20 phần tử',
+  })
+  @ApiResponse({ status: 404, description: 'ORDER_NOT_FOUND' })
+  @ApiResponse({
+    status: 409,
+    description:
+      'INVALID_STATE_TRANSITION (đơn không đang chăm) | EARLY_RETURN_ALREADY_REQUESTED | CARE_ALREADY_DUE (đã tới hạn chăm, chờ vườn trả như thường) | RETURN_ABSENCE_PENDING (vườn đã báo khách vắng, chọn lại giờ giao)',
+  })
+  requestEarlyReturn(
+    @CurrentUser() user: CurrentUserData,
+    @Param('orderId', ParseUUIDPipe) orderId: string,
+    @Body() dto: RequestEarlyReturnDto,
+  ) {
+    return this.earlyReturn.request(user.accountId, orderId, dto);
+  }
+
+  @Roles('CUSTOMER')
+  @Post(':orderId/return/reschedule')
+  @HttpCode(200)
+  @ApiOperation({
+    summary:
+      'Khách chọn giờ giao lại sau khi vườn báo vắng (1 lần, trong 48 giờ; giờ chọn trong [lúc chọn + 3 giờ, lúc báo vắng + 48 giờ])',
+  })
+  @ApiResponse({
+    status: 400,
+    description:
+      'REDELIVERY_TOO_SOON (sớm hơn lúc chọn + 3 giờ) | REDELIVERY_TOO_LATE (muộn hơn lúc báo vắng + 48 giờ) | redeliveryAt sai định dạng hoặc thiếu múi giờ',
+  })
+  @ApiResponse({ status: 404, description: 'ORDER_NOT_FOUND' })
+  @ApiResponse({
+    status: 409,
+    description:
+      'RESCHEDULE_NOT_AVAILABLE (đơn không đang chăm hoặc chưa có lần vắng nào) | RESCHEDULE_ALREADY_USED (đã chọn 1 lần, hoặc đã vắng 2 lần) | RESCHEDULE_WINDOW_CLOSED (quá 48 giờ kể từ lúc báo vắng)',
+  })
+  rescheduleReturn(
+    @CurrentUser() user: CurrentUserData,
+    @Param('orderId', ParseUUIDPipe) orderId: string,
+    @Body() dto: RescheduleReturnDto,
+  ) {
+    return this.earlyReturn.reschedule(user.accountId, orderId, dto);
+  }
+
+  @Roles('PROVIDER')
+  @Post(':orderId/plants-collected')
+  @HttpCode(200)
+  @ApiOperation({
+    summary: 'Vườn ghi "khách đã tới lấy cây" cho đơn Admin chốt bỏ cây',
+  })
+  @ApiResponse({ status: 404, description: 'ORDER_NOT_FOUND' })
+  @ApiResponse({
+    status: 409,
+    description: 'NOT_ABANDONED | ALREADY_COLLECTED',
+  })
+  markPlantsCollected(
+    @CurrentUser() user: CurrentUserData,
+    @Param('orderId', ParseUUIDPipe) orderId: string,
+  ) {
+    return this.orderAbandon.markPlantsCollected(user.accountId, orderId);
+  }
+
+  @Roles('CUSTOMER')
+  @Post(':orderId/return/confirm')
+  @HttpCode(200)
+  @ApiOperation({
+    summary:
+      'Khách xác nhận đã nhận lại cây (RETURN_AWAITING_CONFIRM → COMPLETED), chia tiền + tạo lệnh chi cho vườn; settlement trả về chỉ gồm phần của khách',
+  })
+  @ApiResponse({ status: 404, description: 'ORDER_NOT_FOUND' })
+  @ApiResponse({ status: 409, description: 'INVALID_STATE_TRANSITION' })
+  @ApiResponse({ status: 500, description: 'ESCROW_BALANCE_INSUFFICIENT' })
+  confirmReturn(
+    @CurrentUser() user: CurrentUserData,
+    @Param('orderId', ParseUUIDPipe) orderId: string,
+  ) {
+    return this.handoverService.confirmReturn(user.accountId, orderId);
+  }
+
+  @Roles('CUSTOMER', 'PROVIDER')
+  @Get(':orderId/agreement/contract')
+  @ApiOperation({
+    summary:
+      'Xem hợp đồng điện tử đầy đủ (điều khoản, cây, bồi thường 120%, chữ ký)',
+  })
+  getContract(
+    @CurrentUser() user: CurrentUserData,
+    @Param('orderId', ParseUUIDPipe) orderId: string,
+  ) {
+    return this.ordersService.getContractDetail(
+      user.accountId,
+      user.role,
+      orderId,
+    );
+  }
+
+  // PHẢI đứng trước @Get(':orderId') — không thì 'pickup-fee-quote' bị hiểu là orderId (400 UUID).
+  @Roles('CUSTOMER')
+  @Get('pickup-fee-quote')
+  // Mỗi lần gọi = 1 request Google tính tiền → giới hạn chặt hơn mức chung 100/phút.
+  @Throttle({ default: { limit: 20, ttl: RATE_LIMIT_WINDOW_MS } })
+  @ApiOperation({
+    summary: 'Xem trước phí lấy cây (đo km đường bộ, tính 1 lần cho cả đơn)',
+    description:
+      'Chỉ để hiển thị trước khi đặt đơn, không giữ chỗ. POST /orders đo và tính lại rồi chụp vào đơn.',
+  })
+  @ApiResponse({
+    status: 200,
+    description: '{ distanceKm: number, pickupFee: string (VNĐ) }',
+  })
+  @ApiResponse({ status: 400, description: 'Query sai (UUID, toạ độ)' })
+  @ApiResponse({ status: 404, description: 'SERVICE_PACKAGE_NOT_FOUND' })
+  @ApiResponse({
+    status: 422,
+    description:
+      'PICKUP_ROUTE_NOT_FOUND | PICKUP_TOO_FAR (km ≥ maxKm của bậc bật cuối)',
+  })
+  @ApiResponse({ status: 429, description: 'Quá 20 lần/phút' })
+  @ApiResponse({
+    status: 503,
+    description:
+      'DISTANCE_SERVICE_UNAVAILABLE | PROVIDER_GPS_MISSING | SHIPPING_RATE_NOT_CONFIGURED (chưa có bậc giá bật)',
+  })
+  quotePickupFee(@Query() query: QueryPickupFeeQuoteDto) {
+    return this.ordersService.quotePickupFee(query);
   }
 
   @Roles('CUSTOMER', 'PROVIDER')
   @Get()
-  @ApiOperation({ summary: 'Danh sách đơn phía mình (khách/vườn tự lọc)' })
+  @ApiOperation({
+    summary:
+      'Danh sách đơn phía mình: tìm, lọc trạng thái, sắp xếp, phân trang',
+    description:
+      'q tìm không dấu trong mã đơn, tên khách, tên gói, tên cây. sort: newest (mặc định) | oldest | pickupSoon. ' +
+      'statusCounts đếm theo q, KHÔNG theo status (để hiện số trên các tab). Vườn không thấy đơn DRAFT.',
+  })
+  @ApiResponse({
+    status: 200,
+    description:
+      '{ data: [{ ...đơn, customer, provider, servicePackageName, customerName, gardenName, plantNames, handoverStatus, deadlines, isOverdue }], total, page, limit, statusCounts: { PENDING_PROVIDER: 3, ... } }. isOverdue = đơn đã qua hạn mà hệ thống (1 phút/lần) chưa kịp xử → hiện "Đã hết hạn – đang xử lý", khoá nút.',
+  })
   listOrders(
     @CurrentUser() user: CurrentUserData,
     @Query() query: QueryOrderDto,
@@ -178,7 +592,13 @@ export class OrdersController {
 
   @Roles('CUSTOMER', 'PROVIDER')
   @Get(':orderId')
-  @ApiOperation({ summary: 'Chi tiết đơn kèm cây + ảnh + negotiation' })
+  @ApiOperation({
+    summary: 'Chi tiết đơn kèm cây + ảnh + negotiation',
+    description:
+      'Khách gọi thì có thêm customerDisbursements (ngang hàng settlement): các lệnh chi trả về khách của đơn ' +
+      '{ id, type, amount, status, eligibleAt, paidAt, receiptUrl }, xếp theo lúc tạo; chưa có → []. Vườn gọi không có khoá này. ' +
+      'isOverdue (cả hai vai): đơn đã qua một trong 8 hạn mà hệ thống chưa kịp xử → hiện "Đã hết hạn – đang xử lý", khoá nút.',
+  })
   getOrderDetail(
     @CurrentUser() user: CurrentUserData,
     @Param('orderId', ParseUUIDPipe) orderId: string,

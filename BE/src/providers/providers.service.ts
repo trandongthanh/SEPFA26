@@ -1,21 +1,58 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { DataSource, Repository } from 'typeorm';
+import { applyBankPatch, hasBankInfo } from '../common/bank-info';
 import { assertGpsPair } from '../common/gps';
+import {
+  PG_UNIQUE_VIOLATION,
+  mapIdentityUniqueViolation,
+  normalizePhone,
+  sha256Hex,
+} from '../common/identity';
+import { NotificationsService } from '../notifications/notifications.service';
 import { ProviderProfile } from './entities/provider-profile.entity';
 import { ServicePackage } from './entities/service-package.entity';
 import { Account } from '../accounts/entities/account.entity';
+import { toAccountSummary } from '../accounts/account.mapper';
 import { CryptoService } from '../crypto/crypto.service';
 import { PasswordService } from '../crypto/password.service';
 import { QueryProviderDto } from './dto/query-provider.dto';
 import { UpsertProfileDto } from './dto/upsert-profile.dto';
 import { VerifyProviderDto } from './dto/verify-provider.dto';
 import { UpsertPackageDto } from './dto/upsert-package.dto';
+import {
+  REJECTION_REASON_MAX,
+  REJECTION_REASON_MIN,
+  VerifyPackageDto,
+} from './dto/verify-package.dto';
+
+// Đủ bộ định danh hợp lệ để admin duyệt + vườn nhận đơn: Họ tên, SĐT, Địa chỉ thường trú, Ngày sinh, Quê quán
+// (KHÔNG thu giữ số CCCD hay ảnh CCCD/chân dung).
+function hasCompleteIdentity(profile: ProviderProfile): boolean {
+  return Boolean(
+    profile.account?.fullName &&
+      profile.account?.phone &&
+      profile.address &&
+      profile.dateOfBirth &&
+      profile.placeOfOrigin,
+  );
+}
+
+// 23505 trên UNIQUE(account_id): 2 PUT TẠO hồ sơ cùng account chạy song song.
+function isAccountIdConflict(err: unknown): boolean {
+  const pg = err as { code?: string; detail?: string };
+  return (
+    pg.code === PG_UNIQUE_VIOLATION &&
+    Boolean(pg.detail?.includes('account_id'))
+  );
+}
 
 @Injectable()
 export class ProvidersService {
@@ -28,10 +65,13 @@ export class ProvidersService {
     private readonly accountRepo: Repository<Account>,
     private readonly crypto: CryptoService,
     private readonly passwords: PasswordService,
+    private readonly dataSource: DataSource,
+    @Optional() private readonly notifications?: NotificationsService,
   ) {}
 
-  // Lấy hồ sơ của provider đang đăng nhập (GET /providers/me)
-  async getMyProfile(accountId: string): Promise<any> {
+  // Lấy hồ sơ của provider đang đăng nhập (GET /providers/me) — chủ hồ sơ thấy đủ field của mình
+  // (SĐT đã giải mã); không bao giờ thấy hash/ciphertext/passwordHash.
+  async getMyProfile(accountId: string) {
     const profile = await this.profileRepo.findOne({
       where: { accountId },
       relations: { account: true },
@@ -41,100 +81,202 @@ export class ProvidersService {
       throw new NotFoundException('PROVIDER_PROFILE_NOT_FOUND');
     }
 
+    return this.toProfileView(profile);
+  }
+
+  // Upsert hồ sơ provider: chưa có → tạo (PENDING); có rồi → cập nhật. Trả cùng dạng GET /me.
+  // Đổi field nhạy cảm (license/type/GPKD/ngày sinh/quê quán) khi đang APPROVED → tự về PENDING.
+  // address/gps/SĐT KHÔNG nhạy cảm (thông tin vận hành/liên lạc — đổi không cần duyệt lại).
+  async upsertProfile(accountId: string, dto: UpsertProfileDto) {
+    assertGpsPair(dto.gpsLat, dto.gpsLng);
+
+    try {
+      await this.writeProfile(accountId, dto);
+    } catch (err) {
+      if (!isAccountIdConflict(err)) {
+        throw mapIdentityUniqueViolation(err);
+      }
+      // UNIQUE(account_id): PUT song song vừa tạo xong hồ sơ → chạy lại 1 lần như cập nhật.
+      try {
+        await this.writeProfile(accountId, dto);
+      } catch (retryErr) {
+        throw mapIdentityUniqueViolation(retryErr);
+      }
+    }
+
+    return this.getMyProfile(accountId);
+  }
+
+  // Hồ sơ + SĐT/Họ tên (bảng accounts) ghi trong 1 transaction: lỗi 1 bên thì không bên nào đổi.
+  private async writeProfile(
+    accountId: string,
+    dto: UpsertProfileDto,
+  ): Promise<void> {
+    let pendingProfile: { id: string; displayName: string } | null = null;
+    await this.dataSource.transaction(async (manager) => {
+      const existing = await manager.findOne(ProviderProfile, {
+        where: { accountId },
+      });
+
+      // Lần PUT đầu của account PROVIDER mới (đăng ký chỉ tạo ACCOUNT) → tạo hồ sơ PENDING.
+      // providerType + displayName là 2 cột NOT NULL nên bắt buộc ở lần này.
+      if (!existing && (!dto.providerType || !dto.displayName)) {
+        throw new BadRequestException('PROVIDER_PROFILE_FIELDS_REQUIRED');
+      }
+
+      let phone: { encrypted: string; hash: string } | undefined;
+      if (dto.phone !== undefined) {
+        const normalized = normalizePhone(dto.phone);
+        const phoneHash = sha256Hex(normalized);
+        const duplicate = await manager.findOne(Account, {
+          where: { phoneHash },
+        });
+        if (duplicate && duplicate.id !== accountId) {
+          throw new ConflictException('PHONE_EXISTS');
+        }
+        phone = { encrypted: this.crypto.encrypt(normalized), hash: phoneHash };
+      }
+
+      const profile =
+        existing ??
+        manager.create(ProviderProfile, {
+          accountId,
+          verificationStatus: 'PENDING',
+        });
+
+      let movedToPending = !existing;
+      if (existing) {
+        // C1: MERGE — so field nhạy cảm dựa trên GIÁ TRỊ MỚI SẼ CÓ (đã merge) so với giá trị cũ.
+        const nextProviderType = dto.providerType ?? existing.providerType;
+        const nextLicenseInfo =
+          dto.licenseInfo !== undefined
+            ? dto.licenseInfo
+            : existing.licenseInfo;
+        const sensitiveChanged =
+          existing.licenseInfo !== nextLicenseInfo ||
+          existing.providerType !== nextProviderType ||
+          (dto.businessLicenseUrl !== undefined &&
+            existing.businessLicenseUrl !== dto.businessLicenseUrl) ||
+          (dto.dateOfBirth !== undefined &&
+            existing.dateOfBirth !== dto.dateOfBirth) ||
+          (dto.placeOfOrigin !== undefined &&
+            existing.placeOfOrigin !== dto.placeOfOrigin);
+
+        if (existing.verificationStatus === 'REJECTED') {
+          // Vườn bị từ chối nộp lại hồ sơ → quay lại hàng chờ PENDING và xoá ghi chú từ chối cũ
+          // để admin thấy ở tab "Chờ duyệt" và không dính note cũ khi duyệt lại.
+          existing.verificationStatus = 'PENDING';
+          existing.verificationNote = null;
+          movedToPending = true;
+        } else if (
+          sensitiveChanged &&
+          existing.verificationStatus === 'APPROVED'
+        ) {
+          existing.verificationStatus = 'PENDING';
+          movedToPending = true;
+        }
+      }
+
+      this.applyProfileFields(profile, dto);
+      const savedProfile = await manager.save(profile);
+      if (movedToPending) {
+        pendingProfile = {
+          id: savedProfile.id,
+          displayName: savedProfile.displayName,
+        };
+      }
+
+      // SĐT KHÔNG thuộc bộ KYC → không đụng verificationStatus (cố ý — đừng thêm luật về PENDING).
+      const accountPatch: Partial<Account> = {};
+      if (dto.fullName !== undefined && dto.fullName.trim()) {
+        accountPatch.fullName = dto.fullName.trim();
+      }
+      if (phone) {
+        accountPatch.phone = phone.encrypted;
+        accountPatch.phoneHash = phone.hash;
+      }
+      if (Object.keys(accountPatch).length > 0) {
+        await manager.update(Account, { id: accountId }, accountPatch);
+      }
+    });
+
+    if (pendingProfile) {
+      const target = pendingProfile as { id: string; displayName: string };
+      await this.notifications?.notifyAdminsSafe({
+        type: 'PROFILE_SUBMITTED_FOR_REVIEW',
+        title: 'Có hồ sơ nhà vườn chờ duyệt',
+        body: `Nhà vườn "${target.displayName}" vừa nộp/cập nhật hồ sơ chờ duyệt.`,
+        refEntity: 'PROVIDER_PROFILE',
+        refId: target.id,
+        metadata: { providerId: target.id, accountId },
+      });
+    }
+  }
+
+  // Dạng trả ra cho chủ hồ sơ + admin: SĐT giải mã ở cấp ngoài,
+  // account qua toAccountSummary (không spread entity → không lộ passwordHash/phoneHash).
+  private toProfileView(profile: ProviderProfile, forAdmin = false) {
+    const { account, cancelledOrderCount, lateReturnCount, ...rest } = profile;
+    const summary = account ? toAccountSummary(account, this.crypto) : null;
     return {
-      ...profile,
-      account: profile.account
-        ? {
-            ...profile.account,
-            phone: profile.account.phone
-              ? this.crypto.decrypt(profile.account.phone)
-              : null,
-          }
-        : null,
+      ...rest,
+      ...(forAdmin ? { cancelledOrderCount, lateReturnCount } : {}),
+      account: summary,
+      phone: summary?.phone ?? null,
     };
   }
 
-  // Upsert hồ sơ provider: chưa có → tạo (PENDING); có rồi → cập nhật.
-  // Đổi field nhạy cảm (license/type) khi đang APPROVED → tự về PENDING (duyệt lại).
-  // address/gps KHÔNG nhạy cảm (thông tin vận hành — dời vườn không cần duyệt lại).
-  async upsertProfile(
-    accountId: string,
+  // MERGE: chỉ gán field client gửi (!== undefined) — dùng chung cho tạo mới và cập nhật.
+  private applyProfileFields(
+    profile: ProviderProfile,
     dto: UpsertProfileDto,
-  ): Promise<ProviderProfile> {
-    assertGpsPair(dto.gpsLat, dto.gpsLng);
-
-    const existing = await this.profileRepo.findOne({ where: { accountId } });
-
-    if (!existing) {
-      throw new NotFoundException('PROVIDER_PROFILE_NOT_FOUND');
-    }
-
-    // C1: MERGE — chỉ cập nhật field client thực sự gửi (!== undefined);
-    // field không gửi giữ nguyên giá trị cũ (không còn full-replace nuốt dữ liệu).
-    // So field nhạy cảm dựa trên GIÁ TRỊ MỚI SẼ CÓ (đã merge) so với giá trị cũ.
-    const nextProviderType = dto.providerType ?? existing.providerType;
-    const nextLicenseInfo =
-      dto.licenseInfo !== undefined ? dto.licenseInfo : existing.licenseInfo;
-    const sensitiveChanged =
-      existing.licenseInfo !== nextLicenseInfo ||
-      existing.providerType !== nextProviderType ||
-      (dto.cccdFrontUrl !== undefined &&
-        existing.cccdFrontUrl !== dto.cccdFrontUrl) ||
-      (dto.cccdBackUrl !== undefined &&
-        existing.cccdBackUrl !== dto.cccdBackUrl) ||
-      (dto.businessLicenseUrl !== undefined &&
-        existing.businessLicenseUrl !== dto.businessLicenseUrl);
-
-    existing.providerType = nextProviderType;
-    if (dto.displayName !== undefined) existing.displayName = dto.displayName;
-    if (dto.bio !== undefined) existing.bio = dto.bio;
-    existing.licenseInfo = nextLicenseInfo;
-    if (dto.portfolioUrl !== undefined)
-      existing.portfolioUrl = dto.portfolioUrl;
-    if (dto.selfieUrl !== undefined) existing.selfieUrl = dto.selfieUrl;
-    if (dto.cccdFrontUrl !== undefined)
-      existing.cccdFrontUrl = dto.cccdFrontUrl;
-    if (dto.cccdBackUrl !== undefined) existing.cccdBackUrl = dto.cccdBackUrl;
+  ): void {
+    if (dto.providerType !== undefined) profile.providerType = dto.providerType;
+    if (dto.displayName !== undefined) profile.displayName = dto.displayName;
+    if (dto.dateOfBirth !== undefined) profile.dateOfBirth = dto.dateOfBirth || null;
+    if (dto.placeOfOrigin !== undefined) profile.placeOfOrigin = dto.placeOfOrigin || null;
+    if (dto.bio !== undefined) profile.bio = dto.bio;
+    if (dto.licenseInfo !== undefined) profile.licenseInfo = dto.licenseInfo;
+    if (dto.portfolioUrl !== undefined) profile.portfolioUrl = dto.portfolioUrl;
     if (dto.businessLicenseUrl !== undefined)
-      existing.businessLicenseUrl = dto.businessLicenseUrl;
-    if (dto.address !== undefined) existing.address = dto.address;
-    if (dto.gpsLat !== undefined) existing.gpsLat = String(dto.gpsLat);
-    if (dto.gpsLng !== undefined) existing.gpsLng = String(dto.gpsLng);
-    if (dto.experience !== undefined) existing.experience = dto.experience;
-    if (dto.specialties !== undefined) existing.specialties = dto.specialties;
-    if (dto.serviceAreas !== undefined)
-      existing.serviceAreas = dto.serviceAreas;
-    if (dto.certificates !== undefined)
-      existing.certificates = dto.certificates;
-    if (dto.bankName !== undefined) existing.bankName = dto.bankName;
-    if (dto.bankAccount !== undefined) existing.bankAccount = dto.bankAccount;
-    if (dto.bankHolder !== undefined) existing.bankHolder = dto.bankHolder;
-
-    if (sensitiveChanged && existing.verificationStatus === 'APPROVED') {
-      existing.verificationStatus = 'PENDING';
-    }
-
-    return this.profileRepo.save(existing);
+      profile.businessLicenseUrl = dto.businessLicenseUrl;
+    if (dto.address !== undefined) profile.address = dto.address;
+    if (dto.gpsLat !== undefined) profile.gpsLat = String(dto.gpsLat);
+    if (dto.gpsLng !== undefined) profile.gpsLng = String(dto.gpsLng);
+    if (dto.experience !== undefined) profile.experience = dto.experience;
+    if (dto.specialties !== undefined) profile.specialties = dto.specialties;
+    if (dto.serviceAreas !== undefined) profile.serviceAreas = dto.serviceAreas;
+    if (dto.certificates !== undefined) profile.certificates = dto.certificates;
+    // Tài khoản nhận tiền công: cho sửa (gửi đủ bộ 3), cấm xoá — chốt 21/11.
+    applyBankPatch(profile, dto);
   }
 
-  async getById(providerId: string): Promise<any> {
+  // Public (GET /providers/:id, khách vãng lai gọi được): CHỈ field giới thiệu vườn.
+  // Không trả account (email, SĐT), ngân hàng, giấy tờ CCCD/selfie/GPKD, licenseInfo,
+  // verificationNote — cùng nguyên tắc với browse (C5).
+  async getById(providerId: string) {
     const profile = await this.profileRepo.findOne({
       where: { id: providerId },
-      relations: { account: true },
     });
     if (!profile) {
       throw new NotFoundException('PROVIDER_NOT_FOUND');
     }
     return {
-      ...profile,
-      account: profile.account
-        ? {
-            ...profile.account,
-            phone: profile.account.phone
-              ? this.crypto.decrypt(profile.account.phone)
-              : null,
-          }
-        : null,
+      id: profile.id,
+      displayName: profile.displayName,
+      providerType: profile.providerType,
+      bio: profile.bio,
+      portfolioUrl: profile.portfolioUrl,
+      address: profile.address,
+      gpsLat: profile.gpsLat,
+      gpsLng: profile.gpsLng,
+      ratingAvg: profile.ratingAvg,
+      experience: profile.experience,
+      specialties: profile.specialties,
+      serviceAreas: profile.serviceAreas,
+      certificates: profile.certificates,
+      verificationStatus: profile.verificationStatus,
+      createdAt: profile.createdAt,
     };
   }
 
@@ -209,25 +351,12 @@ export class ProvidersService {
       order: { createdAt: 'DESC' },
     });
     return profiles.map((p) => ({
-      ...p,
-      canVerify: Boolean(
+      ...this.toProfileView(p, true),
+      // Nút "Duyệt" chỉ bật khi đủ bộ định danh + tài khoản ngân hàng — khớp điều kiện chặn ở verifyProvider.
+      canVerify:
         p.verificationStatus === 'PENDING' &&
-        p.cccdFrontUrl &&
-        p.cccdBackUrl &&
-        p.selfieUrl,
-      ),
-      account: p.account
-        ? {
-            id: p.account.id,
-            email: p.account.email,
-            fullName: p.account.fullName,
-            role: p.account.role,
-            status: p.account.status,
-            phone: p.account.phone
-              ? this.crypto.decrypt(p.account.phone)
-              : null,
-          }
-        : null,
+        hasCompleteIdentity(p) &&
+        hasBankInfo(p),
     }));
   }
 
@@ -242,30 +371,13 @@ export class ProvidersService {
       order: { createdAt: 'DESC' },
     });
     return {
-      provider: {
-        ...profile,
-        account: profile.account
-          ? {
-              id: profile.account.id,
-              email: profile.account.email,
-              fullName: profile.account.fullName,
-              role: profile.account.role,
-              status: profile.account.status,
-              phone: profile.account.phone
-                ? this.crypto.decrypt(profile.account.phone)
-                : null,
-            }
-          : null,
-      },
+      provider: this.toProfileView(profile, true),
       packages,
     };
   }
 
-  // Admin duyệt hồ sơ: đổi verificationStatus + lưu lý do. Admin toàn quyền.
-  async verifyProvider(
-    providerIdOrEmail: string,
-    dto: VerifyProviderDto,
-  ): Promise<ProviderProfile & { tempPassword?: string }> {
+  // Admin duyệt hồ sơ: đổi verificationStatus + lưu lý do. Trả dạng view (không entity thô).
+  async verifyProvider(providerIdOrEmail: string, dto: VerifyProviderDto) {
     const isUuid =
       /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
         providerIdOrEmail,
@@ -299,11 +411,14 @@ export class ProvidersService {
       throw new NotFoundException('PROVIDER_NOT_FOUND');
     }
 
-    if (
-      dto.decision === 'APPROVED' &&
-      (!profile.cccdFrontUrl || !profile.cccdBackUrl || !profile.selfieUrl)
-    ) {
+    // APPROVED cần đủ SĐT + số CCCD + 3 ảnh — không ngoại lệ cho vườn cũ (vườn tự khai bổ sung
+    // qua PUT /providers/me/profile rồi admin duyệt lại). Giữ mã lỗi cũ để FE admin không phải sửa.
+    if (dto.decision === 'APPROVED' && !hasCompleteIdentity(profile)) {
       throw new BadRequestException('PROVIDER_PROFILE_NOT_SUBMITTED');
+    }
+    // Vườn được duyệt là nhận đơn được → phải có sẵn tài khoản nhận tiền (chốt 21/11).
+    if (dto.decision === 'APPROVED' && !hasBankInfo(profile)) {
+      throw new BadRequestException('PROVIDER_BANK_INFO_REQUIRED');
     }
 
     profile.verificationStatus = dto.decision;
@@ -318,7 +433,27 @@ export class ProvidersService {
       await this.accountRepo.save(profile.account);
     }
 
-    return this.profileRepo.save(profile);
+    const saved = await this.profileRepo.save(profile);
+    await this.notifications?.sendSafe({
+      accountId: profile.accountId,
+      type: 'PROVIDER_VERIFIED',
+      title:
+        dto.decision === 'APPROVED'
+          ? 'Hồ sơ nhà vườn đã được duyệt'
+          : 'Hồ sơ nhà vườn bị từ chối',
+      body:
+        dto.decision === 'APPROVED'
+          ? 'Chúc mừng! Hồ sơ nhà vườn của bạn đã được phê duyệt và sẵn sàng nhận đơn.'
+          : `Hồ sơ nhà vườn bị từ chối${dto.note ? `: ${dto.note}` : '.'}`,
+      refEntity: 'PROVIDER_PROFILE',
+      refId: profile.id,
+      metadata: {
+        providerId: profile.id,
+        decision: dto.decision,
+        note: dto.note ?? null,
+      },
+    });
+    return this.toProfileView(saved);
   }
 
   async resetProviderPassword(
@@ -424,50 +559,14 @@ export class ProvidersService {
     return pkg;
   }
 
+  // B01: gói luôn gắn vào hồ sơ của CHÍNH account trong token (account_id UNIQUE → tối đa 1 hồ sơ).
+  // Trước đây không thấy hồ sơ thì tìm LIKE mờ rồi lấy hồ sơ APPROVED mới nhất của vườn KHÁC
+  // → gói bị tạo dưới tên vườn khác. Không có hồ sơ → 404, chưa duyệt → 403, không tạo gói.
   async createPackage(
-    accountIdOrId: string,
+    accountId: string,
     dto: UpsertPackageDto,
   ): Promise<ServicePackage> {
-    const isUuid =
-      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
-        accountIdOrId || '',
-      );
-    let profile: ProviderProfile | null = null;
-
-    if (isUuid) {
-      profile = await this.profileRepo.findOne({
-        where: [{ accountId: accountIdOrId }, { id: accountIdOrId }],
-      });
-    }
-
-    if (!profile && accountIdOrId) {
-      const kw = accountIdOrId.trim().toLowerCase();
-      profile = await this.profileRepo
-        .createQueryBuilder('p')
-        .leftJoinAndSelect('p.account', 'a')
-        .where('LOWER(a.email) = :kw', { kw })
-        .orWhere('LOWER(a.email) LIKE :kwLike', {
-          kwLike: `%${kw.replace(/-/g, '%')}%`,
-        })
-        .orWhere('LOWER(p.display_name) LIKE :kwLike', {
-          kwLike: `%${kw.replace(/-/g, '%')}%`,
-        })
-        .getOne();
-    }
-
-    if (!profile) {
-      // Fallback: Tìm hồ sơ APPROVED mới nhất trong PostgreSQL DB khi Provider tạo gói từ trang quản lý
-      profile = await this.profileRepo.findOne({
-        where: { verificationStatus: 'APPROVED' },
-        order: { updatedAt: 'DESC' },
-      });
-    }
-
-    if (!profile || profile.verificationStatus !== 'APPROVED') {
-      throw new ForbiddenException(
-        'CHỈ_PROVIDER_ĐÃ_ĐƯỢC_DUYỆT_MỚI_ĐƯỢC_TẠO_GÓI_DỊCH_VỤ',
-      );
-    }
+    const profile = await this.getApprovedProfileOrThrow(accountId);
 
     this.validateDeclaredValueRange(dto);
 
@@ -550,19 +649,84 @@ export class ProvidersService {
     });
   }
 
+  // Admin duyệt/từ chối gói (BR-37): duyệt → gói mở bán; từ chối → bắt buộc lý do.
+  // Quyết định phải tường minh (decision hoặc isActive cũ), không suy ra từ body rỗng.
+  // { decision: APPROVED, isActive: false } = TẠM NGƯNG bán, chỉ hợp lệ với gói đã APPROVED.
   async setPackageActive(
     packageId: string,
-    isActive?: boolean,
-    decision?: 'APPROVED' | 'REJECTED',
-    note?: string,
+    dto: VerifyPackageDto,
   ): Promise<ServicePackage> {
+    const { decision, isActive } = dto;
+    if (!decision && typeof isActive !== 'boolean') {
+      throw new BadRequestException('PACKAGE_DECISION_REQUIRED');
+    }
+    if (decision === 'REJECTED' && isActive === true) {
+      throw new BadRequestException('PACKAGE_DECISION_CONFLICT');
+    }
+    const suspend = decision === 'APPROVED' && isActive === false;
+    const nextDecision = decision ?? (isActive ? 'APPROVED' : 'REJECTED');
+    const note = dto.note?.trim() || null;
+    if (
+      nextDecision === 'REJECTED' &&
+      (!note ||
+        note.length < REJECTION_REASON_MIN ||
+        note.length > REJECTION_REASON_MAX)
+    ) {
+      throw new BadRequestException('REJECTION_REASON_REQUIRED');
+    }
+
     const pkg = await this.packageRepo.findOne({ where: { id: packageId } });
     if (!pkg) throw new NotFoundException('PACKAGE_NOT_FOUND');
-    const nextDecision = decision ?? (isActive ? 'APPROVED' : 'REJECTED');
+    const wasApproved = pkg.approvalStatus === 'APPROVED';
+    // Tạm ngưng phụ thuộc trạng thái hiện tại: gói chưa duyệt thì "duyệt mà không bán" là vô nghĩa.
+    if (suspend && !wasApproved) {
+      throw new BadRequestException('PACKAGE_DECISION_CONFLICT');
+    }
+    // Mở bán lại = duyệt gói đang APPROVED mà đang tắt (khác thông báo duyệt lần đầu).
+    const resume =
+      !suspend && nextDecision === 'APPROVED' && wasApproved && !pkg.isActive;
+    const approved = nextDecision === 'APPROVED';
     pkg.approvalStatus = nextDecision;
-    pkg.rejectionReason = nextDecision === 'REJECTED' ? (note ?? null) : null;
-    pkg.isActive = nextDecision === 'APPROVED' && isActive !== false;
-    return this.packageRepo.save(pkg);
+    pkg.rejectionReason = approved ? null : note;
+    pkg.isActive = approved && !suspend;
+    const saved = await this.packageRepo.save(pkg);
+    const provider = await this.profileRepo.findOne({
+      where: { id: saved.providerId },
+      select: { id: true, accountId: true },
+    });
+    if (provider?.accountId) {
+      let title: string;
+      let body: string;
+      if (suspend) {
+        title = 'Gói dịch vụ bị tạm ngưng';
+        body = `Gói "${saved.name}" đã được Admin tạm ngưng bán.${note ? ` Lý do: ${note}` : ''}`;
+      } else if (resume) {
+        title = 'Gói dịch vụ đã mở bán lại';
+        body = `Gói "${saved.name}" đã được mở bán lại.`;
+      } else if (approved) {
+        title = 'Gói dịch vụ đã được duyệt';
+        body = `Gói dịch vụ "${saved.name}" đã được phê duyệt và đang mở bán.`;
+      } else {
+        title = 'Gói dịch vụ bị từ chối';
+        body = `Gói dịch vụ "${saved.name}" không được duyệt: ${note}`;
+      }
+      await this.notifications?.sendSafe({
+        accountId: provider.accountId,
+        type: 'PACKAGE_VERIFIED',
+        title,
+        body,
+        refEntity: 'SERVICE_PACKAGE',
+        refId: saved.id,
+        metadata: {
+          packageId: saved.id,
+          decision: nextDecision,
+          isActive: saved.isActive,
+          suspended: suspend,
+          note,
+        },
+      });
+    }
+    return saved;
   }
 
   // Public: khách chỉ xem gói đang bán của provider đã được duyệt.
