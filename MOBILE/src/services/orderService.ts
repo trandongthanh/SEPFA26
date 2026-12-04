@@ -140,6 +140,90 @@ export interface OrderItem {
   cancelCode?: string | null;
   cancelReason?: string | null;
   cancelledAt?: string | null;
+  // ---- Chặng trả cây: lấy sớm / khách vắng / bỏ cây (BE PR #94) ----
+  // Cột của đơn (có cả trong danh sách đơn).
+  serviceEndAt?: string | null;
+  returnDueAt?: string | null;
+  customerAbsentCount?: number;
+  absentReportedAt?: string | null;
+  redeliveryAt?: string | null;
+  abandonedAt?: string | null;
+  plantHoldUntil?: string | null;
+  plantsCollectedAt?: string | null;
+  // Chỉ khách, chỉ khi bấm "lấy cây về sớm" được (BE buildEarlyReturnPreview) — null = ẩn nút.
+  earlyReturnPreview?: EarlyReturnPreview | null;
+  // Khách ĐÃ bấm lấy sớm (cả hai bên) — null với đơn thường.
+  earlyReturn?: EarlyReturnView | null;
+  // Hạn trả / khách vắng / chờ Admin — null khi chưa có hạn trả, chưa vắng lần nào, chưa từng trễ.
+  returnSchedule?: ReturnSchedule | null;
+  // Chỉ có sau khi Admin chốt "khách bỏ cây".
+  abandonment?: Abandonment | null;
+}
+
+// Số tiền của việc lấy sớm (BE early-return-view.ts EarlyReturnAmountsView) — chuỗi số đồng.
+export interface EarlyReturnAmounts {
+  usedDays: number;
+  durationDays: number;
+  // Tiền công phần đã chăm (vườn được tính).
+  usedAmount: string;
+  // Tiền công phần chưa chăm — hoàn cho khách.
+  refundAmount: string;
+  // Phí dịch vụ 6% hoàn kèm phần chưa chăm.
+  feeRefund: string;
+  // = refundAmount + feeRefund.
+  customerReceives: string;
+}
+
+export interface EarlyReturnPreview extends EarlyReturnAmounts {
+  // Tiền bảo đảm khai giá trả lại khi đơn xong (không khai giá → "0").
+  declaredDepositReturned: string;
+  // Hạn vườn chốt biên bản trả NẾU bấm ngay bây giờ (bây giờ + 24 giờ).
+  returnDueAt: string;
+  // Add-on khách đã trả mà vườn chưa làm xong — bắt buộc chọn KEEP / CANCEL cho từng cái.
+  paidAddons: { addonId: string; title: string; amount: string }[];
+}
+
+export interface EarlyReturnView extends EarlyReturnAmounts {
+  // Lúc khách bấm (= serviceEndAt).
+  requestedAt: string;
+}
+
+export type EarlyReturnAddonDecision = 'KEEP' | 'CANCEL';
+
+export interface EarlyReturnResult {
+  orderId: string;
+  serviceEndAt: string;
+  returnDueAt: string;
+  earlyReturn: EarlyReturnView | null;
+  refundedAddons: { addonId: string; amount: string }[];
+}
+
+// BE return-schedule-view.ts buildReturnSchedule (vai CUSTOMER).
+export interface ReturnSchedule {
+  // Chỉ có khi đơn còn ở chặng trả (IN_CARE / RETURN_IN_PROGRESS).
+  returnDueAt: string | null;
+  isLate: boolean;
+  lateAt: string | null;
+  absentCount: number;
+  absentReportedAt: string | null;
+  // = báo vắng + 48 giờ.
+  rescheduleDeadline: string | null;
+  // Khách còn chọn giờ giao lại được (vắng đúng 1 lần, chưa chọn, còn ≥ 3 giờ trước hạn).
+  canReschedule: boolean;
+  // Khoảng giờ được chọn — chỉ có khi canReschedule.
+  redeliveryEarliest: string | null;
+  redeliveryLatest: string | null;
+  redeliveryAt: string | null;
+  secondAbsenceWindow: { from: string; to: null } | null;
+  // Đơn đang chờ Admin xét "khách bỏ cây".
+  awaitingAdmin: boolean;
+}
+
+export interface Abandonment {
+  abandonedAt: string;
+  note: string | null;
+  plantHoldUntil: string | null;
+  plantsCollectedAt: string | null;
 }
 
 export interface OrderDeadlines {
@@ -382,6 +466,34 @@ export const orderService = {
    */
   async confirmReturn(orderId: string): Promise<any> {
     const response = await apiClient.post(`/orders/${orderId}/return/confirm`, {});
+    return response.data;
+  },
+
+  /**
+   * Khách lấy cây về sớm (POST /orders/:orderId/early-return) — không rút lại được.
+   * addonDecisions: đúng 1 quyết định cho MỖI add-on trong earlyReturnPreview.paidAddons (thiếu → 400 ADDON_DECISION_REQUIRED).
+   * 409: EARLY_RETURN_ALREADY_REQUESTED | CARE_ALREADY_DUE | RETURN_ABSENCE_PENDING | INVALID_STATE_TRANSITION.
+   */
+  async requestEarlyReturn(
+    orderId: string,
+    addonDecisions: { addonId: string; decision: EarlyReturnAddonDecision }[],
+  ): Promise<EarlyReturnResult> {
+    const response = await apiClient.post<EarlyReturnResult>(`/orders/${orderId}/early-return`, {
+      addonDecisions,
+    });
+    return response.data;
+  },
+
+  /**
+   * Khách chọn giờ giao lại sau khi vườn báo vắng (POST /orders/:orderId/return/reschedule) — chỉ 1 lần.
+   * redeliveryAt: ISO kèm múi giờ, trong [redeliveryEarliest, redeliveryLatest] của returnSchedule.
+   * 400: REDELIVERY_TOO_SOON | REDELIVERY_TOO_LATE. 409: RESCHEDULE_NOT_AVAILABLE | RESCHEDULE_ALREADY_USED | RESCHEDULE_WINDOW_CLOSED.
+   */
+  async rescheduleReturn(
+    orderId: string,
+    redeliveryAt: string,
+  ): Promise<{ orderId: string; redeliveryAt: string; returnDueAt: string }> {
+    const response = await apiClient.post(`/orders/${orderId}/return/reschedule`, { redeliveryAt });
     return response.data;
   },
 

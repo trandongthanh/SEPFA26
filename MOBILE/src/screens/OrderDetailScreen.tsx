@@ -43,6 +43,8 @@ import { calculateRoadDistanceKm } from '../utils/distance';
 import { CustomerCancelSection } from '../components/order/CustomerCancelSection';
 import { PickupScheduleNotice } from '../components/order/PickupScheduleNotice';
 import { CancelledOrderCard } from '../components/order/CancelledOrderCard';
+import { EarlyReturnSection } from '../components/order/EarlyReturnSection';
+import { ReturnAbsenceSection } from '../components/order/ReturnAbsenceSection';
 import { DisputeResultCard } from '../components/order/DisputeResultCard';
 import { SettlementCard, isSettlementShown } from '../components/order/SettlementCard';
 import { PaymentClaimsModal } from '../components/order/PaymentClaimsModal';
@@ -877,6 +879,12 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
 
         {/* Đơn đã huỷ: vì sao, ai huỷ, được hoàn bao nhiêu — tự ẩn với trạng thái khác */}
         <CancelledOrderCard order={order} />
+
+        {/* Bị nhà vườn báo vắng lúc trả cây: chọn giờ giao lại / chờ quản trị viên (BE returnSchedule) */}
+        <ReturnAbsenceSection order={order} onChanged={() => fetchDetail()} />
+
+        {/* Lấy cây về sớm: nút + bảng xem trước khi BE cho phép (earlyReturnPreview), thẻ thông tin sau khi bấm */}
+        <EarlyReturnSection order={order} onChanged={() => fetchDetail()} />
 
         {/* Đơn đã quá hạn xử lý (chờ bộ quét 1 phút ở BE đóng đơn). Đơn đã thanh toán / đang bàn giao thì thẻ
             "Lịch lấy cây" ở trên đã báo "đang huỷ đơn" nên không lặp lại. */}
