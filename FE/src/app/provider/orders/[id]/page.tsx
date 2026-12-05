@@ -43,12 +43,13 @@ import HandoverCancelModal, { canCancelHandover } from '../../components/Handove
 import HandoverAssessModal from '../../components/HandoverAssessModal';
 import OrderDeadline from '../../components/OrderDeadline';
 import CancelledOrderInfo from '../../components/CancelledOrderInfo';
-import ReturnCancelModal from '../../components/ReturnCancelModal';
+import ReturnCancelPanel from '../../components/ReturnCancelPanel';
 import ReturnSchedulePanel, {
   isAddonBlockedByReturn,
   returnStartBlockedReason,
 } from '../../components/ReturnSchedulePanel';
 import EarlyReturnInfo from '../../components/EarlyReturnInfo';
+import ContractDocument from '../../components/ContractDocument';
 import AbandonedOrderInfo from '../../components/AbandonedOrderInfo';
 
 // Khách đã bấm lấy cây về sớm / vườn đã báo khách vắng → BE chặn đề xuất add-on (409 ADDON_BLOCKED_RETURNING).
@@ -84,7 +85,8 @@ export default function ProviderOrderDetailPage() {
   const [order, setOrder] = useState<any | null>(null);
   const [cancelHandoverOpen, setCancelHandoverOpen] = useState(false);
   const [cancelOrderOpen, setCancelOrderOpen] = useState(false);
-  const [cancelReturnOpen, setCancelReturnOpen] = useState(false);
+  // Hộp "Trả cây" có 2 chế độ chuyển tại chỗ (không mở hộp thoại chồng lên): ghi nhận tình trạng / không giao được cây.
+  const [returnView, setReturnView] = useState<'record' | 'cancel'>('record');
   const [loading, setLoading] = useState(true);
   const [actionLoading, setActionLoading] = useState<string | null>(null);
   // Đơn đang mở hộp thẩm định & bàn giao nhận cây (components/HandoverAssessModal).
@@ -582,6 +584,7 @@ export default function ProviderOrderDetailPage() {
       };
     });
     setReturnPlantForms(initialForms);
+    setReturnView('record');
     setReturnModalOpen(true);
   };
 
@@ -970,7 +973,11 @@ export default function ProviderOrderDetailPage() {
                   </Button>
                   <Button
                     icon={<CloseCircleOutlined />}
-                    onClick={() => setCancelReturnOpen(true)}
+                    onClick={() => {
+                      // Mở hộp "Trả cây" ở thẳng chế độ "Không giao được cây" (cùng 1 hộp với phần ghi nhận).
+                      handleOpenReturnModal();
+                      setReturnView('cancel');
+                    }}
                     className="!h-9 !px-4 !rounded-xl !bg-white !border !border-[#FDE68A] !text-[#B45309] hover:!bg-[#FFFBEB] font-semibold text-xs"
                   >
                     Huỷ phiên trả
@@ -1809,14 +1816,6 @@ export default function ProviderOrderDetailPage() {
         />
       </div>
 
-      {/* Modal: Huỷ phiên trả cây — khách vắng nhà (ảnh + GPS) hoặc lý do khác để hẹn lại */}
-      <ReturnCancelModal
-        order={order}
-        open={cancelReturnOpen}
-        onClose={() => setCancelReturnOpen(false)}
-        onCancelled={() => loadData(true)}
-      />
-
       {/* Modal: Trả lại add-on đã thanh toán */}
       <RefundAddonModal
         orderId={order?.id ?? null}
@@ -2173,183 +2172,48 @@ export default function ProviderOrderDetailPage() {
             <p className="mt-3 text-xs text-[#8B86A4]">Đang tải hợp đồng...</p>
           </div>
         ) : contractData ? (
-          (() => {
-            const customerParty =
-              contractData.parties?.customer ||
-              contractData.customerParty ||
-              contractData.termsSnapshot?.parties?.customer ||
-              order?.customer?.account ||
-              {};
-            const providerParty =
-              contractData.parties?.provider ||
-              contractData.providerParty ||
-              contractData.termsSnapshot?.parties?.provider ||
-              profile ||
-              {};
-
-            const isSignedStatus =
-              contractData?.status === 'SIGNED' ||
-              [
-                'AWAITING_PAYMENT',
-                'PAID',
-                'HANDOVER_IN_PROGRESS',
-                'HANDOVER_AWAITING_CONFIRM',
-                'IN_CARE',
-                'RETURN_IN_PROGRESS',
-                'RETURN_AWAITING_CONFIRM',
-                'COMPLETED',
-                'DISPUTED',
-              ].includes(order?.status);
-
-            const customerSig = contractData.signatures?.find(
-              (s: any) => s.role === 'CUSTOMER' || s.signerRole === 'CUSTOMER'
-            );
-            const isCustomerSigned =
-              Boolean(customerSig?.signedAt || customerSig?.signatureHash) || isSignedStatus;
-
-            const providerSig = contractData.signatures?.find(
-              (s: any) => s.role === 'PROVIDER' || s.signerRole === 'PROVIDER'
-            );
-            const isProviderSigned =
-              Boolean(providerSig?.signedAt || providerSig?.signatureHash) || isSignedStatus;
-
-            return (
-              <div
-                ref={contractRead.ref}
-                onScroll={contractRead.onScroll}
-                className="space-y-4 max-h-[70vh] overflow-y-auto pr-1 text-xs text-[#4B4764] leading-relaxed"
-              >
-                <div className="bg-[#FAF8FE] p-4 rounded-2xl border border-[#ECE7FA]">
-                  <h4 className="font-bold text-sm text-[#1E1B2E] text-center uppercase tracking-wider mb-2">
-                    HỢP ĐỒNG DỊCH VỤ CHĂM SÓC HOA LAN ĐIỆN TỬ
-                  </h4>
-                  <p className="text-center text-xs text-[#1E1B2E]">
-                    Số HĐ: <strong className="font-mono">{contractData.agreementNo}</strong>
-                  </p>
-                </div>
-
-                {/* Parties */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div className="p-3.5 rounded-xl bg-white border border-[#ECE7FA] space-y-1">
-                    <span className="font-bold text-[#6027D2] block">BÊN GỬI CHĂM SÓC (BÊN A)</span>
-                    <p>Khách hàng: <strong>{customerParty.fullName || 'Khách hàng'}</strong></p>
-                    <p>SĐT: {customerParty.phone || order?.customer?.account?.phone || '--'}</p>
-                    <p>Ngày sinh: {customerParty.dateOfBirth || '--'}</p>
-                    <p>Quê quán: {customerParty.placeOfOrigin || '--'}</p>
-                    {customerParty.address && <p>Địa chỉ: {customerParty.address}</p>}
-                  </div>
-
-                  <div className="p-3.5 rounded-xl bg-white border border-[#ECE7FA] space-y-1">
-                    <span className="font-bold text-[#6027D2] block">BÊN NHẬN CHĂM SÓC (BÊN B)</span>
-                    <p>Nhà vườn: <strong>{providerParty.fullName || providerParty.displayName || profile?.displayName || 'Nhà vườn'}</strong></p>
-                    <p>SĐT: {providerParty.phone || profile?.phone || '--'}</p>
-                    <p>Ngày sinh: {providerParty.dateOfBirth || '--'}</p>
-                    <p>Quê quán: {providerParty.placeOfOrigin || '--'}</p>
-                    <p>Địa chỉ vườn: {providerParty.address || profile?.address || '--'}</p>
-                  </div>
-                </div>
-
-                {/* Clauses */}
-                <div className="p-4 rounded-xl bg-white border border-[#ECE7FA] space-y-3">
-                  <h5 className="font-bold text-xs uppercase tracking-wider text-[#1E1B2E]">Các điều khoản chính:</h5>
-                  <div className="space-y-2 text-[#4B4764]">
-                    <p><strong>1. Trách nhiệm chăm sóc:</strong> Bên B cam kết thực hiện đúng quy trình chuyên môn, bảo quản chậu lan của Bên A trong điều kiện tiêu chuẩn.</p>
-                    <p><strong>2. Báo cáo định kỳ:</strong> Bên B có nghĩa vụ chụp ảnh và gửi báo cáo tiến độ chăm sóc đúng tần suất đã thỏa thuận trên hệ thống LanCare.</p>
-                    <p><strong>3. Dịch vụ phát sinh:</strong> Bất kỳ dịch vụ nào ngoài gói phải được Bên B đề xuất và Bên A phê duyệt thanh toán thông qua hệ thống trước khi thực hiện.</p>
-                    <p><strong>4. Cam kết bồi thường 100%:</strong> Trong trường hợp chậu lan bị chết, mất hoặc hư hại do lỗi bên chăm sóc, Bên B chịu trách nhiệm bồi thường tối đa 100% giá trị đã khai báo (cây không khai giá: tối đa 2 lần giá gói).</p>
-                  </div>
-                </div>
-
-                {/* Signatures */}
-                <div className="p-4 rounded-xl bg-white border border-[#ECE7FA]">
-                  <h5 className="font-bold text-xs uppercase tracking-wider text-[#1E1B2E] mb-3">Chữ ký điện tử:</h5>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-center">
-                    <div
-                      className={`p-4 rounded-xl border-2 transition-all ${
-                        isCustomerSigned
-                          ? 'bg-[#F0FDF4] border-[#16A34A]/40'
-                          : 'bg-gray-50 border-gray-200'
-                      }`}
-                    >
-                      <span className="text-[11px] font-bold text-[#6027D2] uppercase tracking-wider block">
-                        ĐẠI DIỆN BÊN A (KHÁCH HÀNG)
-                      </span>
-                      <p className="font-bold text-sm text-[#1E1B2E] mt-2 mb-2">
-                        {customerSig?.fullName || customerParty.fullName || 'Khách hàng'}
-                      </p>
-                      {isCustomerSigned ? (
-                        <div className="space-y-1">
-                          <Tag color="green" className="font-extrabold px-3 py-1 text-xs uppercase tracking-wide">
-                            ✓ ĐÃ KÝ ĐIỆN TỬ
-                          </Tag>
-                          <p className="text-[11px] text-gray-500 mt-1">
-                            {customerSig?.signedAt
-                              ? `Ký lúc: ${new Date(customerSig.signedAt).toLocaleString('vi-VN')}`
-                              : 'Đã xác nhận ký trực tuyến'}
-                          </p>
-                        </div>
-                      ) : (
-                        <Tag color="default" className="text-xs italic py-0.5">
-                          Đang chờ Bên A ký điện tử
-                        </Tag>
-                      )}
-                    </div>
-
-                    <div
-                      className={`p-4 rounded-xl border-2 transition-all ${
-                        isProviderSigned
-                          ? 'bg-[#F0FDF4] border-[#16A34A]/40'
-                          : 'bg-gray-50 border-gray-200'
-                      }`}
-                    >
-                      <span className="text-[11px] font-bold text-[#16A34A] uppercase tracking-wider block">
-                        ĐẠI DIỆN BÊN B (NHÀ VƯỜN)
-                      </span>
-                      <p className="font-bold text-sm text-[#1E1B2E] mt-2 mb-2">
-                        {providerSig?.fullName || providerParty.fullName || profile?.displayName || 'Nhà vườn'}
-                      </p>
-                      {isProviderSigned ? (
-                        <div className="space-y-1">
-                          <Tag color="green" className="font-extrabold px-3 py-1 text-xs uppercase tracking-wide">
-                            ✓ ĐÃ KÝ ĐIỆN TỬ
-                          </Tag>
-                          <p className="text-[11px] text-gray-500 mt-1">
-                            {providerSig?.signedAt
-                              ? `Ký lúc: ${new Date(providerSig.signedAt).toLocaleString('vi-VN')}`
-                              : 'Đã xác nhận ký điện tử'}
-                          </p>
-                        </div>
-                      ) : (
-                        <Tag color="warning" className="text-xs font-medium py-0.5">
-                          Chưa ký điện tử
-                        </Tag>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              </div>
-            );
-          })()
+          // Cùng nội dung hợp đồng với trang danh sách đơn (ContractDocument); khung cuộn giữ để biết đã lướt hết trước khi ký.
+          <div ref={contractRead.ref} onScroll={contractRead.onScroll} className="max-h-[70vh] overflow-y-auto pr-1">
+            <ContractDocument contractData={contractData} orderStatus={order?.status} />
+          </div>
         ) : null}
       </Modal>
 
       {/* Modal: Return Handover */}
       <Modal
         title={
-          <div className="flex items-center gap-2 text-base font-bold text-[#1E1B2E]">
-            <AuditOutlined className="text-[#6027D2]" />
-            <span>Thẩm định hiện trạng & Bàn giao trả cây</span>
-          </div>
+          returnView === 'cancel' ? (
+            <div className="flex items-center gap-2 text-base font-bold text-[#1E1B2E]">
+              <Button
+                size="small"
+                aria-label="Quay lại ghi nhận trả cây"
+                icon={<ArrowLeftOutlined />}
+                onClick={() => setReturnView('record')}
+                className="!rounded-lg"
+              />
+              <span>Không giao được cây · Đơn {order.orderCode}</span>
+            </div>
+          ) : (
+            <div className="flex items-center gap-2 text-base font-bold text-[#1E1B2E]">
+              <AuditOutlined className="text-[#6027D2]" />
+              <span>Thẩm định hiện trạng & Bàn giao trả cây</span>
+            </div>
+          )
         }
         open={returnModalOpen}
         onCancel={() => setReturnModalOpen(false)}
         width={800}
         centered
         footer={
-          <div className="flex items-center justify-between pt-2">
-            <span className="text-xs text-[#8B86A4]">
-              * Bấm <strong>"Lưu thẩm định chậu này"</strong> cho từng cây trước khi hoàn tất.
-            </span>
+          returnView === 'cancel' ? null : (
+          <div className="flex items-center justify-between pt-2 gap-3 flex-wrap">
+            <Button
+              type="link"
+              onClick={() => setReturnView('cancel')}
+              className="!px-0 !text-[#B45309] !font-bold"
+            >
+              Không giao được cây?
+            </Button>
             <div className="flex items-center gap-2">
               <Button onClick={() => setReturnModalOpen(false)}>Đóng</Button>
               <Button
@@ -2362,8 +2226,19 @@ export default function ProviderOrderDetailPage() {
               </Button>
             </div>
           </div>
+          )
         }
       >
+        {returnView === 'cancel' ? (
+          <ReturnCancelPanel
+            order={order}
+            onClose={() => setReturnModalOpen(false)}
+            onCancelled={() => {
+              setReturnModalOpen(false);
+              loadData(true);
+            }}
+          />
+        ) : (
         <div className="space-y-4 max-h-[70vh] overflow-y-auto pr-1 pt-2">
           {order.plants?.map((plant: any, idx: number) => {
             const form = returnPlantForms[plant.id] || {
@@ -2468,6 +2343,7 @@ export default function ProviderOrderDetailPage() {
             );
           })}
         </div>
+        )}
       </Modal>
 
       {/* Dispute Room Modal */}

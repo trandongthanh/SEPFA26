@@ -1,7 +1,7 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
-import { App, Image, Input, Modal, Upload } from 'antd';
+import React, { useMemo, useState } from 'react';
+import { App, Button, Image, Input, Upload } from 'antd';
 import { CameraOutlined, DeleteOutlined, LoadingOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import {
@@ -15,7 +15,8 @@ import { distanceToPickupMeters, mapsLink, readGps } from '@/lib/geo';
 import { getApiErrorCode } from '@/lib/api';
 
 /**
- * Vườn huỷ phiên TRẢ cây — POST /orders/:id/return/cancel (RETURN_IN_PROGRESS → IN_CARE). Luật theo BE
+ * Nội dung "Không giao được cây" trong hộp thoại Trả cây (không phải hộp thoại riêng — trang cha chuyển
+ * nội dung tại chỗ, không chồng popup). Vườn huỷ phiên TRẢ cây — POST /orders/:id/return/cancel (RETURN_IN_PROGRESS → IN_CARE). Luật theo BE
  * (handover.service.ts → cancelReturn):
  *   OTHER           → chỉ cần lý do; không tính khách vắng (hẹn lại).
  *   CUSTOMER_ABSENT → 1–5 ảnh, ít nhất 1 ảnh cách điểm lấy cây ≤ 500 m (đơn có toạ độ); tối đa 2 lần;
@@ -50,25 +51,17 @@ const fmt = (iso: string) => dayjs(iso).format('DD/MM HH:mm');
 
 interface Props {
   order: OrderForReturnCancel | null;
-  open: boolean;
   onClose: () => void;
   onCancelled: () => void;
 }
 
-export default function ReturnCancelModal({ order, open, onClose, onCancelled }: Props) {
+export default function ReturnCancelPanel({ order, onClose, onCancelled }: Props) {
   const { message } = App.useApp();
   const [choice, setChoice] = useState<ReturnCancelReasonCode | null>(null);
   const [reason, setReason] = useState('');
   const [photos, setPhotos] = useState<Photo[]>([]);
   const [uploading, setUploading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-
-  useEffect(() => {
-    if (!open) return;
-    setChoice(null);
-    setReason('');
-    setPhotos([]);
-  }, [open]);
 
   const absentCount = order?.returnSchedule?.absentCount ?? order?.customerAbsentCount ?? 0;
   const secondFrom =
@@ -174,25 +167,7 @@ export default function ReturnCancelModal({ order, open, onClose, onCancelled }:
     }`;
 
   return (
-    <Modal
-      open={open && !!order}
-      onCancel={() => !submitting && onClose()}
-      onOk={handleSubmit}
-      title={<span className="font-bold text-[#1E1B2E]">Huỷ phiên trả cây · Đơn {order?.orderCode}</span>}
-      okText={isAbsent ? 'Báo khách vắng & huỷ phiên' : 'Huỷ phiên để hẹn lại'}
-      cancelText="Đóng"
-      confirmLoading={submitting}
-      okButtonProps={{
-        disabled: !canSubmit,
-        className: isAbsent
-          ? '!rounded-xl !bg-[#B45309] hover:!bg-[#92400E] !border-none !font-semibold'
-          : '!rounded-xl !bg-[#6027D2] hover:!bg-[#4E1BA8] !border-none !font-semibold',
-      }}
-      cancelButtonProps={{ className: '!rounded-xl', disabled: submitting }}
-      width={620}
-      centered
-      destroyOnHidden
-    >
+    <div className="flex flex-col gap-4">
       <div className="flex flex-col gap-4 pt-1">
         <p className="text-xs text-[#6E6A8A] m-0">Phiên trả hiện tại sẽ bị huỷ, đơn quay về “Đang chăm sóc”.</p>
 
@@ -366,6 +341,28 @@ export default function ReturnCancelModal({ order, open, onClose, onCancelled }:
           </div>
         )}
       </div>
-    </Modal>
+
+      {/* Chân hộp (thay footer của Modal: hộp "Trả cây" của trang cha đặt footer={null} ở chế độ này) */}
+      <div className="flex justify-end gap-2 border-t border-[#F1EDFA] pt-3">
+        <Button onClick={onClose} disabled={submitting} className="!rounded-xl">
+          Đóng
+        </Button>
+        <Button
+          type="primary"
+          loading={submitting}
+          disabled={!canSubmit}
+          onClick={handleSubmit}
+          className={
+            !canSubmit
+              ? '!rounded-xl !font-semibold !bg-[#ECEBF1] !text-[#5F5A7A] !border !border-[#DDDAE6] !opacity-100'
+              : isAbsent
+                ? '!rounded-xl !bg-[#B45309] hover:!bg-[#92400E] !border-none !font-semibold !text-white'
+                : '!rounded-xl !bg-[#6027D2] hover:!bg-[#4E1BA8] !border-none !font-semibold !text-white'
+          }
+        >
+          {isAbsent ? 'Báo khách vắng & huỷ phiên' : 'Huỷ phiên để hẹn lại'}
+        </Button>
+      </div>
+    </div>
   );
 }
