@@ -82,6 +82,31 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
   const [pickupLat, setPickupLat] = useState<number>(10.8505);
   const [pickupLng, setPickupLng] = useState<number>(106.7719);
   const [showLocationPicker, setShowLocationPicker] = useState<boolean>(false);
+  // Khách đã tự chọn vị trí trên bản đồ ở màn này → không ghi đè bằng địa chỉ mặc định trong hồ sơ.
+  const pickedByUserRef = React.useRef(false);
+
+  // Điền sẵn "Địa chỉ lấy cây mặc định" + toạ độ khách đã lưu ở mục Cá nhân (customer_profiles
+  // default_pickup_address, gps_lat, gps_lng). Trước đây màn này luôn dùng địa chỉ cứng ở trên nên đổi
+  // địa chỉ trong hồ sơ rồi đặt đơn mới vẫn ra địa chỉ cũ. Hồ sơ chưa có toạ độ → giữ như cũ, khách chọn trên bản đồ.
+  useEffect(() => {
+    let alive = true;
+    customerService
+      .getMyProfile()
+      .then((prof) => {
+        if (!alive || pickedByUserRef.current) return;
+        const lat = prof?.gpsLat != null ? Number(prof.gpsLat) : NaN;
+        const lng = prof?.gpsLng != null ? Number(prof.gpsLng) : NaN;
+        const address = (prof?.defaultPickupAddress || prof?.address || '').trim();
+        if (!Number.isFinite(lat) || !Number.isFinite(lng) || !address) return;
+        setPickupAddress(address);
+        setPickupLat(lat);
+        setPickupLng(lng);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   // Provider location to compute distance
   const [providerCoords, setProviderCoords] = useState<{
@@ -829,6 +854,7 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
         initialLng={pickupLng}
         onClose={() => setShowLocationPicker(false)}
         onSelectLocation={({ address, lat, lng }) => {
+          pickedByUserRef.current = true;
           setPickupAddress(address);
           setPickupLat(lat);
           setPickupLng(lng);
