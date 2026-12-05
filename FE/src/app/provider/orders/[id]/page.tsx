@@ -51,6 +51,7 @@ import ReturnSchedulePanel, {
 import EarlyReturnInfo from '../../components/EarlyReturnInfo';
 import ContractDocument from '../../components/ContractDocument';
 import AbandonedOrderInfo from '../../components/AbandonedOrderInfo';
+import { getApiErrorCode } from '@/lib/api';
 
 // Khách đã bấm lấy cây về sớm / vườn đã báo khách vắng → BE chặn đề xuất add-on (409 ADDON_BLOCKED_RETURNING).
 const isAddonBlocked = isAddonBlockedByReturn;
@@ -345,7 +346,7 @@ export default function ProviderOrderDetailPage() {
     } catch (err: any) {
       const raw = err?.response?.data?.message || err?.message || 'Không thể bắt đầu bàn giao.';
       const text = Array.isArray(raw) ? raw.join(', ') : String(raw);
-      if (text.includes('INVALID_STATE_TRANSITION')) {
+      if (getApiErrorCode(err) === 'INVALID_STATE_TRANSITION') {
         message.warning('Trạng thái đơn hàng vừa thay đổi. Đang làm mới...');
         loadData(true);
       } else {
@@ -1363,7 +1364,7 @@ export default function ProviderOrderDetailPage() {
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
                     <div>
-                      <span className="text-[#6E6A8A] block text-[11px]">Tiền công (gồm add-on):</span>
+                      <span className="text-[#6E6A8A] block text-[11px]">Tiền công (gồm dịch vụ thêm):</span>
                       <span className="font-bold text-sm text-[#1E1B2E] mt-0.5 block">{vnd(s.serviceAmount)}</span>
                     </div>
                     <div>
@@ -1403,7 +1404,7 @@ export default function ProviderOrderDetailPage() {
                 </div>
                 <div>
                   <h3 className="font-bold text-base text-[#1E1B2E]">
-                    Dịch vụ phát sinh ngoài gói (Add-on)
+                    Dịch vụ thêm ngoài gói
                   </h3>
                   <p className="text-xs text-[#8B86A4]">
                     Tổng cộng: <strong>{addons.length}</strong> đề xuất dịch vụ
@@ -1571,7 +1572,7 @@ export default function ProviderOrderDetailPage() {
                           )}
                           <p>
                             Khách được hoàn <strong>{Number(ad.amountDue || 0).toLocaleString('vi-VN')} đ</strong>{' '}
-                            (giá + phí 6%). Add-on này không tính vào tiền vườn nhận.
+                            (giá + phí 6%). Dịch vụ thêm này không tính vào tiền vườn nhận.
                           </p>
                         </div>
                       )}
@@ -2400,7 +2401,7 @@ export default function ProviderOrderDetailPage() {
                         : 'green'
                     }
                   >
-                    {disputeDetail.status}
+                    {disputeDetail.status === 'NEGOTIATING' ? 'Đang thương lượng' : disputeDetail.status === 'ADMIN_REVIEW' ? 'Chờ admin phân xử' : 'Đã giải quyết'}
                   </Tag>
                 </div>
                 {disputeDetail.status === 'NEGOTIATING' && disputeDetail.negotiationDueAt && (

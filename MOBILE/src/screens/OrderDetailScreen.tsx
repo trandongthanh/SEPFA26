@@ -807,8 +807,11 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
     bg: '#EDF2F7',
   };
   // Admin chốt "khách bỏ cây": đơn COMPLETED nhưng khách chưa nhận lại cây → nói rõ trên dải trạng thái.
+  // Khách đã tới lấy cây (vườn bấm "Khách đã đến lấy cây") → không còn là "không nhận lại cây" nữa.
   if (order.abandonment) {
-    statusInfo = { label: 'Hoàn thành · Bạn không nhận lại cây', color: '#B42318', bg: '#FEE4E2' };
+    statusInfo = order.abandonment.plantsCollectedAt
+      ? { label: 'Hoàn thành · Bạn đã lấy lại cây', color: '#047857', bg: '#D1FAE5' }
+      : { label: 'Hoàn thành · Bạn không nhận lại cây', color: '#B42318', bg: '#FEE4E2' };
   }
 
   // Khách đã bấm lấy sớm / vườn đã báo vắng → BE chặn đồng ý add-on mới (addon-rules isAddonBlockedByReturn).
@@ -2194,7 +2197,7 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
                 Đang giải quyết tranh chấp (3 ngày)
               </Text>
               <View style={{ backgroundColor: '#FEE2E2', paddingHorizontal: 8, paddingVertical: 2, borderRadius: 6 }}>
-                <Text style={{ color: '#DC2626', fontSize: 11, fontWeight: '700' }}>DISPUTED</Text>
+                <Text style={{ color: '#DC2626', fontSize: 11, fontWeight: '700' }}>Tranh chấp</Text>
               </View>
             </View>
             <Text style={{ fontSize: 13, color: '#4B4764', marginBottom: 12, lineHeight: 18 }}>

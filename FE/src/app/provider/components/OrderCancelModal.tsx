@@ -4,6 +4,7 @@ import React, { useEffect, useState } from 'react';
 import { App, Button, Input, Modal } from 'antd';
 import { WarningOutlined } from '@ant-design/icons';
 import { providerApi } from '@/lib/provider.api';
+import { getApiErrorCode } from '@/lib/api';
 
 /**
  * Vườn huỷ đơn TRƯỚC khi mở phiên nhận cây — POST /orders/:id/cancel, body chỉ { reason } (CancelOrderDto).
@@ -56,7 +57,7 @@ export default function OrderCancelModal({ order, onClose, onCancelled }: Props)
       const raw = err?.response?.data?.message || err?.message || 'Huỷ đơn thất bại.';
       const text = Array.isArray(raw) ? raw.join(', ') : String(raw);
       message.error(
-        text === 'INVALID_STATE_TRANSITION'
+        getApiErrorCode(err) === 'INVALID_STATE_TRANSITION'
           ? 'Đơn không còn huỷ được ở bước này (có thể bạn đã bắt đầu nhận cây hoặc đơn vừa đổi trạng thái). Vui lòng tải lại trang.'
           : text,
       );

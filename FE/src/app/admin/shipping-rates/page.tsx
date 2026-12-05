@@ -283,7 +283,7 @@ export default function AdminShippingRatesPage() {
                     {tiers.length === 0 && (
                       <tr className="border-t border-[#ECE7FA]">
                         <td colSpan={6} className="px-4 py-10 text-center text-sm text-[#6E6A8A]">
-                          Chưa có bảng phí nào. Hệ thống sẽ <b>chặn đặt đơn</b> (<code>SHIPPING_RATE_NOT_CONFIGURED</code>) cho đến khi có ít nhất 1 bậc đang bật từ 0 km.
+                          Chưa có bảng phí nào. Hệ thống sẽ <b>chặn đặt đơn</b> cho đến khi có ít nhất 1 bậc đang bật từ 0 km.
                           Bấm <b>Thêm bậc</b> để tạo bậc đầu tiên.
                         </td>
                       </tr>

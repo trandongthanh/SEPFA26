@@ -38,7 +38,7 @@ const privacySections: DocumentSection[] = [
     title: '2. Phạm vi thu thập (Dữ liệu thu thập)',
     icon: <DatabaseOutlined className="text-[#6027D2]" />,
     rawText:
-      'Thông tin tài khoản: Họ tên, số điện thoại, địa chỉ email, địa chỉ liên hệ. Thông tin Nhà cung cấp (Provider): Họ tên, ngày sinh, quê quán của người đại diện (không thu số CCCD hay ảnh giấy tờ), tài khoản ngân hàng nhận tiền, chứng chỉ chuyên môn, hình ảnh vườn lan, địa chỉ kinh doanh. Dữ liệu dịch vụ (Booking evidence): Hình ảnh tình trạng cây lan trước và sau khi chăm sóc, ghi chú dịch vụ, lịch sử đặt lịch. Dữ liệu thanh toán: Mã giao dịch (Transaction codes), lịch sử thanh toán. Lưu ý: Chúng tôi tuyệt đối KHÔNG lưu trữ thông tin thẻ ngân hàng của người dùng.',
+      'Thông tin tài khoản: Họ tên, số điện thoại, địa chỉ email, địa chỉ liên hệ. Thông tin Nhà vườn: Họ tên, ngày sinh, quê quán của người đại diện (không thu số CCCD hay ảnh giấy tờ), tài khoản ngân hàng nhận tiền, chứng chỉ chuyên môn, hình ảnh vườn lan, địa chỉ kinh doanh. Dữ liệu dịch vụ: Hình ảnh tình trạng cây lan trước và sau khi chăm sóc, ghi chú dịch vụ, lịch sử đặt lịch. Dữ liệu thanh toán: Mã giao dịch, lịch sử thanh toán. Lưu ý: Chúng tôi tuyệt đối KHÔNG lưu trữ thông tin thẻ ngân hàng của người dùng.',
     content: (
       <ul className="list-disc pl-5 space-y-1.5">
         <li>
@@ -46,17 +46,17 @@ const privacySections: DocumentSection[] = [
           địa chỉ email, địa chỉ liên hệ.
         </li>
         <li>
-          <strong className="text-[#1E1B2E]">Thông tin Nhà cung cấp (Provider):</strong> Họ tên, ngày
+          <strong className="text-[#1E1B2E]">Thông tin Nhà vườn:</strong> Họ tên, ngày
           sinh, quê quán của người đại diện (không thu số CCCD hay ảnh giấy tờ), tài khoản ngân hàng
           nhận tiền, chứng chỉ chuyên môn, hình ảnh vườn lan, địa chỉ kinh doanh.
         </li>
         <li>
-          <strong className="text-[#1E1B2E]">Dữ liệu dịch vụ (Booking evidence):</strong> Hình ảnh tình
+          <strong className="text-[#1E1B2E]">Dữ liệu dịch vụ:</strong> Hình ảnh tình
           trạng cây lan trước và sau khi chăm sóc, ghi chú dịch vụ, lịch sử đặt lịch.
         </li>
         <li>
-          <strong className="text-[#1E1B2E]">Dữ liệu thanh toán:</strong> Mã giao dịch (Transaction
-          codes), lịch sử thanh toán.{' '}
+          <strong className="text-[#1E1B2E]">Dữ liệu thanh toán:</strong> Mã giao dịch,
+          lịch sử thanh toán.{' '}
           <span className="text-red-500 font-semibold">
             Lưu ý: Chúng tôi tuyệt đối KHÔNG lưu trữ thông tin thẻ ngân hàng của người dùng.
           </span>
@@ -66,27 +66,27 @@ const privacySections: DocumentSection[] = [
   },
   {
     id: 'privacy-3',
-    title: '3. Sử dụng thông tin (Data usage)',
+    title: '3. Sử dụng thông tin',
     rawText:
-      'Xác thực (Verification): Xác minh danh tính người dùng và đánh giá năng lực của chuyên gia/nhà vườn. Vận hành dịch vụ (Booking): Điều phối, sắp xếp lịch chăm sóc và cập nhật tiến độ công việc. Giải quyết tranh chấp (Disputes): Sử dụng dữ liệu bằng chứng (hình ảnh, ghi chú) để xử lý các khiếu nại giữa Khách hàng và Nhà cung cấp. Thông báo (Notifications): Gửi cập nhật trạng thái đơn hàng, thông báo hệ thống và chính sách mới.',
+      'Xác thực: Xác minh danh tính người dùng và đánh giá năng lực của chuyên gia/nhà vườn. Vận hành dịch vụ: Điều phối, sắp xếp lịch chăm sóc và cập nhật tiến độ công việc. Giải quyết tranh chấp: Sử dụng dữ liệu bằng chứng (hình ảnh, ghi chú) để xử lý các khiếu nại giữa Khách hàng và Nhà cung cấp. Thông báo: Gửi cập nhật trạng thái đơn hàng, thông báo hệ thống và chính sách mới.',
     content: (
       <>
         <p className="mb-2">Thông tin thu thập được sử dụng cho các mục đích cụ thể sau:</p>
         <ul className="list-disc pl-5 space-y-1.5">
           <li>
-            <strong className="text-[#1E1B2E]">Xác thực (Verification):</strong> Xác minh danh tính
+            <strong className="text-[#1E1B2E]">Xác thực:</strong> Xác minh danh tính
             người dùng và đánh giá năng lực của chuyên gia/nhà vườn.
           </li>
           <li>
-            <strong className="text-[#1E1B2E]">Vận hành dịch vụ (Booking):</strong> Điều phối, sắp xếp
+            <strong className="text-[#1E1B2E]">Vận hành dịch vụ:</strong> Điều phối, sắp xếp
             lịch chăm sóc và cập nhật tiến độ công việc.
           </li>
           <li>
-            <strong className="text-[#1E1B2E]">Giải quyết tranh chấp (Disputes):</strong> Sử dụng dữ
+            <strong className="text-[#1E1B2E]">Giải quyết tranh chấp:</strong> Sử dụng dữ
             liệu bằng chứng (hình ảnh, ghi chú) để xử lý các khiếu nại giữa Khách hàng và Nhà cung cấp.
           </li>
           <li>
-            <strong className="text-[#1E1B2E]">Thông báo (Notifications):</strong> Gửi cập nhật trạng
+            <strong className="text-[#1E1B2E]">Thông báo:</strong> Gửi cập nhật trạng
             thái đơn hàng, thông báo hệ thống và chính sách mới.
           </li>
         </ul>
@@ -95,7 +95,7 @@ const privacySections: DocumentSection[] = [
   },
   {
     id: 'privacy-4',
-    title: '4. Chia sẻ thông tin (Data sharing)',
+    title: '4. Chia sẻ thông tin',
     icon: <ShareAltOutlined className="text-[#6027D2]" />,
     rawText:
       'LanCare Hub chỉ chia sẻ thông tin cần thiết trong các trường hợp sau: Giữa Khách hàng và Nhà cung cấp: Chia sẻ thông tin liên lạc và địa chỉ (đối với dịch vụ tận nơi) khi một lịch hẹn được xác nhận. Với đối tác thanh toán VNPay: Chỉ chia sẻ mã giao dịch và số tiền để thực hiện việc thanh toán an toàn. Khi có yêu cầu hợp pháp từ cơ quan nhà nước có thẩm quyền.',
@@ -121,20 +121,20 @@ const privacySections: DocumentSection[] = [
   },
   {
     id: 'privacy-5',
-    title: '5. Bảo mật dữ liệu (Data security)',
+    title: '5. Bảo mật dữ liệu',
     icon: <LockOutlined className="text-[#6027D2]" />,
     rawText:
-      'Chúng tôi áp dụng các tiêu chuẩn bảo mật nghiêm ngặt: Phân quyền truy cập (RBAC - Role-Based Access Control): Đảm bảo nhân viên chỉ tiếp cận dữ liệu phù hợp với vai trò công việc. Mã hóa (Encryption): Mọi dữ liệu truyền tải trên nền tảng đều được mã hóa bằng giao thức SSL/TLS chuẩn quốc tế.',
+      'Chúng tôi áp dụng các tiêu chuẩn bảo mật nghiêm ngặt: Phân quyền truy cập (phân quyền theo vai trò): Đảm bảo nhân viên chỉ tiếp cận dữ liệu phù hợp với vai trò công việc. Mã hóa: Mọi dữ liệu truyền tải trên nền tảng đều được mã hóa bằng giao thức SSL/TLS chuẩn quốc tế.',
     content: (
       <>
         <p className="mb-2">Chúng tôi áp dụng các tiêu chuẩn bảo mật nghiêm ngặt:</p>
         <ul className="list-disc pl-5 space-y-1.5">
           <li>
-            <strong className="text-[#1E1B2E]">Phân quyền truy cập (RBAC - Role-Based Access Control):</strong>{' '}
+            <strong className="text-[#1E1B2E]">Phân quyền truy cập (phân quyền theo vai trò):</strong>{' '}
             Đảm bảo nhân viên chỉ tiếp cận dữ liệu phù hợp với vai trò công việc.
           </li>
           <li>
-            <strong className="text-[#1E1B2E]">Mã hóa (Encryption):</strong> Mọi dữ liệu truyền tải
+            <strong className="text-[#1E1B2E]">Mã hóa:</strong> Mọi dữ liệu truyền tải
             trên nền tảng đều được mã hóa bằng giao thức SSL/TLS chuẩn quốc tế.
           </li>
         </ul>

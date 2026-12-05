@@ -209,22 +209,33 @@ export const ReturnAbsenceSection: React.FC<Props> = ({ order, onChanged }) => {
         <View style={styles.alertIcon}>
           <Ionicons name="warning-outline" size={18} color="#B45309" />
         </View>
-        <View style={{ flex: 1, gap: 2 }}>
-          <Text style={styles.alertTitle}>Nhà vườn không gặp được bạn</Text>
-          <Text style={styles.alertText}>
-            Nhà vườn tới trả cây lúc {formatDateTime(rs.absentReportedAt)} nhưng bạn vắng nhà. Lý do nhà vườn ghi có
-            trong thông báo của đơn.
-          </Text>
+        <View style={[styles.titleRow, { flex: 1, minHeight: 36 }]}>
+          <Text style={[styles.alertTitle, { flexShrink: 1 }]}>Nhà vườn không gặp được bạn</Text>
+          <Text style={[styles.pill, styles.pillAmber]}>Vắng 1/2</Text>
         </View>
       </View>
-      <Text style={styles.alertText}>
-        Hãy chọn giờ giao lại{chooseBy ? ` trước ${formatDateTime(chooseBy)}` : ''}. Quá hạn mà chưa chọn, đơn chuyển
-        quản trị viên xử lý và có thể bị chốt là bạn không nhận lại cây.
-      </Text>
+      <View style={styles.facts}>
+        <View style={styles.factRow}>
+          <Text style={styles.factLabel}>Vườn tới trả cây</Text>
+          <Text style={styles.factValue}>{formatDateTime(rs.absentReportedAt)}</Text>
+        </View>
+        {chooseBy && (
+          <View style={[styles.factRow, styles.factDivider]}>
+            <Text style={styles.factLabel}>Chọn giờ giao lại trước</Text>
+            <Text style={[styles.factValue, { color: '#B45309' }]}>{formatDateTime(chooseBy)}</Text>
+          </View>
+        )}
+      </View>
+      <View style={styles.warnRow}>
+        <Ionicons name="time-outline" size={16} color="#78350F" style={{ marginTop: 1 }} />
+        <Text style={[styles.alertText, { flex: 1 }]}>
+          Quá hạn mà chưa chọn: đơn chuyển quản trị viên và có thể bị chốt là bạn không nhận lại cây.
+        </Text>
+      </View>
       <TouchableOpacity style={styles.amberBtn} onPress={open} disabled={opening} activeOpacity={0.85}>
         {opening ? <ActivityIndicator size="small" color="#FFFFFF" /> : <Text style={styles.amberBtnText}>Chọn giờ giao lại</Text>}
       </TouchableOpacity>
-      <Text style={[styles.alertText, { textAlign: 'center' }]}>Chỉ chọn được 1 lần.</Text>
+      <Text style={styles.hintText}>Chỉ chọn được 1 lần · Lý do vắng xem ở mục Thông báo</Text>
 
       <Modal visible={visible} transparent animationType="slide" onRequestClose={() => !submitting && setVisible(false)}>
         <View style={styles.overlay}>
@@ -360,6 +371,13 @@ const styles = StyleSheet.create({
   },
   alertTitle: { fontSize: 15, fontWeight: '800', color: '#78350F' },
   alertText: { fontSize: 12.5, color: '#78350F', lineHeight: 18 },
+  facts: { backgroundColor: '#FFFFFF', borderRadius: 12, borderWidth: 1, borderColor: '#FEF3C7' },
+  factRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 10, paddingHorizontal: 12, paddingVertical: 10 },
+  factDivider: { borderTopWidth: 1, borderTopColor: '#FEF3C7' },
+  factLabel: { fontSize: 12.5, color: '#718096', flexShrink: 1 },
+  factValue: { fontSize: 13, fontWeight: '700', color: '#1A202C' },
+  warnRow: { flexDirection: 'row', gap: 8, alignItems: 'flex-start' },
+  hintText: { fontSize: 12, color: '#92400E', textAlign: 'center' },
   amberBtn: { minHeight: 48, borderRadius: 12, backgroundColor: '#B45309', alignItems: 'center', justifyContent: 'center' },
   amberBtnText: { color: '#FFFFFF', fontWeight: '700', fontSize: 15 },
   overlay: { flex: 1, backgroundColor: 'rgba(15,23,42,0.45)', justifyContent: 'flex-end' },

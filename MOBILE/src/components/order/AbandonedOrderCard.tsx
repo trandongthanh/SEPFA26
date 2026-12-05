@@ -25,9 +25,12 @@ export const AbandonedOrderCard: React.FC<{ order: OrderItem }> = ({ order }) =>
 
   if (collected) {
     return (
-      <View style={[styles.card, { borderColor: '#ECE7FA' }]}>
-        <Text style={styles.title}>Đơn đã được chốt: bạn không nhận lại cây</Text>
-        <Text style={styles.note}>Chốt lúc {formatDateTime(ab.abandonedAt)}.</Text>
+      <View style={[styles.card, { borderColor: '#A7F3D0' }]}>
+        <Text style={styles.title}>Bạn đã lấy lại cây</Text>
+        <Text style={styles.note}>
+          Đơn từng được chốt là bạn không nhận lại cây lúc {formatDateTime(ab.abandonedAt)}; nhà vườn đã xác nhận bạn
+          tới lấy cây.
+        </Text>
         <View style={[styles.innerBox, { backgroundColor: '#ECFDF5' }]}>
           <Text style={[styles.innerLabel, { color: '#065F46' }]}>Bạn đã lấy cây lúc</Text>
           <Text style={[styles.bigText, { color: '#047857' }]}>{formatDateTime(ab.plantsCollectedAt)}</Text>

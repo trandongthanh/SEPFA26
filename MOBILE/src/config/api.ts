@@ -204,7 +204,20 @@ const ERROR_CODE_MAP: Record<string, string> = {
   DISPUTE_WINDOW_CLOSED: 'Đã quá thời hạn 48 giờ để mở khiếu nại tranh chấp.',
   PLANT_NOT_IN_CARE: 'Chậu cây được chọn không nằm trong danh sách chăm sóc của đơn hàng.',
   DISPUTE_ALREADY_OPENED: 'Đơn hàng này đã mở khiếu nại trước đó.',
+  DISPUTE_NOT_FOUND: 'Không tìm thấy tranh chấp của đơn này. Vui lòng tải lại đơn.',
+  DISPUTE_CLOSED: 'Tranh chấp đã kết thúc nên không nộp thêm ảnh được nữa.',
+  DISPUTE_NOT_NEGOTIATING: 'Tranh chấp đã hết thời gian thương lượng hoặc đã chuyển quản trị viên phân xử.',
+  OFFER_INVALID: 'Số tiền đề nghị không hợp lệ.',
+  OFFER_EMPTY: 'Tiền hoàn công và tiền bồi thường không thể cùng bằng 0.',
+  OFFER_EXCEEDS_CAP: 'Số tiền đề nghị vượt trần cho phép của tranh chấp này.',
+  OFFER_NOT_FOUND: 'Không tìm thấy đề nghị này. Vui lòng tải lại đơn.',
+  OFFER_OWN: 'Bạn không thể tự đồng ý đề nghị do chính mình gửi.',
+  OFFER_NOT_PENDING: 'Đề nghị này đã bị thay bằng đề nghị mới hơn hoặc đã hết hạn thương lượng.',
 };
+
+// Lỗi kiểm tra dữ liệu của BE (class-validator) trả câu tiếng Anh, vd "reason should not be empty".
+const VALIDATION_EN_PATTERN =
+  /\b(should not be empty|must be|must contain|must not|must match|should not exist|is not allowed|each value in)\b/i;
 
 export function toFriendlyUserMessage(raw: unknown): string {
   if (!raw) return 'Hệ thống đang bận, vui lòng thử lại sau.';
@@ -214,6 +227,9 @@ export function toFriendlyUserMessage(raw: unknown): string {
   if (text === 'GOOGLE_ACCOUNT_NOT_REGISTERED') return text;
 
   if (ERROR_CODE_MAP[text]) return ERROR_CODE_MAP[text];
+  if (VALIDATION_EN_PATTERN.test(text) && !/[À-ỹ]/.test(text)) {
+    return 'Thông tin gửi lên chưa hợp lệ. Vui lòng kiểm tra lại các ô đã nhập.';
+  }
 
   // Nếu là lỗi nghiệp vụ từ AI (ví dụ: chụp nhầm mặt sau CCCD, không phát hiện được khuôn mặt), bỏ tiền tố kỹ thuật và giữ nguyên thông báo tiếng Việt
   const ocrHttp400Match = text.match(/^AI Service OCR lỗi HTTP 400:\s*(.+)$/i);
