@@ -795,15 +795,15 @@ export default function AdminDisbursementsPage() {
                 </div>
               )}
             </div>
-            {selectedItem.transferContent && (
-              <div className="px-3 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-[11px] text-emerald-800 leading-relaxed">
-                Giữ nguyên nội dung <b>{selectedItem.transferContent}</b> khi chuyển khoản — ngân hàng (SePay) sẽ tự động xác nhận <b>Đã chuyển</b> mà không cần nhập mã giao dịch tay.
-                {watchedId && (
-                  <div className="flex items-center gap-2 mt-1.5 font-semibold" role="status" aria-live="polite">
-                    <Spin size="small" />
-                    Đang chờ ngân hàng xác nhận… Trang tự cập nhật, không cần tải lại.
-                  </div>
-                )}
+            {/* Chỉ hiện khi đang chờ SePay báo tiền ra cho lệnh này (trạng thái thật, không phải hướng dẫn). */}
+            {selectedItem.transferContent && watchedId && (
+              <div
+                className="flex items-center gap-2 text-[11px] font-semibold text-emerald-800"
+                role="status"
+                aria-live="polite"
+              >
+                <Spin size="small" />
+                Đang chờ ngân hàng xác nhận… Trang tự cập nhật, không cần tải lại.
               </div>
             )}
 
