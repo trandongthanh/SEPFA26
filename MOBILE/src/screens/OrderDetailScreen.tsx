@@ -2197,7 +2197,7 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
                 Đang giải quyết tranh chấp (3 ngày)
               </Text>
               <View style={{ backgroundColor: '#FEE2E2', paddingHorizontal: 8, paddingVertical: 2, borderRadius: 6 }}>
-                <Text style={{ color: '#DC2626', fontSize: 11, fontWeight: '700' }}>DISPUTED</Text>
+                <Text style={{ color: '#DC2626', fontSize: 11, fontWeight: '700' }}>Tranh chấp</Text>
               </View>
             </View>
             <Text style={{ fontSize: 13, color: '#4B4764', marginBottom: 12, lineHeight: 18 }}>
