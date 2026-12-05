@@ -7,11 +7,10 @@ import {
   ClockCircleOutlined,
   LockOutlined,
   SafetyCertificateOutlined,
-  SearchOutlined,
   TeamOutlined,
   UserOutlined,
 } from '@ant-design/icons';
-import { App, Input, Select, Table, Tag, Tooltip } from 'antd';
+import { App, Select, Table, Tag, Tooltip } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import dayjs from 'dayjs';
 import { useAuthStore } from '@/lib/auth.store';
@@ -19,6 +18,8 @@ import { adminApi } from '@/lib/admin.api';
 import type { AdminCustomerItem, AdminProviderItem } from '@/lib/admin.api';
 import AdminSidebar from '../components/AdminSidebar';
 import AdminHeader from '../components/AdminHeader';
+import AdminSearchBar from '../components/AdminSearchBar';
+import { matchesQuery } from '@/lib/admin-list';
 
 type FilterTab = 'ALL' | 'CUSTOMER' | 'PROVIDER' | 'ADMIN';
 
@@ -172,8 +173,7 @@ export default function AdminUsersPage() {
   // Filter
   const filteredUsers = mergedUsers.filter((u) => {
     const matchTab = activeTab === 'ALL' || u.role === activeTab;
-    const keyword = searchText.toLowerCase();
-    const matchSearch = !keyword || u.fullName.toLowerCase().includes(keyword) || u.email.toLowerCase().includes(keyword);
+    const matchSearch = matchesQuery(searchText, [u.fullName, u.email]);
     const matchStatus = !statusFilter || u.status === statusFilter;
     return matchTab && matchSearch && matchStatus;
   });
@@ -273,7 +273,7 @@ export default function AdminUsersPage() {
     <div className="flex h-screen bg-[#F6F4FC]">
       <AdminSidebar />
       <div className="flex-1 flex flex-col overflow-hidden">
-        <AdminHeader searchPlaceholder="Tìm kiếm quản trị..." />
+        <AdminHeader />
         <main className="flex-1 overflow-y-auto p-6">
           <div className="max-w-[1200px] mx-auto">
             {/* Page Header */}
@@ -292,7 +292,14 @@ export default function AdminUsersPage() {
               <StatCard icon={<LockOutlined />} label="Tài khoản bị khóa" value={totalSuspended} color="#EF4444" />
             </div>
 
-            {/* Filter Tabs + Search */}
+            {/* Ô tìm, rồi tab vai trò + lọc trạng thái */}
+            <div className="mb-3">
+              <AdminSearchBar
+                query={searchText}
+                onQueryChange={setSearchText}
+                placeholder="Tìm theo tên hoặc email"
+              />
+            </div>
             <div className="flex items-center justify-between gap-4 mb-4 flex-wrap">
               <div className="flex items-center gap-2">
                 {tabs.map((tab) => (
@@ -311,14 +318,6 @@ export default function AdminUsersPage() {
               </div>
 
               <div className="flex items-center gap-3">
-                <Input
-                  placeholder="Tìm theo tên, email..."
-                  prefix={<SearchOutlined className="text-[#A098C2]" />}
-                  value={searchText}
-                  onChange={(e) => setSearchText(e.target.value)}
-                  className="!rounded-xl !w-64 !bg-white !border-[#ECE7FA]"
-                  allowClear
-                />
                 <Select
                   placeholder="Trạng thái"
                   value={statusFilter}

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   ClockCircleOutlined,
@@ -14,6 +14,8 @@ import { useAuthStore } from '@/lib/auth.store';
 import { AbandonReviewItem, adminApi } from '@/lib/admin.api';
 import AdminSidebar from '../components/AdminSidebar';
 import AdminHeader from '../components/AdminHeader';
+import AdminSearchBar from '../components/AdminSearchBar';
+import { fetchAllPages, matchesQuery } from '@/lib/admin-list';
 import {
   AbsentCountTag,
   EarlyReturnTag,
@@ -32,7 +34,7 @@ export default function AdminAbandonReviewsPage() {
   const [mounted, setMounted] = useState(false);
   const [loading, setLoading] = useState(true);
   const [items, setItems] = useState<AbandonReviewItem[]>([]);
-  const [total, setTotal] = useState(0);
+  const [query, setQuery] = useState('');
   const [page, setPage] = useState(1);
   const [limit] = useState(10);
 
@@ -49,25 +51,38 @@ export default function AdminAbandonReviewsPage() {
 
   const isAdmin = mounted && isAuthenticated && user?.role === 'ADMIN';
 
-  const fetchList = useCallback(
-    async (targetPage: number) => {
-      setLoading(true);
-      try {
-        const res = await adminApi.listAbandonReviews({ page: targetPage, limit });
-        setItems(res.data || []);
-        setTotal(res.total || 0);
-      } catch (err: any) {
-        message.error(toAbandonError(err, 'Không thể tải danh sách đơn chờ xét.'));
-      } finally {
-        setLoading(false);
-      }
-    },
-    [limit, message]
-  );
+  // BE chưa nhận từ khoá tìm kiếm → tải hết đơn chờ xét (giữ thứ tự BE: chờ lâu nhất lên đầu)
+  // rồi tìm, chia trang trên trình duyệt.
+  const fetchList = useCallback(async () => {
+    setLoading(true);
+    try {
+      const rows = await fetchAllPages(
+        (p, l) => adminApi.listAbandonReviews({ page: p, limit: l }),
+        (row) => row.orderId,
+      );
+      setItems(rows);
+    } catch (err: any) {
+      message.error(toAbandonError(err, 'Không thể tải danh sách đơn chờ xét.'));
+    } finally {
+      setLoading(false);
+    }
+  }, [message]);
 
   useEffect(() => {
-    if (isAdmin) fetchList(page);
-  }, [isAdmin, page, fetchList]);
+    if (isAdmin) fetchList();
+  }, [isAdmin, fetchList]);
+
+  const visibleItems = useMemo(
+    () =>
+      items.filter((r) =>
+        matchesQuery(query, [r.orderCode, r.customer.fullName, r.customer.phone, r.provider.displayName]),
+      ),
+    [items, query]
+  );
+  const lastPage = Math.max(1, Math.ceil(visibleItems.length / limit));
+  useEffect(() => {
+    if (page > lastPage) setPage(lastPage);
+  }, [page, lastPage]);
 
   const openDetail = (orderId: string) => router.push(`/admin/abandon-reviews/${orderId}`);
 
@@ -171,12 +186,12 @@ export default function AdminAbandonReviewsPage() {
     );
   }
 
-  // BE xếp đơn vào danh sách lâu nhất lên đầu → dòng đầu trang 1 là đơn chờ lâu nhất.
-  const oldest = page === 1 ? items[0]?.abandonReviewAt : undefined;
+  // BE xếp đơn vào danh sách lâu nhất lên đầu → dòng đầu là đơn chờ lâu nhất.
+  const oldest = items[0]?.abandonReviewAt;
   const statCards = [
     {
       label: 'Đơn chờ xét',
-      value: loading ? '—' : String(total),
+      value: loading ? '—' : String(items.length),
       icon: <UserDeleteOutlined />,
       tone: 'bg-[#FDECEC] text-[#C0262D]',
       valueTone: 'text-[#1E1B2E]',
@@ -189,7 +204,7 @@ export default function AdminAbandonReviewsPage() {
       valueTone: oldest ? waitedTone(oldest) : 'text-[#1E1B2E]',
     },
     {
-      label: 'Đơn khách lấy cây về sớm (trang này)',
+      label: 'Đơn khách lấy cây về sớm',
       value: loading ? '—' : String(items.filter((i) => i.isEarlyReturn).length),
       icon: <RollbackOutlined />,
       tone: 'bg-[#F1EBFF] text-[#6027D2]',
@@ -214,7 +229,7 @@ export default function AdminAbandonReviewsPage() {
             </div>
             <Button
               icon={<ReloadOutlined />}
-              onClick={() => fetchList(page)}
+              onClick={() => fetchList()}
               className="!rounded-xl !border-[#ECE7FA] text-[#6027D2] font-semibold"
             >
               Làm mới
@@ -239,10 +254,18 @@ export default function AdminAbandonReviewsPage() {
           </div>
 
           <div className="bg-white rounded-2xl border border-[#ECE7FA] p-5 shadow-xs flex flex-col gap-4">
+            <AdminSearchBar
+              query={query}
+              onQueryChange={(v) => {
+                setQuery(v);
+                setPage(1);
+              }}
+              placeholder="Tìm theo mã đơn, tên hoặc số điện thoại khách, tên nhà vườn"
+            />
             <Table
               rowKey="orderId"
               columns={columns}
-              dataSource={items}
+              dataSource={visibleItems}
               loading={loading}
               scroll={{ x: 980 }}
               rowClassName={() => 'cursor-pointer'}
@@ -250,13 +273,15 @@ export default function AdminAbandonReviewsPage() {
               pagination={{
                 current: page,
                 pageSize: limit,
-                total,
+                total: visibleItems.length,
                 onChange: (p) => setPage(p),
                 showSizeChanger: false,
+                showTotal: (t) => `${t} đơn`,
               }}
               locale={{
-                emptyText:
-                  'Không có đơn nào chờ xét bỏ cây. Đơn sẽ tự vào đây khi khách vắng 2 lần, hoặc vắng 1 lần mà quá 48 giờ chưa chọn giờ giao lại.',
+                emptyText: query
+                  ? `Không có đơn nào khớp “${query.trim()}”.`
+                  : 'Không có đơn nào chờ xét bỏ cây. Đơn sẽ tự vào đây khi khách vắng 2 lần, hoặc vắng 1 lần mà quá 48 giờ chưa chọn giờ giao lại.',
               }}
             />
           </div>

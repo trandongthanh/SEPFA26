@@ -7,9 +7,8 @@ import {
   CloseCircleOutlined,
   DownloadOutlined,
   EyeOutlined,
-  SearchOutlined,
 } from '@ant-design/icons';
-import { App, Button, Input, Table, Tag } from 'antd';
+import { App, Button, Table, Tag } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import dayjs from 'dayjs';
 import { useAuthStore } from '@/lib/auth.store';
@@ -17,6 +16,8 @@ import { adminApi } from '@/lib/admin.api';
 import type { AdminCustomerItem, CustomerVerificationStatus } from '@/lib/admin.api';
 import AdminSidebar from '../../components/AdminSidebar';
 import AdminHeader from '../../components/AdminHeader';
+import AdminSearchBar from '../../components/AdminSearchBar';
+import { matchesQuery } from '@/lib/admin-list';
 import { CUSTOMER_STATUS } from './customer-status';
 
 // Khách tự xác thực bằng eKYC; trang này để theo dõi, không duyệt tay.
@@ -75,12 +76,7 @@ export default function AdminVerifyCustomersPage() {
     if (c.account?.role === 'ADMIN') return false;
 
     const matchTab = activeTab === 'ALL' || TAB_STATUSES[activeTab].includes(c.verificationStatus);
-    const keyword = searchText.toLowerCase();
-    const matchSearch =
-      !keyword ||
-      nameOf(c).toLowerCase().includes(keyword) ||
-      emailOf(c).toLowerCase().includes(keyword) ||
-      c.phone?.includes(keyword);
+    const matchSearch = matchesQuery(searchText, [nameOf(c), emailOf(c), c.phone]);
     return matchTab && matchSearch;
   });
 
@@ -166,7 +162,7 @@ export default function AdminVerifyCustomersPage() {
     <div className="flex h-screen bg-[#F6F4FC]">
       <AdminSidebar />
       <div className="flex-1 flex flex-col overflow-hidden">
-        <AdminHeader searchPlaceholder="Tìm kiếm khách hàng..." />
+        <AdminHeader />
         <main className="flex-1 overflow-y-auto p-6">
           <div className="max-w-[1200px] mx-auto">
             {/* Page Header */}
@@ -180,6 +176,15 @@ export default function AdminVerifyCustomersPage() {
               <Button icon={<DownloadOutlined />} className="!rounded-xl !border-[#ECE7FA] !text-[#4B4764] !font-medium">
                 Xuất danh sách
               </Button>
+            </div>
+
+            {/* Ô tìm nằm trên tab */}
+            <div className="mb-3">
+              <AdminSearchBar
+                query={searchText}
+                onQueryChange={setSearchText}
+                placeholder="Tìm theo tên, email hoặc số điện thoại"
+              />
             </div>
 
             {/* Filter Tabs */}
@@ -197,18 +202,6 @@ export default function AdminVerifyCustomersPage() {
                   {tab.label}
                 </button>
               ))}
-            </div>
-
-            {/* Search */}
-            <div className="mb-4">
-              <Input
-                placeholder="Tìm theo tên, email, SĐT..."
-                prefix={<SearchOutlined className="text-[#A098C2]" />}
-                value={searchText}
-                onChange={(e) => setSearchText(e.target.value)}
-                className="!rounded-xl !w-80 !bg-white !border-[#ECE7FA]"
-                allowClear
-              />
             </div>
 
             {/* Table */}

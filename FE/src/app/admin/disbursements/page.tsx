@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   BankOutlined,
@@ -23,6 +23,7 @@ import {
   Input,
   Modal,
   Segmented,
+  Select,
   Spin,
   Table,
   Tag,
@@ -40,8 +41,21 @@ import {
 } from '@/lib/admin.api';
 import { paymentClaimsApi } from '@/lib/payment-claims.api';
 import { banksApi, type BankItem } from '@/lib/banks.api';
+import { fetchAllPages, matchesQuery } from '@/lib/admin-list';
 import AdminSidebar from '../components/AdminSidebar';
 import AdminHeader from '../components/AdminHeader';
+import AdminSearchBar from '../components/AdminSearchBar';
+import {
+  DEFAULT_TIME_SORT,
+  type Recipient,
+  type StageFilter,
+  type TimeSort,
+  type TimeSortField,
+  compareByTime,
+  matchesStage,
+  nextTimeSort,
+  stageOf,
+} from './disbursement-sort';
 
 const normalizeBankKey = (v?: string | null) =>
   (v || '')
@@ -163,8 +177,35 @@ const remainingLabel = (eligibleAt: string) => {
   return hours < 24 ? `${hours} giờ` : `${Math.ceil(hours / 24)} ngày`;
 };
 
-const recipientOf = (record: DisbursementItem) =>
+const recipientOf = (record: DisbursementItem): Recipient =>
   record.recipient ?? (record.customerId ? 'CUSTOMER' : record.providerId ? 'PROVIDER' : 'OTHER');
+
+const STAGE_FILTER_OPTIONS = [
+  { value: '', label: 'Tất cả tình trạng' },
+  { value: 'ready', label: 'Chi được ngay' },
+  { value: 'missing', label: 'Thiếu tài khoản' },
+  { value: 'waiting', label: 'Đang chờ hết thời gian khiếu nại' },
+];
+
+const RECIPIENT_FILTER_OPTIONS = [
+  { value: '', label: 'Tất cả người nhận' },
+  { value: 'CUSTOMER', label: 'Khách hàng' },
+  { value: 'PROVIDER', label: 'Nhà vườn' },
+  { value: 'OTHER', label: 'Người ngoài' },
+];
+
+const TYPE_FILTER_OPTIONS = [
+  { value: '', label: 'Tất cả loại lệnh' },
+  ...(Object.keys(TYPE_LABELS) as DisbursementType[]).map((t) => ({ value: t, label: TYPE_LABELS[t] })),
+];
+
+// Tải hết lệnh chi theo trạng thái (BE chia trang, tối đa 50 dòng/lần).
+const loadAllDisbursements = (status: FilterStatus) =>
+  fetchAllPages(
+    (page, limit) =>
+      adminApi.listDisbursements({ status: status === 'ALL' ? undefined : status, page, limit }),
+    (row) => row.id,
+  );
 
 // Người ngoài không có hồ sơ → lấy tên chủ tài khoản ngân hàng admin đã nhập.
 const recipientNameOf = (record: DisbursementItem) =>
@@ -184,10 +225,16 @@ export default function AdminDisbursementsPage() {
   const [banks, setBanks] = useState<BankItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [items, setItems] = useState<DisbursementItem[]>([]);
-  const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [limit] = useState(10);
   const [statusFilter, setStatusFilter] = useState<FilterStatus>('ALL');
+
+  // Tìm, lọc, sắp xếp trên trình duyệt (BE chưa nhận các tham số này).
+  const [query, setQuery] = useState('');
+  const [recipientFilter, setRecipientFilter] = useState<'' | Recipient>('');
+  const [stageFilter, setStageFilter] = useState<StageFilter>('');
+  const [typeFilter, setTypeFilter] = useState<'' | DisbursementType>('');
+  const [timeSort, setTimeSort] = useState<TimeSort>(DEFAULT_TIME_SORT);
 
   const [payModalOpen, setPayModalOpen] = useState(false);
   const [selectedItem, setSelectedItem] = useState<DisbursementItem | null>(null);
@@ -201,6 +248,15 @@ export default function AdminDisbursementsPage() {
     banksApi.list().then(setBanks).catch(() => {});
   }, []);
 
+  const resetFilters = () => {
+    setQuery('');
+    setRecipientFilter('');
+    setStageFilter('');
+    setTypeFilter('');
+    setTimeSort(DEFAULT_TIME_SORT);
+    setPage(1);
+  };
+
   useEffect(() => {
     if (!mounted) return;
     if (!isAuthenticated || user?.role !== 'ADMIN') {
@@ -209,16 +265,10 @@ export default function AdminDisbursementsPage() {
   }, [mounted, isAuthenticated, user, router]);
 
   const fetchDisbursements = useCallback(
-    async (targetPage = page, targetStatus = statusFilter) => {
+    async (targetStatus = statusFilter) => {
       setLoading(true);
       try {
-        const res = await adminApi.listDisbursements({
-          status: targetStatus === 'ALL' ? undefined : targetStatus,
-          page: targetPage,
-          limit,
-        });
-        setItems(res.data || []);
-        setTotal(res.total || 0);
+        setItems(await loadAllDisbursements(targetStatus));
       } catch (err: any) {
         message.error(
           err?.response?.data?.message || 'Không thể tải danh sách lệnh giải ngân.'
@@ -227,14 +277,45 @@ export default function AdminDisbursementsPage() {
         setLoading(false);
       }
     },
-    [page, statusFilter, limit, message]
+    [statusFilter, message]
   );
 
   useEffect(() => {
     if (mounted && isAuthenticated && user?.role === 'ADMIN') {
-      fetchDisbursements(page, statusFilter);
+      fetchDisbursements(statusFilter);
     }
-  }, [mounted, isAuthenticated, user, page, statusFilter, fetchDisbursements]);
+  }, [mounted, isAuthenticated, user, statusFilter, fetchDisbursements]);
+
+  const visibleItems = useMemo(() => {
+    const rows = items.filter(
+      (r) =>
+        matchesQuery(query, [
+          r.orderCode,
+          r.payoutCode,
+          r.transferContent,
+          recipientNameOf(r),
+          r.bank?.bankAccount,
+          r.bank?.bankHolder,
+          r.bank?.bankName,
+          TYPE_LABELS[r.type],
+        ]) &&
+        (!recipientFilter || recipientOf(r) === recipientFilter) &&
+        matchesStage(r, stageFilter) &&
+        (!typeFilter || r.type === typeFilter),
+    );
+    return rows.sort(compareByTime(timeSort));
+  }, [items, query, recipientFilter, stageFilter, typeFilter, timeSort]);
+
+  // Lọc đổi làm danh sách ngắn lại → đưa về trang cuối còn dữ liệu.
+  const lastPage = Math.max(1, Math.ceil(visibleItems.length / limit));
+  useEffect(() => {
+    if (page > lastPage) setPage(lastPage);
+  }, [page, lastPage]);
+
+  const hasFilter =
+    Boolean(query || recipientFilter || stageFilter || typeFilter) ||
+    timeSort.field !== DEFAULT_TIME_SORT.field ||
+    timeSort.dir !== DEFAULT_TIME_SORT.dir;
 
   // Đóng hộp chuyển khoản khi lệnh đã được xác nhận (bởi ngân hàng hoặc ai khác) và báo cho admin.
   const finishAsPaid = useCallback(
@@ -253,9 +334,8 @@ export default function AdminDisbursementsPage() {
   );
 
   // Khi đang mở QR: hỏi lại danh sách mỗi 3 giây (chạy ngầm, không hiện vòng xoay / lỗi) để thấy
-  // ngân hàng tự xác nhận. Không có API lấy 1 lệnh nên đọc lại đúng trang + bộ lọc đang xem.
-  const pollState = useRef({ page, statusFilter, submitting, selected: selectedItem, inFlight: false });
-  pollState.current.page = page;
+  // ngân hàng tự xác nhận. Không có API lấy 1 lệnh nên đọc lại danh sách theo trạng thái đang xem.
+  const pollState = useRef({ statusFilter, submitting, selected: selectedItem, inFlight: false });
   pollState.current.statusFilter = statusFilter;
   pollState.current.submitting = submitting;
   pollState.current.selected = selectedItem;
@@ -269,15 +349,9 @@ export default function AdminDisbursementsPage() {
       if (s.inFlight || s.submitting || document.visibilityState !== 'visible') return;
       s.inFlight = true;
       try {
-        const res = await adminApi.listDisbursements({
-          status: s.statusFilter === 'ALL' ? undefined : s.statusFilter,
-          page: s.page,
-          limit,
-        });
+        const rows = await loadAllDisbursements(s.statusFilter);
         if (stopped) return;
-        const rows = res.data || [];
         setItems(rows);
-        setTotal(res.total || 0);
         const fresh = rows.find((r) => r.id === watchedId);
         if (fresh?.status === 'PAID') {
           finishAsPaid(fresh, fresh.paidSource);
@@ -296,7 +370,7 @@ export default function AdminDisbursementsPage() {
       stopped = true;
       window.clearInterval(timer);
     };
-  }, [watchedId, limit, finishAsPaid]);
+  }, [watchedId, finishAsPaid]);
 
   const handleOpenPayModal = (record: DisbursementItem) => {
     setSelectedItem(record);
@@ -345,7 +419,7 @@ export default function AdminDisbursementsPage() {
       );
       setPayModalOpen(false);
       setSelectedItem(null);
-      await fetchDisbursements(page, statusFilter);
+      await fetchDisbursements(statusFilter);
     } catch (err: any) {
       if (err?.errorFields) return;
       // Interceptor đã đổi data.message thành câu tiếng Việt → rẽ nhánh theo mã gốc (rawCode).
@@ -354,7 +428,7 @@ export default function AdminDisbursementsPage() {
       // coi như thành công rồi tải lại; cột Trạng thái sẽ cho biết ai xác nhận.
       if (code === 'DISBURSEMENT_ALREADY_PAID') {
         finishAsPaid(selectedItem, null);
-        await fetchDisbursements(page, statusFilter);
+        await fetchDisbursements(statusFilter);
         return;
       }
       const friendly =
@@ -365,7 +439,7 @@ export default function AdminDisbursementsPage() {
       // Lệnh vừa được người khác xác nhận / hồ sơ ngân hàng vừa đổi → tải lại cho đúng trạng thái.
       if (code && MARK_PAID_ERRORS[code]) {
         setPayModalOpen(false);
-        await fetchDisbursements(page, statusFilter);
+        await fetchDisbursements(statusFilter);
       }
     } finally {
       setSubmitting(false);
@@ -390,10 +464,24 @@ export default function AdminDisbursementsPage() {
     </div>
   );
 
-  const pendingEligibleCount = items.filter(
-    (i) => i.status === 'PENDING' && i.isEligible
-  ).length;
-  const paidCount = items.filter((i) => i.status === 'PAID').length;
+  // Ô thống kê đếm trên toàn bộ danh sách đã lọc (không còn chỉ đếm 10 dòng của trang).
+  const readyCount = visibleItems.filter((i) => stageOf(i) === 1).length;
+  const paidCount = visibleItems.filter((i) => i.status === 'PAID').length;
+
+  // Sắp theo thời gian: bấm tiêu đề cột "Ngày đủ điều kiện" hoặc "Trạng thái / ngày chuyển".
+  const sortableColumn = (field: TimeSortField, tooltip: string) => ({
+    sorter: true,
+    sortOrder:
+      timeSort.field === field ? (timeSort.dir === 'asc' ? ('ascend' as const) : ('descend' as const)) : null,
+    sortDirections: ['ascend', 'descend', 'ascend'] as ('ascend' | 'descend')[],
+    showSorterTooltip: { title: tooltip },
+    onHeaderCell: () => ({
+      onClick: () => {
+        setTimeSort((cur) => nextTimeSort(cur, field));
+        setPage(1);
+      },
+    }),
+  });
 
   const columns: ColumnsType<DisbursementItem> = [
     {
@@ -500,6 +588,7 @@ export default function AdminDisbursementsPage() {
       title: 'Ngày đủ điều kiện',
       dataIndex: 'eligibleAt',
       key: 'eligibleAt',
+      ...sortableColumn('eligibleAt', 'Bấm để sắp theo ngày đủ điều kiện (bấm lại để đảo chiều)'),
       render: (val: string, record) => (
         <div className="text-xs">
           <div className="font-medium text-[#1E1B2E]">
@@ -517,8 +606,9 @@ export default function AdminDisbursementsPage() {
       ),
     },
     {
-      title: 'Trạng thái',
+      title: 'Trạng thái / ngày chuyển',
       key: 'status',
+      ...sortableColumn('paidAt', 'Bấm để sắp theo ngày chuyển (bấm lại để đảo chiều)'),
       render: (_, record) =>
         record.status === 'PAID' ? (
           <div className="text-xs">
@@ -643,7 +733,7 @@ export default function AdminDisbursementsPage() {
             </div>
             <Button
               icon={<ReloadOutlined />}
-              onClick={() => fetchDisbursements(page, statusFilter)}
+              onClick={() => fetchDisbursements(statusFilter)}
               className="!rounded-xl !border-[#ECE7FA] text-[#6027D2] font-semibold"
             >
               Làm mới
@@ -658,7 +748,7 @@ export default function AdminDisbursementsPage() {
               </div>
               <div>
                 <p className="text-xs text-[#6E6A8A]">Tổng lệnh chi (theo bộ lọc)</p>
-                <p className="text-xl font-extrabold text-[#1E1B2E]">{total}</p>
+                <p className="text-xl font-extrabold text-[#1E1B2E]">{visibleItems.length}</p>
               </div>
             </div>
             <div className="bg-white p-4 rounded-2xl border border-[#ECE7FA] flex items-center gap-3">
@@ -666,10 +756,8 @@ export default function AdminDisbursementsPage() {
                 <ClockCircleOutlined />
               </div>
               <div>
-                <p className="text-xs text-[#6E6A8A]">Đủ điều kiện chi (trang này)</p>
-                <p className="text-xl font-extrabold text-[#D97706]">
-                  {pendingEligibleCount}
-                </p>
+                <p className="text-xs text-[#6E6A8A]">Chi được ngay (theo bộ lọc)</p>
+                <p className="text-xl font-extrabold text-[#D97706]">{readyCount}</p>
               </div>
             </div>
             <div className="bg-white p-4 rounded-2xl border border-[#ECE7FA] flex items-center gap-3">
@@ -677,41 +765,112 @@ export default function AdminDisbursementsPage() {
                 <CheckCircleOutlined />
               </div>
               <div>
-                <p className="text-xs text-[#6E6A8A]">Đã chuyển (trang này)</p>
+                <p className="text-xs text-[#6E6A8A]">Đã chuyển (theo bộ lọc)</p>
                 <p className="text-xl font-extrabold text-[#059669]">{paidCount}</p>
               </div>
             </div>
           </div>
 
-          {/* Filter & Table */}
+          {/* Tìm, lọc, sắp xếp & bảng */}
           <div className="bg-white rounded-2xl border border-[#ECE7FA] p-5 shadow-xs flex flex-col gap-4">
-            <Segmented
-              value={statusFilter}
-              onChange={(val) => {
+            <AdminSearchBar
+              query={query}
+              onQueryChange={(v) => {
+                setQuery(v);
                 setPage(1);
-                setStatusFilter(val as FilterStatus);
               }}
-              options={[
-                { label: 'Tất cả', value: 'ALL' },
-                { label: 'Chờ chuyển khoản', value: 'PENDING' },
-                { label: 'Đã chuyển', value: 'PAID' },
-              ]}
-              className="!bg-[#F6F4FC] font-semibold text-xs"
+              placeholder="Tìm theo mã đơn, mã lệnh chi, tên người nhận, số tài khoản"
             />
+
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <Segmented
+                value={statusFilter}
+                onChange={(val) => {
+                  setPage(1);
+                  setStatusFilter(val as FilterStatus);
+                }}
+                options={[
+                  { label: 'Tất cả', value: 'ALL' },
+                  { label: 'Chờ chuyển khoản', value: 'PENDING' },
+                  { label: 'Đã chuyển', value: 'PAID' },
+                ]}
+                className="!bg-[#F6F4FC] font-semibold text-xs"
+              />
+              {hasFilter && (
+                <Button
+                  onClick={resetFilters}
+                  className="!rounded-xl !border-dashed !border-[#DDD6FE] !text-[#6027D2] !text-xs !font-semibold"
+                >
+                  Về mặc định
+                </Button>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-3 border-t border-[#ECE7FA]">
+              {(
+                [
+                  {
+                    id: 'disb-recipient',
+                    label: 'Người nhận',
+                    value: recipientFilter,
+                    options: RECIPIENT_FILTER_OPTIONS,
+                    onChange: (v: string) => setRecipientFilter(v as '' | Recipient),
+                  },
+                  {
+                    id: 'disb-stage',
+                    label: 'Tình trạng',
+                    value: stageFilter,
+                    options: STAGE_FILTER_OPTIONS,
+                    onChange: (v: string) => setStageFilter(v as StageFilter),
+                  },
+                  {
+                    id: 'disb-type',
+                    label: 'Loại lệnh',
+                    value: typeFilter,
+                    options: TYPE_FILTER_OPTIONS,
+                    onChange: (v: string) => setTypeFilter(v as '' | DisbursementType),
+                  },
+                ] as const
+              ).map((f) => (
+                <div key={f.id} className="flex flex-col gap-1 min-w-0">
+                  <label htmlFor={f.id} className="text-[11px] font-bold uppercase tracking-wide text-[#6E6A8A]">
+                    {f.label}
+                  </label>
+                  <Select
+                    id={f.id}
+                    value={f.value}
+                    options={[...f.options]}
+                    onChange={(v) => {
+                      f.onChange(v);
+                      setPage(1);
+                    }}
+                    popupMatchSelectWidth={false}
+                    className="w-full"
+                  />
+                </div>
+              ))}
+            </div>
 
             <Table
               rowKey="id"
               columns={columns}
-              dataSource={items}
+              dataSource={visibleItems}
               loading={loading}
+              scroll={{ x: 980 }}
               pagination={{
                 current: page,
                 pageSize: limit,
-                total,
+                total: visibleItems.length,
                 onChange: (p) => setPage(p),
                 showSizeChanger: false,
+                showTotal: (t) => `${t} lệnh chi`,
               }}
-              locale={{ emptyText: 'Chưa có lệnh giải ngân nào.' }}
+              locale={{
+                emptyText:
+                  items.length && !visibleItems.length
+                    ? 'Không có lệnh chi nào khớp điều kiện. Bấm “Về mặc định” để xem lại tất cả.'
+                    : 'Chưa có lệnh giải ngân nào.',
+              }}
             />
           </div>
         </main>
