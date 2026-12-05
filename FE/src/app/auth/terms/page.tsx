@@ -20,14 +20,14 @@ import {
 const termsSections: DocumentSection[] = [
   {
     id: 'section-1',
-    title: '1. Vai trò của Nền tảng (Marketplace)',
+    title: '1. Vai trò của Nền tảng',
     icon: <SafetyCertificateOutlined className="text-[#6027D2]" />,
     rawText:
-      'LanCare Hub hoạt động như một nền tảng kết nối (marketplace) giữa người sở hữu hoa lan (Khách hàng) và các chuyên gia/nhà vườn chăm sóc lan (Nhà cung cấp dịch vụ). Chúng tôi cung cấp hạ tầng công nghệ để tạo điều kiện thuận lợi cho việc đặt lịch, thanh toán và theo dõi quá trình chăm sóc. Chúng tôi không trực tiếp cung cấp dịch vụ chăm sóc cây trồng và không phải là một bên trong hợp đồng dịch vụ giữa Khách hàng và Nhà cung cấp, trừ khi được nêu rõ khác đi.',
+      'LanCare Hub hoạt động như một nền tảng kết nối giữa người sở hữu hoa lan (Khách hàng) và các chuyên gia/nhà vườn chăm sóc lan (Nhà cung cấp dịch vụ). Chúng tôi cung cấp hạ tầng công nghệ để tạo điều kiện thuận lợi cho việc đặt lịch, thanh toán và theo dõi quá trình chăm sóc. Chúng tôi không trực tiếp cung cấp dịch vụ chăm sóc cây trồng và không phải là một bên trong hợp đồng dịch vụ giữa Khách hàng và Nhà cung cấp, trừ khi được nêu rõ khác đi.',
     content: (
       <>
         <p>
-          LanCare Hub hoạt động như một nền tảng kết nối (marketplace) giữa người sở hữu hoa lan
+          LanCare Hub hoạt động như một nền tảng kết nối giữa người sở hữu hoa lan
           (Khách hàng) và các chuyên gia/nhà vườn chăm sóc lan (Nhà cung cấp dịch vụ). Chúng tôi cung
           cấp hạ tầng công nghệ để tạo điều kiện thuận lợi cho việc đặt lịch, thanh toán và theo dõi
           quá trình chăm sóc.
@@ -55,7 +55,7 @@ const termsSections: DocumentSection[] = [
   },
   {
     id: 'section-3',
-    title: '3. Trách nhiệm của Nhà vườn (Provider)',
+    title: '3. Trách nhiệm của Nhà vườn',
     rawText:
       'Cung cấp dịch vụ chăm sóc với chất lượng tốt nhất, đúng theo tiêu chuẩn đã cam kết trên nền tảng. Bảo quản tài sản (cây lan) của khách hàng cẩn thận trong suốt quá trình chăm sóc. Cập nhật báo cáo tình trạng thường xuyên và trung thực qua hệ thống của LanCare Hub. Bảo mật thông tin của khách hàng theo quy định của pháp luật.',
     content: (
@@ -72,7 +72,7 @@ const termsSections: DocumentSection[] = [
     title: '4. Yêu cầu bắt buộc về Hình ảnh',
     icon: <CameraOutlined className="text-emerald-600" />,
     rawText:
-      'Để đảm bảo tính minh bạch và làm căn cứ giải quyết tranh chấp (nếu có), cả hai bên BẮT BUỘC phải chụp và tải lên hình ảnh tình trạng cây: Quy chuẩn hình ảnh hợp lệ: Chụp rõ toàn bộ cây, bao gồm cả chậu và giá thể. Chụp cận cảnh (macro) các dấu hiệu bất thường (đốm lá, rễ hỏng, nấm bệnh) nếu có. Hình ảnh phải có metadata ghi nhận thời gian thực (hệ thống sẽ tự động trích xuất). Độ phân giải tối thiểu 1080p, ánh sáng rõ ràng.',
+      'Để đảm bảo tính minh bạch và làm căn cứ giải quyết tranh chấp (nếu có), cả hai bên BẮT BUỘC phải chụp và tải lên hình ảnh tình trạng cây: Quy chuẩn hình ảnh hợp lệ: Chụp rõ toàn bộ cây, bao gồm cả chậu và giá thể. Chụp cận cảnh các dấu hiệu bất thường (đốm lá, rễ hỏng, nấm bệnh) nếu có. Hình ảnh phải có dữ liệu ghi nhận thời gian thực (hệ thống sẽ tự động trích xuất). Độ phân giải tối thiểu 1080p, ánh sáng rõ ràng.',
     content: (
       <div className="space-y-3">
         <p>
@@ -84,8 +84,8 @@ const termsSections: DocumentSection[] = [
           <h4 className="text-[13px] font-bold text-[#1E1B2E] mb-2">Quy chuẩn hình ảnh hợp lệ:</h4>
           <ul className="list-disc pl-5 space-y-1 text-[#4A4660]">
             <li>Chụp rõ toàn bộ cây, bao gồm cả chậu và giá thể.</li>
-            <li>Chụp cận cảnh (macro) các dấu hiệu bất thường (đốm lá, rễ hỏng, nấm bệnh) nếu có.</li>
-            <li>Hình ảnh phải có metadata ghi nhận thời gian thực (hệ thống sẽ tự động trích xuất).</li>
+            <li>Chụp cận cảnh các dấu hiệu bất thường (đốm lá, rễ hỏng, nấm bệnh) nếu có.</li>
+            <li>Hình ảnh phải có dữ liệu ghi nhận thời gian thực (hệ thống sẽ tự động trích xuất).</li>
             <li>Độ phân giải tối thiểu 1080p, ánh sáng rõ ràng.</li>
           </ul>
         </div>
@@ -94,19 +94,19 @@ const termsSections: DocumentSection[] = [
   },
   {
     id: 'section-5',
-    title: '5. Quy trình Check-in / Check-out',
+    title: '5. Quy trình nhận cây / trả cây',
     rawText:
-      'Check-in (Bàn giao): Quá trình dịch vụ chỉ chính thức bắt đầu khi Nhà vườn xác nhận đã nhận cây và hoàn tất tải lên hình ảnh Check-in trên ứng dụng. Khách hàng có 24h để khiếu nại về báo cáo Check-in của nhà vườn. Check-out (Hoàn trả): Dịch vụ kết thúc khi Nhà vườn thực hiện Check-out trên hệ thống kèm hình ảnh minh chứng, và Khách hàng xác nhận đã nhận lại cây an toàn.',
+      'Nhận cây (Bàn giao): Quá trình dịch vụ chỉ chính thức bắt đầu khi Nhà vườn xác nhận đã nhận cây và hoàn tất tải lên hình ảnh nhận cây trên ứng dụng. Khách hàng có 24h để khiếu nại về biên bản nhận cây của nhà vườn. Trả cây (Hoàn trả): Dịch vụ kết thúc khi Nhà vườn chốt biên bản trả cây trên hệ thống kèm hình ảnh minh chứng, và Khách hàng xác nhận đã nhận lại cây an toàn.',
     content: (
       <div className="space-y-2">
         <p>
-          <strong className="text-[#1E1B2E]">Check-in (Bàn giao):</strong> Quá trình dịch vụ chỉ
-          chính thức bắt đầu khi Nhà vườn xác nhận đã nhận cây và hoàn tất tải lên hình ảnh Check-in
-          trên ứng dụng. Khách hàng có 24h để khiếu nại về báo cáo Check-in của nhà vườn.
+          <strong className="text-[#1E1B2E]">Nhận cây (Bàn giao):</strong> Quá trình dịch vụ chỉ
+          chính thức bắt đầu khi Nhà vườn xác nhận đã nhận cây và hoàn tất tải lên hình ảnh nhận cây
+          trên ứng dụng. Khách hàng có 24h để khiếu nại về biên bản nhận cây của nhà vườn.
         </p>
         <p>
-          <strong className="text-[#1E1B2E]">Check-out (Hoàn trả):</strong> Dịch vụ kết thúc khi Nhà
-          vườn thực hiện Check-out trên hệ thống kèm hình ảnh minh chứng, và Khách hàng xác nhận đã nhận
+          <strong className="text-[#1E1B2E]">Trả cây (Hoàn trả):</strong> Dịch vụ kết thúc khi Nhà
+          vườn chốt biên bản trả cây trên hệ thống kèm hình ảnh minh chứng, và Khách hàng xác nhận đã nhận
           lại cây an toàn.
         </p>
       </div>
@@ -114,14 +114,14 @@ const termsSections: DocumentSection[] = [
   },
   {
     id: 'section-6',
-    title: '6. Gắn cờ "Rủi ro cao" (High Risk Flag)',
+    title: '6. Gắn cờ "Rủi ro cao"',
     icon: <WarningOutlined className="text-amber-500" />,
     rawText:
-      'Nhà vườn có quyền gắn cờ "Rủi ro cao" trong bước Check-in nếu phát hiện cây lan đang trong tình trạng nguy kịch (bệnh lý nặng, thối nhũn lan rộng, rễ hỏng hoàn toàn). Khi cờ này được kích hoạt, Khách hàng phải xác nhận đồng ý miễn trừ một phần hoặc toàn bộ trách nhiệm bồi thường cho Nhà vườn nếu cây không thể phục hồi, trước khi dịch vụ bắt đầu.',
+      'Nhà vườn có quyền gắn cờ "Rủi ro cao" trong bước nhận cây nếu phát hiện cây lan đang trong tình trạng nguy kịch (bệnh lý nặng, thối nhũn lan rộng, rễ hỏng hoàn toàn). Khi cờ này được kích hoạt, Khách hàng phải xác nhận đồng ý miễn trừ một phần hoặc toàn bộ trách nhiệm bồi thường cho Nhà vườn nếu cây không thể phục hồi, trước khi dịch vụ bắt đầu.',
     content: (
       <div className="p-4 rounded-xl bg-amber-50/70 border border-amber-200/80 text-amber-900">
         <p>
-          Nhà vườn có quyền gắn cờ &ldquo;Rủi ro cao&rdquo; trong bước Check-in nếu phát hiện cây lan
+          Nhà vườn có quyền gắn cờ &ldquo;Rủi ro cao&rdquo; trong bước nhận cây nếu phát hiện cây lan
           đang trong tình trạng nguy kịch (bệnh lý nặng, thối nhũn lan rộng, rễ hỏng hoàn toàn). Khi cờ
           này được kích hoạt, Khách hàng phải xác nhận đồng ý miễn trừ một phần hoặc toàn bộ trách nhiệm
           bồi thường cho Nhà vườn nếu cây không thể phục hồi, trước khi dịch vụ bắt đầu.
@@ -143,7 +143,7 @@ const termsSections: DocumentSection[] = [
   },
   {
     id: 'section-8',
-    title: '8. Dịch vụ phát sinh (Add-ons)',
+    title: '8. Dịch vụ phát sinh',
     rawText:
       'Mọi dịch vụ phát sinh ngoài gói ban đầu (thay chậu, xử lý thuốc đặc trị, giá thể mới) phải được tạo yêu cầu trên hệ thống và được Khách hàng phê duyệt trước khi thực hiện.',
     content: (
@@ -158,18 +158,18 @@ const termsSections: DocumentSection[] = [
     title: '9. Thanh toán & Cổng VNPay',
     icon: <CreditCardOutlined className="text-[#6027D2]" />,
     rawText:
-      'Mọi giao dịch trên LanCare Hub được xử lý bảo mật thông qua cổng thanh toán VNPay. Khách hàng thanh toán trước 100% giá trị hợp đồng dịch vụ. Số tiền này sẽ được LanCare Hub giữ (Tạm giữ/Escrow) và chỉ giải ngân cho Nhà vườn sau khi dịch vụ hoàn tất thành công (Check-out).',
+      'Mọi giao dịch trên LanCare Hub được xử lý bảo mật thông qua cổng thanh toán VNPay. Khách hàng thanh toán trước 100% giá trị hợp đồng dịch vụ. Số tiền này sẽ được LanCare Hub tạm giữ và chỉ giải ngân cho Nhà vườn sau khi dịch vụ hoàn tất thành công (trả cây).',
     content: (
       <p>
         Mọi giao dịch trên LanCare Hub được xử lý bảo mật thông qua cổng thanh toán VNPay. Khách hàng
-        thanh toán trước 100% giá trị hợp đồng dịch vụ. Số tiền này sẽ được LanCare Hub giữ (Tạm
-        giữ/Escrow) và chỉ giải ngân cho Nhà vườn sau khi dịch vụ hoàn tất thành công (Check-out).
+        thanh toán trước 100% giá trị hợp đồng dịch vụ. Số tiền này sẽ được LanCare Hub tạm
+        giữ và chỉ giải ngân cho Nhà vườn sau khi dịch vụ hoàn tất thành công (trả cây).
       </p>
     ),
   },
   {
     id: 'section-10',
-    title: '10. Phí nền tảng (Platform Fee)',
+    title: '10. Phí nền tảng',
     rawText:
       'LanCare Hub thu phí nền tảng cố định là 18% trên tổng giá trị mỗi giao dịch thành công. Khoản phí này được khấu trừ trực tiếp từ khoản thanh toán chuyển cho Nhà vườn. Phí này bao gồm phí duy trì hệ thống, dịch vụ khách hàng, xử lý thanh toán và hỗ trợ giải quyết tranh chấp.',
     content: (
@@ -185,11 +185,11 @@ const termsSections: DocumentSection[] = [
     id: 'section-11',
     title: '11. Chính sách Hoàn tiền',
     rawText:
-      'Khách hàng được hoàn tiền 100% nếu hủy lịch trước khi Nhà vườn Check-in tiếp nhận cây. Sau khi Check-in, số tiền hoàn lại sẽ được tính theo tỷ lệ dịch vụ thực tế đã thực hiện trừ đi chi phí phát sinh (nếu có).',
+      'Khách hàng được hoàn tiền 100% nếu hủy lịch trước khi Nhà vườn tiếp nhận cây. Sau khi nhận cây, số tiền hoàn lại sẽ được tính theo tỷ lệ dịch vụ thực tế đã thực hiện trừ đi chi phí phát sinh (nếu có).',
     content: (
       <p>
-        Khách hàng được hoàn tiền 100% nếu hủy lịch trước khi Nhà vườn Check-in tiếp nhận cây. Sau khi
-        Check-in, số tiền hoàn lại sẽ được tính theo tỷ lệ dịch vụ thực tế đã thực hiện trừ đi chi phí
+        Khách hàng được hoàn tiền 100% nếu hủy lịch trước khi Nhà vườn tiếp nhận cây. Sau khi
+        nhận cây, số tiền hoàn lại sẽ được tính theo tỷ lệ dịch vụ thực tế đã thực hiện trừ đi chi phí
         phát sinh (nếu có).
       </p>
     ),
@@ -199,7 +199,7 @@ const termsSections: DocumentSection[] = [
     title: '12. Giải quyết Tranh chấp dựa trên Bằng chứng Kỹ thuật số',
     icon: <AuditOutlined className="text-[#6027D2]" />,
     rawText:
-      'Trong trường hợp xảy ra tranh chấp giữa Khách hàng và Nhà vườn (ví dụ: cây bị hỏng, chết, hoặc không đúng tình trạng ban đầu), LanCare Hub sẽ đóng vai trò trung gian hòa giải. Nguyên tắc cốt lõi: Mọi quyết định phân xử của Ban Quản Trị LanCare Hub sẽ chỉ dựa trên các bằng chứng kỹ thuật số được ghi nhận hợp lệ trên hệ thống (Hình ảnh Check-in/Check-out, Báo cáo định kỳ, Tin nhắn nội bộ ứng dụng). Bất kỳ thỏa thuận hoặc bằng chứng nào nằm ngoài nền tảng (Zalo, gọi điện, tin nhắn SMS) sẽ KHÔNG được công nhận làm căn cứ giải quyết tranh chấp.',
+      'Trong trường hợp xảy ra tranh chấp giữa Khách hàng và Nhà vườn (ví dụ: cây bị hỏng, chết, hoặc không đúng tình trạng ban đầu), LanCare Hub sẽ đóng vai trò trung gian hòa giải. Nguyên tắc cốt lõi: Mọi quyết định phân xử của Ban Quản Trị LanCare Hub sẽ chỉ dựa trên các bằng chứng kỹ thuật số được ghi nhận hợp lệ trên hệ thống (Hình ảnh nhận cây/trả cây, Báo cáo định kỳ, Tin nhắn nội bộ ứng dụng). Bất kỳ thỏa thuận hoặc bằng chứng nào nằm ngoài nền tảng (Zalo, gọi điện, tin nhắn SMS) sẽ KHÔNG được công nhận làm căn cứ giải quyết tranh chấp.',
     content: (
       <div className="space-y-3">
         <p>
@@ -211,7 +211,7 @@ const termsSections: DocumentSection[] = [
           <p className="text-[#4A4660]">
             Mọi quyết định phân xử của Ban Quản Trị LanCare Hub sẽ{' '}
             <strong className="text-[#1E1B2E]">chỉ dựa trên các bằng chứng kỹ thuật số</strong> được
-            ghi nhận hợp lệ trên hệ thống (Hình ảnh Check-in/Check-out, Báo cáo định kỳ, Tin nhắn nội
+            ghi nhận hợp lệ trên hệ thống (Hình ảnh nhận cây/trả cây, Báo cáo định kỳ, Tin nhắn nội
             bộ ứng dụng). Bất kỳ thỏa thuận hoặc bằng chứng nào nằm ngoài nền tảng (Zalo, gọi điện, tin
             nhắn SMS) sẽ <strong className="text-[#1E1B2E]">KHÔNG</strong> được công nhận làm căn cứ
             giải quyết tranh chấp.

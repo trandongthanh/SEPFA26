@@ -18,6 +18,7 @@ import {
   providerApi,
 } from '@/lib/provider.api';
 import { readGps } from '@/lib/geo';
+import { getApiErrorCode } from '@/lib/api';
 
 /**
  * Vườn huỷ ở chặng nhận cây — POST /orders/:id/handover/cancel. Luật lấy đúng theo BE
@@ -246,7 +247,7 @@ export default function HandoverCancelModal({ orderId, onClose, onCancelled }: P
       const raw = err?.response?.data?.message || err?.message || 'Huỷ đơn thất bại.';
       const text = Array.isArray(raw) ? raw.join(', ') : String(raw);
       message.error(
-        text === 'INVALID_STATE_TRANSITION'
+        getApiErrorCode(err) === 'INVALID_STATE_TRANSITION'
           ? 'Trạng thái đơn vừa thay đổi. Vui lòng tải lại trang rồi thử lại.'
           : text,
       );

@@ -81,7 +81,7 @@ export default function EarlyReturnInfo({ order }: { order: OrderWithEarlyReturn
 
       <p className="text-xs text-[#6E6A8A] leading-relaxed m-0">
         Số tiền vườn nhận thực tế (sau phí nền tảng, cộng phí lấy cây) hiện ở khối quyết toán khi đơn hoàn tất.
-        Add-on khách đã trả mà vườn chưa làm: khách đã chọn giữ hoặc huỷ lúc bấm lấy sớm.
+        Dịch vụ thêm khách đã trả mà vườn chưa làm: khách đã chọn giữ hoặc huỷ lúc bấm lấy sớm.
       </p>
     </section>
   );

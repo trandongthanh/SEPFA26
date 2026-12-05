@@ -28,6 +28,17 @@ import { AddonsSection, CareReportsSection } from '../order-evidence';
 import { getApiErrorCode } from '@/lib/api';
 
 const NOTE_MAX = 4000;
+
+// Trạng thái phiên bàn giao (handovers.status) — hiện tiếng Việt, không hiện mã.
+const HANDOVER_STATUS_LABELS: Record<string, string> = {
+  IN_PROGRESS: 'Đang lập biên bản',
+  AWAITING_CUSTOMER: 'Chờ khách xác nhận',
+  AWAITING_DEPOSIT: 'Chờ vườn nộp ký quỹ',
+  CONFIRMED: 'Đã xác nhận',
+  AUTO_CONFIRMED: 'Tự xác nhận sau 48 giờ',
+  DISPUTED: 'Đang tranh chấp',
+  CANCELLED: 'Đã huỷ',
+};
 const fmtDate = (value: string | null | undefined) =>
   value ? dayjs(value).format('DD/MM/YYYY HH:mm') : '—';
 
@@ -126,7 +137,9 @@ function HandoverBlock({
     <div className="space-y-2">
       <div className="text-xs">
         <b className="text-[#1E1B2E]">{label}</b>{' '}
-        <Tag className="!rounded-md !text-[10px] !ml-1">{handover.status}</Tag>
+        <Tag className="!rounded-md !text-[10px] !ml-1">
+          {HANDOVER_STATUS_LABELS[handover.status] ?? 'Đang cập nhật'}
+        </Tag>
         <span className="text-[#6E6A8A]">
           {handover.confirmedAt ? `Khách xác nhận ${fmtDate(handover.confirmedAt)}` : 'Khách chưa xác nhận'}
         </span>
@@ -460,12 +473,14 @@ export default function AdminDisputeDetailPage() {
                     value={note}
                     onChange={(e) => setNote(e.target.value)}
                     maxLength={NOTE_MAX}
-                    showCount
                     autoSize={{ minRows: 3, maxRows: 8 }}
                     placeholder="VD: Biên bản nhận ghi cây khỏe, không cờ rủi ro; báo cáo kỳ 3–4 không có ảnh cây. Kết luận vườn làm chết cây."
                   />
+                  <div className="text-right text-xs text-[#8B86A4] tabular-nums">
+                    {note.length} / {NOTE_MAX}
+                  </div>
                 </div>
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <div className="flex flex-wrap items-center justify-between gap-2 mt-1 pt-3.5 border-t border-[#ECE7FA]">
                   <span className="text-xs text-[#6E6A8A]">
                     {decidedCount}/{d.plants.length} cây đã có kết luận
                     {decidedCount === d.plants.length && !note.trim() && ' · còn thiếu lý do phân xử'}

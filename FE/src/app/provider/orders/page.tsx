@@ -53,6 +53,7 @@ import ContractDocument from '../components/ContractDocument';
 import { isAddonBlockedByReturn, returnStartBlockedReason } from '../components/ReturnSchedulePanel';
 import { OrderReturnHint, OrderReturnTags } from '../components/OrderReturnBadges';
 import { useUrlParam } from '@/lib/search';
+import { getApiErrorCode } from '@/lib/api';
 
 const ORDERS_PAGE_SIZE = 10;
 const ORDER_TABS = [
@@ -554,7 +555,7 @@ function OrdersPageContent() {
         err?.response?.data?.message || err?.message || 'Không thể xử lý đơn hàng lúc này.';
       const msgText = Array.isArray(rawMsg) ? rawMsg.join(', ') : String(rawMsg);
       // Mã lỗi khác (vd PROVIDER_IDENTITY_INCOMPLETE) đã được lib/api.ts dịch sẵn sang tiếng Việt.
-      if (msgText.includes('INVALID_STATE_TRANSITION')) {
+      if (getApiErrorCode(err) === 'INVALID_STATE_TRANSITION') {
         message.warning('Trạng thái đơn hàng vừa thay đổi. Đang làm mới danh sách...');
         loadData();
       } else {
@@ -589,7 +590,7 @@ function OrdersPageContent() {
     } catch (err: any) {
       const rawMsg = err?.response?.data?.message || err?.message || 'Không thể ký hợp đồng lúc này.';
       const msgText = Array.isArray(rawMsg) ? rawMsg.join(', ') : String(rawMsg);
-      if (msgText.includes('INVALID_STATE_TRANSITION')) {
+      if (getApiErrorCode(err) === 'INVALID_STATE_TRANSITION') {
         message.warning('Trạng thái đơn hàng vừa thay đổi. Đang làm mới dữ liệu...');
         setSignConfirmModalOpen(false);
         loadData();
@@ -612,7 +613,7 @@ function OrdersPageContent() {
     } catch (err: any) {
       const rawMsg = err?.response?.data?.message || err?.message || 'Không thể bắt đầu bàn giao.';
       const msgText = Array.isArray(rawMsg) ? rawMsg.join(', ') : String(rawMsg);
-      if (msgText.includes('INVALID_STATE_TRANSITION')) {
+      if (getApiErrorCode(err) === 'INVALID_STATE_TRANSITION') {
         message.warning('Trạng thái đơn hàng vừa thay đổi. Đang làm mới danh sách...');
         loadData();
       } else {
@@ -1893,7 +1894,7 @@ function OrdersPageContent() {
                         : 'green'
                     }
                   >
-                    {disputeDetail.status}
+                    {disputeDetail.status === 'NEGOTIATING' ? 'Đang thương lượng' : disputeDetail.status === 'ADMIN_REVIEW' ? 'Chờ admin phân xử' : 'Đã giải quyết'}
                   </Tag>
                 </div>
                 {disputeDetail.status === 'NEGOTIATING' && disputeDetail.negotiationDueAt && (
@@ -2214,7 +2215,7 @@ function OrdersPageContent() {
           <div className="flex items-center gap-2.5">
             <AppstoreAddOutlined className="text-[#6027D2] text-lg" />
             <span className="font-bold text-[#1E1B2E]">
-              Dịch vụ phát sinh (Add-on) — Đơn #{addonOrder?.orderCode || '---'}
+              Dịch vụ thêm — Đơn #{addonOrder?.orderCode || '---'}
             </span>
           </div>
         }

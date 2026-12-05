@@ -12,6 +12,7 @@ import {
   WarningOutlined,
 } from '@ant-design/icons';
 import { providerApi } from '@/lib/provider.api';
+import { getApiErrorCode } from '@/lib/api';
 
 /**
  * Hộp thẩm định & bàn giao nhận cây (đơn HANDOVER_IN_PROGRESS) — dùng chung cho trang danh sách và chi tiết đơn.
@@ -147,7 +148,7 @@ export default function HandoverAssessModal({ orderId, onClose, onChanged }: Pro
     } catch (err: any) {
       const rawMsg = err?.response?.data?.message || err?.message || 'Không thể hoàn tất thẩm định bàn giao.';
       const msgText = Array.isArray(rawMsg) ? rawMsg.join(', ') : String(rawMsg);
-      if (msgText.includes('INVALID_STATE_TRANSITION')) {
+      if (getApiErrorCode(err) === 'INVALID_STATE_TRANSITION') {
         message.warning('Trạng thái đơn hàng vừa thay đổi. Đang làm mới dữ liệu...');
         onClose();
         onChanged();

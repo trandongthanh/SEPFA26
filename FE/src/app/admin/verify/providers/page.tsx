@@ -187,7 +187,7 @@ export default function AdminVerifyProvidersPage() {
             {/* Page Header */}
             <div className="flex items-center justify-between mb-6">
               <div>
-                <h1 className="text-2xl font-bold text-[#1E1B2E]">Duyệt Provider</h1>
+                <h1 className="text-2xl font-bold text-[#1E1B2E]">Duyệt nhà vườn</h1>
                 <p className="text-sm text-[#6E6A8A] mt-1">
                   Quản lý và xét duyệt hồ sơ đăng ký nhà cung cấp mới.
                 </p>

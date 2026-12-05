@@ -387,7 +387,7 @@ export default function AdminAbandonReviewDetailPage() {
                       {moneyRow('Trả lại tiền bảo đảm khai giá cho khách', s.declaredDepositReturned)}
                       {moneyRow('Trả lại tiền bảo đảm cho nhà vườn', s.securityDepositReturned)}
                       <p className="text-[11px] text-[#5F5A7A] m-0 leading-relaxed">
-                        Add-on khách đã trả mà vườn chưa làm sẽ được hoàn cho khách (đã cộng vào dòng “Khách được hoàn”).
+                        Dịch vụ thêm khách đã trả mà vườn chưa làm sẽ được hoàn cho khách (đã cộng vào dòng “Khách được hoàn”).
                         {o.isEarlyReturn && ' Phần công chưa dùng do khách lấy cây về sớm cũng đã được cộng vào.'}
                       </p>
                     </div>

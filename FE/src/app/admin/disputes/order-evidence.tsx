@@ -217,7 +217,7 @@ export function AddonsSection({ orderId }: { orderId: string }) {
     adminApi
       .listOrderAddons(orderId)
       .then((data) => !cancelled && setAddons(data))
-      .catch(() => !cancelled && setError('Không tải được add-on của đơn.'));
+      .catch(() => !cancelled && setError('Không tải được dịch vụ thêm của đơn.'));
     return () => {
       cancelled = true;
     };
@@ -226,7 +226,7 @@ export function AddonsSection({ orderId }: { orderId: string }) {
   return (
     <section className="bg-white rounded-2xl border border-[#ECE7FA] p-5 flex flex-col gap-3">
       <h3 className="text-sm font-bold text-[#1E1B2E] m-0">
-        Add-on – dịch vụ phát sinh {addons ? `(${addons.length})` : ''}
+        Dịch vụ thêm {addons ? `(${addons.length})` : ''}
       </h3>
       {error ? (
         <Alert type="warning" showIcon message={error} />
@@ -235,7 +235,7 @@ export function AddonsSection({ orderId }: { orderId: string }) {
           <Spin size="small" />
         </div>
       ) : addons.length === 0 ? (
-        <p className="text-xs text-[#8B86A4] m-0">Đơn này không có add-on nào.</p>
+        <p className="text-xs text-[#8B86A4] m-0">Đơn này không có dịch vụ thêm nào.</p>
       ) : (
         <div className="space-y-2">
           {addons.map((a) => {

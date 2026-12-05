@@ -17,9 +17,9 @@ const REASON_MIN = 5;
 const REASON_MAX = 500;
 
 const REFUND_ERRORS: Record<string, string> = {
-  ADDON_INVALID_STATE: 'Add-on này không còn ở trạng thái trả lại được (chưa thanh toán, đã báo xong hoặc đã trả lại).',
-  INVALID_STATE_TRANSITION: 'Đơn không còn đang chăm sóc nên không trả lại add-on được.',
-  ADDON_NOT_FOUND: 'Không tìm thấy add-on này. Hãy tải lại trang.',
+  ADDON_INVALID_STATE: 'Dịch vụ thêm này không còn ở trạng thái trả lại được (chưa thanh toán, đã báo xong hoặc đã trả lại).',
+  INVALID_STATE_TRANSITION: 'Đơn không còn đang chăm sóc nên không trả lại dịch vụ thêm được.',
+  ADDON_NOT_FOUND: 'Không tìm thấy dịch vụ thêm này. Hãy tải lại trang.',
   ORDER_NOT_FOUND: 'Không tìm thấy đơn hàng. Hãy tải lại trang.',
   PROFILE_NOT_APPROVED: 'Hồ sơ nhà vườn chưa được duyệt.',
 };
@@ -52,11 +52,11 @@ export default function RefundAddonModal({ orderId, addon, onClose, onRefunded }
     setSubmitting(true);
     try {
       const updated = await providerApi.refundAddon(orderId, addon.id, trimmed);
-      message.success(`Đã trả lại add-on. Khách sẽ được hoàn ${refundAmount.toLocaleString('vi-VN')} đ.`);
+      message.success(`Đã trả lại dịch vụ thêm. Khách sẽ được hoàn ${refundAmount.toLocaleString('vi-VN')} đ.`);
       onRefunded(updated);
     } catch (err) {
       const code = getApiErrorCode(err);
-      message.error((code && REFUND_ERRORS[code]) || 'Không trả lại được add-on. Vui lòng thử lại.');
+      message.error((code && REFUND_ERRORS[code]) || 'Không trả lại được dịch vụ thêm. Vui lòng thử lại.');
     } finally {
       setSubmitting(false);
     }
@@ -66,7 +66,7 @@ export default function RefundAddonModal({ orderId, addon, onClose, onRefunded }
     <Modal
       open={Boolean(addon)}
       onCancel={() => !submitting && onClose()}
-      title="Trả lại add-on cho khách?"
+      title="Trả lại dịch vụ thêm cho khách?"
       okText="Xác nhận trả lại"
       cancelText="Huỷ"
       onOk={handleSubmit}
