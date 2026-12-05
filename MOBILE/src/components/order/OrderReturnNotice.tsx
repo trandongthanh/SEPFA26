@@ -27,7 +27,7 @@ export function returnNoticeOf(order: OrderItem, now = Date.now()): ReturnNotice
   // Admin đã chốt "khách bỏ cây" (đơn COMPLETED).
   if (order.abandonedAt) {
     if (order.plantsCollectedAt) {
-      return { tag: 'Không nhận lại cây', tone: 'ok', hint: `Bạn đã lấy cây lúc ${formatDateTime(order.plantsCollectedAt)}`, needsAction: false };
+      return { tag: 'Đã lấy lại cây', tone: 'ok', hint: `Bạn đã lấy cây lúc ${formatDateTime(order.plantsCollectedAt)}`, needsAction: false };
     }
     const expired = !!order.plantHoldUntil && now > new Date(order.plantHoldUntil).getTime();
     return {
@@ -75,7 +75,7 @@ const TONE: Record<Tone, { tagBg: string; tagFg: string; hintBg: string; hintFg:
   action: { tagBg: '#FEF0C7', tagFg: '#93370D', hintBg: '#FFFBEB', hintFg: '#78350F' },
   info: { tagBg: '#EDE9FE', tagFg: '#5B21B6', hintBg: '#FAF8FF', hintFg: '#4E1BA8' },
   danger: { tagBg: '#FEE4E2', tagFg: '#B42318', hintBg: '#FEF3F2', hintFg: '#7A271A' },
-  ok: { tagBg: '#FEE4E2', tagFg: '#B42318', hintBg: '#ECFDF5', hintFg: '#065F46' },
+  ok: { tagBg: '#D1FAE5', tagFg: '#047857', hintBg: '#ECFDF5', hintFg: '#065F46' },
 };
 
 export const OrderReturnNotice: React.FC<{ notice: ReturnNotice | null }> = ({ notice }) => {
