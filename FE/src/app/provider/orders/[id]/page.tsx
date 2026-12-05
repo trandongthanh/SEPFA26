@@ -589,11 +589,33 @@ export default function ProviderOrderDetailPage() {
     setReturnModalOpen(true);
   };
 
+  const handleUploadReturnPhoto = async (plantId: string, file?: File) => {
+    if (!file) return;
+    setUploadingReturnPlantId(plantId);
+    try {
+      const uploaded = await providerApi.uploadDocument(file);
+      setReturnPlantForms((prev) => ({
+        ...prev,
+        [plantId]: { ...prev[plantId], photoUrl: uploaded.url, saved: false },
+      }));
+      message.success('Đã tải ảnh trả cây lên.');
+    } catch (err: any) {
+      message.error(err?.response?.data?.message || err?.message || 'Không thể tải ảnh lên.');
+    } finally {
+      setUploadingReturnPlantId(null);
+    }
+  };
+
   const handleSaveReturnPlant = async (plantId: string) => {
     const form = returnPlantForms[plantId];
     if (!form) return;
     if (!form.leafCondition || !form.rootCondition) {
       message.warning('Vui lòng điền tình trạng lá và rễ trước khi lưu.');
+      return;
+    }
+    // BE bắt buộc ít nhất 1 ảnh mỗi cây lúc trả (AssessReturnPlantDto.photos ≥ 1).
+    if (!form.photoUrl?.trim()) {
+      message.warning('Vui lòng chụp hoặc tải ảnh tình trạng cây lúc trả trước khi lưu.');
       return;
     }
     setSavingReturnPlantId(plantId);
@@ -605,9 +627,7 @@ export default function ProviderOrderDetailPage() {
           pest: form.hasPest,
         },
         note: form.note?.trim() || undefined,
-        photos: form.photoUrl?.trim()
-          ? [{ photoUrl: form.photoUrl.trim(), caption: 'Ảnh tình trạng cây lúc bàn giao trả' }]
-          : [],
+        photos: [{ photoUrl: form.photoUrl.trim(), caption: 'Ảnh tình trạng cây lúc bàn giao trả' }],
       });
       message.success('Đã lưu kết quả thẩm định chậu cây.');
       setReturnPlantForms((prev) => ({
@@ -2298,6 +2318,64 @@ export default function ProviderOrderDetailPage() {
                       className="!rounded-xl"
                     />
                   </div>
+                </div>
+
+                <div>
+                  <label className="text-xs font-semibold text-[#1E1B2E] block mb-1">
+                    Ảnh tình trạng cây lúc trả <span className="text-rose-500">*</span>
+                  </label>
+                  {form.photoUrl ? (
+                    <div className="flex items-center gap-3 flex-wrap">
+                      <Image
+                        src={form.photoUrl}
+                        alt="Ảnh trả cây"
+                        width={84}
+                        height={84}
+                        className="rounded-xl object-cover border border-[#ECE7FA]"
+                      />
+                      <div className="flex items-center gap-2">
+                        <label className="cursor-pointer inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-[#DDD6FE] text-xs font-semibold text-[#6027D2] hover:bg-[#EDE9FE]">
+                          {uploadingReturnPlantId === plant.id ? <Spin size="small" /> : <UploadOutlined />}
+                          <span>Đổi ảnh khác</span>
+                          <input
+                            type="file"
+                            accept="image/jpeg,image/png,image/webp"
+                            style={{ display: 'none' }}
+                            onChange={(e) => {
+                              handleUploadReturnPhoto(plant.id, e.target.files?.[0]);
+                              e.target.value = '';
+                            }}
+                          />
+                        </label>
+                        <Button
+                          size="small"
+                          danger
+                          onClick={() =>
+                            setReturnPlantForms((prev) => ({
+                              ...prev,
+                              [plant.id]: { ...prev[plant.id], photoUrl: '', saved: false },
+                            }))
+                          }
+                        >
+                          Xóa ảnh
+                        </Button>
+                      </div>
+                    </div>
+                  ) : (
+                    <label className="cursor-pointer inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white border border-dashed border-[#C4B5FD] text-xs font-semibold text-[#6027D2] hover:bg-[#F5F3FF]">
+                      {uploadingReturnPlantId === plant.id ? <Spin size="small" /> : <UploadOutlined />}
+                      <span>Chụp / tải ảnh cây lên</span>
+                      <input
+                        type="file"
+                        accept="image/jpeg,image/png,image/webp"
+                        style={{ display: 'none' }}
+                        onChange={(e) => {
+                          handleUploadReturnPhoto(plant.id, e.target.files?.[0]);
+                          e.target.value = '';
+                        }}
+                      />
+                    </label>
+                  )}
                 </div>
 
                 <div>
