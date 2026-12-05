@@ -227,6 +227,9 @@ export function toFriendlyUserMessage(raw: unknown): string {
   if (text === 'GOOGLE_ACCOUNT_NOT_REGISTERED') return text;
 
   if (ERROR_CODE_MAP[text]) return ERROR_CODE_MAP[text];
+  if (/\b(photos|evidence) must contain at least\b/i.test(text)) {
+    return 'Cần ít nhất 1 ảnh. Vui lòng chụp hoặc tải ảnh lên rồi thử lại.';
+  }
   if (VALIDATION_EN_PATTERN.test(text) && !/[À-ỹ]/.test(text)) {
     return 'Thông tin gửi lên chưa hợp lệ. Vui lòng kiểm tra lại các ô đã nhập.';
   }
