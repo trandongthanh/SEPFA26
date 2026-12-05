@@ -8,7 +8,6 @@ import {
   CloseCircleOutlined,
   PauseCircleOutlined,
   ReloadOutlined,
-  SearchOutlined,
 } from '@ant-design/icons';
 import { Alert, App, Button, Drawer, Input, Segmented, Spin, Table, Tag } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
@@ -18,6 +17,8 @@ import { AdminPackageWithProvider, adminApi } from '@/lib/admin.api';
 import { getApiErrorCode } from '@/lib/api';
 import AdminSidebar from '../../components/AdminSidebar';
 import AdminHeader from '../../components/AdminHeader';
+import AdminSearchBar from '../../components/AdminSearchBar';
+import { matchesQuery } from '@/lib/admin-list';
 
 // Trạng thái hiển thị = approvalStatus + isActive.
 // APPROVED + isActive=false là "Tạm ngưng" (không phải từ chối).
@@ -101,11 +102,10 @@ export default function AdminPackagesPage() {
   }, [packages]);
 
   const rows = useMemo(() => {
-    const kw = keyword.trim().toLowerCase();
     return packages.filter(
       (p) =>
         (filter === 'ALL' || stateOf(p) === filter) &&
-        (!kw || `${p.name} ${p.provider?.displayName ?? ''}`.toLowerCase().includes(kw))
+        matchesQuery(keyword, [p.name, p.provider?.displayName])
     );
   }, [packages, filter, keyword]);
 
@@ -316,28 +316,23 @@ export default function AdminPackagesPage() {
           </div>
 
           <div className="bg-white rounded-2xl border border-[#ECE7FA] p-5 shadow-xs flex flex-col gap-4">
-            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-              <div className="max-w-full overflow-x-auto">
-                <Segmented
-                  value={filter}
-                  onChange={(v) => setFilter(v as Filter)}
-                  options={[
-                    { label: `Chờ duyệt (${counts.PENDING})`, value: 'PENDING' },
-                    { label: `Đang bán (${counts.LIVE})`, value: 'LIVE' },
-                    { label: `Tạm ngưng (${counts.PAUSED})`, value: 'PAUSED' },
-                    { label: `Từ chối (${counts.REJECTED})`, value: 'REJECTED' },
-                    { label: `Tất cả (${packages.length})`, value: 'ALL' },
-                  ]}
-                  className="!bg-[#F6F4FC] font-semibold text-xs"
-                />
-              </div>
-              <Input
-                allowClear
-                prefix={<SearchOutlined className="text-[#8B86A4]" />}
-                placeholder="Tìm theo tên gói hoặc nhà vườn"
-                value={keyword}
-                onChange={(e) => setKeyword(e.target.value)}
-                className="!rounded-xl lg:!w-72"
+            <AdminSearchBar
+              query={keyword}
+              onQueryChange={setKeyword}
+              placeholder="Tìm theo tên gói hoặc tên nhà vườn"
+            />
+            <div className="max-w-full overflow-x-auto">
+              <Segmented
+                value={filter}
+                onChange={(v) => setFilter(v as Filter)}
+                options={[
+                  { label: `Chờ duyệt (${counts.PENDING})`, value: 'PENDING' },
+                  { label: `Đang bán (${counts.LIVE})`, value: 'LIVE' },
+                  { label: `Tạm ngưng (${counts.PAUSED})`, value: 'PAUSED' },
+                  { label: `Từ chối (${counts.REJECTED})`, value: 'REJECTED' },
+                  { label: `Tất cả (${packages.length})`, value: 'ALL' },
+                ]}
+                className="!bg-[#F6F4FC] font-semibold text-xs"
               />
             </div>
 

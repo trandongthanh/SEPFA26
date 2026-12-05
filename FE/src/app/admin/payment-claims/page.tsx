@@ -309,7 +309,7 @@ export default function AdminPaymentClaimsPage() {
       <AdminSidebar />
 
       <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
-        <AdminHeader searchPlaceholder="Tìm kiếm giao dịch, người dùng..." />
+        <AdminHeader />
 
         <main className="flex-1 overflow-y-auto p-4 lg:p-6 space-y-4">
           {/* Header Title */}

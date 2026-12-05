@@ -32,6 +32,8 @@ import {
 } from '@/features/unmatched-refund/refund-shared';
 import AdminSidebar from '../components/AdminSidebar';
 import AdminHeader from '../components/AdminHeader';
+import AdminSearchBar from '../components/AdminSearchBar';
+import { fetchAllPages, matchesQuery } from '@/lib/admin-list';
 
 type FilterStatus = 'OPEN' | 'RESOLVED';
 
@@ -46,7 +48,7 @@ export default function AdminUnmatchedTransactionsPage() {
   const [mounted, setMounted] = useState(false);
   const [loading, setLoading] = useState(true);
   const [items, setItems] = useState<UnmatchedTransactionItem[]>([]);
-  const [total, setTotal] = useState(0);
+  const [query, setQuery] = useState('');
   const [page, setPage] = useState(1);
   const [statusFilter, setStatusFilter] = useState<FilterStatus>('OPEN');
 
@@ -74,15 +76,37 @@ export default function AdminUnmatchedTransactionsPage() {
   const fetchItems = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await adminApi.listUnmatchedTransactions({ status: statusFilter, page, limit: PAGE_SIZE });
-      setItems(res.data || []);
-      setTotal(res.total || 0);
+      // BE chưa nhận từ khoá tìm kiếm → tải hết theo trạng thái rồi tìm, chia trang trên trình duyệt.
+      const rows = await fetchAllPages(
+        (p, l) => adminApi.listUnmatchedTransactions({ status: statusFilter, page: p, limit: l }),
+        (row) => row.id,
+      );
+      setItems(rows);
     } catch {
       message.error('Không tải được danh sách tiền chưa khớp. Bấm Làm mới để thử lại.');
     } finally {
       setLoading(false);
     }
-  }, [statusFilter, page, message]);
+  }, [statusFilter, message]);
+
+  const visibleItems = useMemo(
+    () =>
+      items.filter((r) =>
+        matchesQuery(query, [
+          r.transferContent,
+          r.sepayTxnId,
+          r.order?.orderCode,
+          r.suggestedRecipient?.name,
+          r.amount,
+          REASON_LABELS[r.reason]?.label,
+        ]),
+      ),
+    [items, query],
+  );
+  const lastPage = Math.max(1, Math.ceil(visibleItems.length / PAGE_SIZE));
+  useEffect(() => {
+    if (page > lastPage) setPage(lastPage);
+  }, [page, lastPage]);
 
   useEffect(() => {
     if (mounted && isAuthenticated && user?.role === 'ADMIN') {
@@ -296,6 +320,14 @@ export default function AdminUnmatchedTransactionsPage() {
           </div>
 
           <div className="bg-white rounded-2xl border border-[#ECE7FA] p-5 shadow-xs flex flex-col gap-4">
+            <AdminSearchBar
+              query={query}
+              onQueryChange={(v) => {
+                setQuery(v);
+                setPage(1);
+              }}
+              placeholder="Tìm theo nội dung chuyển khoản, mã giao dịch, mã đơn, tên người chuyển, số tiền"
+            />
             <Segmented
               value={statusFilter}
               onChange={(val) => {
@@ -312,17 +344,20 @@ export default function AdminUnmatchedTransactionsPage() {
             <Table
               rowKey="id"
               columns={columns}
-              dataSource={items}
+              dataSource={visibleItems}
               loading={loading}
               scroll={{ x: 900 }}
               locale={{
-                emptyText:
-                  statusFilter === 'OPEN' ? 'Không có khoản tiền nào đang chờ xử lý.' : 'Chưa hoàn khoản nào.',
+                emptyText: query
+                  ? `Không có khoản nào khớp “${query.trim()}”.`
+                  : statusFilter === 'OPEN'
+                    ? 'Không có khoản tiền nào đang chờ xử lý.'
+                    : 'Chưa hoàn khoản nào.',
               }}
               pagination={{
                 current: page,
                 pageSize: PAGE_SIZE,
-                total,
+                total: visibleItems.length,
                 showSizeChanger: false,
                 onChange: setPage,
                 showTotal: (t) => `${t} khoản`,

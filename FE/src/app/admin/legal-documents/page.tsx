@@ -280,7 +280,7 @@ export default function AdminLegalDocumentsPage() {
     <div className="h-screen overflow-hidden bg-[#F6F4FC] flex">
       <AdminSidebar />
       <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
-        <AdminHeader searchPlaceholder="Quản lý điều khoản & chính sách..." />
+        <AdminHeader />
 
         <main className="flex-1 overflow-y-auto">
           <div className="p-4 lg:p-6 max-w-5xl w-full mx-auto space-y-5">

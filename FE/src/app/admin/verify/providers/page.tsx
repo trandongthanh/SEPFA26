@@ -8,7 +8,7 @@ import {
   DownloadOutlined,
   EyeOutlined,
 } from '@ant-design/icons';
-import { App, Button, Input, Table, Tag } from 'antd';
+import { App, Button, Table, Tag } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import dayjs from 'dayjs';
 import { useAuthStore } from '@/lib/auth.store';
@@ -16,6 +16,8 @@ import { adminApi } from '@/lib/admin.api';
 import type { AdminProviderItem } from '@/lib/admin.api';
 import AdminSidebar from '../../components/AdminSidebar';
 import AdminHeader from '../../components/AdminHeader';
+import AdminSearchBar from '../../components/AdminSearchBar';
+import { matchesQuery } from '@/lib/admin-list';
 import { PROVIDER_REQUIREMENT_COUNT, missingProviderRequirements, providerPhone } from './provider-identity';
 
 type FilterTab = 'ALL' | 'PENDING' | 'APPROVED' | 'REJECTED';
@@ -75,13 +77,12 @@ export default function AdminVerifyProvidersPage() {
     if (p.account?.role === 'ADMIN') return false;
 
     const matchTab = activeTab === 'ALL' || p.verificationStatus === activeTab;
-    const keyword = searchText.toLowerCase();
-    const matchSearch =
-      !keyword ||
-      p.displayName.toLowerCase().includes(keyword) ||
-      p.account?.email?.toLowerCase().includes(keyword) ||
-      p.account?.fullName?.toLowerCase().includes(keyword) ||
-      (providerPhone(p) || '').toLowerCase().includes(keyword);
+    const matchSearch = matchesQuery(searchText, [
+      p.displayName,
+      p.account?.email,
+      p.account?.fullName,
+      providerPhone(p),
+    ]);
     return matchTab && matchSearch;
   });
 
@@ -181,7 +182,7 @@ export default function AdminVerifyProvidersPage() {
     <div className="flex h-screen bg-[#F6F4FC]">
       <AdminSidebar />
       <div className="flex-1 flex flex-col overflow-hidden">
-        <AdminHeader searchPlaceholder="Tìm kiếm nhà cung cấp..." />
+        <AdminHeader />
         <main className="flex-1 overflow-y-auto p-6">
           <div className="max-w-[1200px] mx-auto">
             {/* Page Header */}
@@ -195,6 +196,15 @@ export default function AdminVerifyProvidersPage() {
               <Button icon={<DownloadOutlined />} className="!rounded-xl !border-[#ECE7FA] !text-[#4B4764] !font-medium">
                 Xuất danh sách
               </Button>
+            </div>
+
+            {/* Ô tìm nằm trên tab */}
+            <div className="mb-3">
+              <AdminSearchBar
+                query={searchText}
+                onQueryChange={setSearchText}
+                placeholder="Tìm theo tên nhà vườn, tên chủ tài khoản, email hoặc số điện thoại"
+              />
             </div>
 
             {/* Filter Tabs */}
@@ -212,18 +222,6 @@ export default function AdminVerifyProvidersPage() {
                   {tab.label}
                 </button>
               ))}
-            </div>
-
-            {/* Search */}
-            <div className="mb-4">
-              <Input
-                placeholder="Tìm theo tên, email..."
-                prefix={<EyeOutlined className="text-[#A098C2]" />}
-                value={searchText}
-                onChange={(e) => setSearchText(e.target.value)}
-                className="!rounded-xl !w-80 !bg-white !border-[#ECE7FA]"
-                allowClear
-              />
             </div>
 
             {/* Table */}
