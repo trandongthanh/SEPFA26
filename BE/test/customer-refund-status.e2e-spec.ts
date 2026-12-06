@@ -215,6 +215,11 @@ describe('Khách xem trạng thái tiền hoàn của đơn (e2e)', () => {
     const providerView = await detail(c.id, c.provider.auth);
     expect(providerView).not.toHaveProperty('customerDisbursements');
     expect(providerView).toHaveProperty('settlement');
+    // Huỷ sớm → vườn không có lệnh chi nào; khách không có khoá của vườn.
+    expect(providerView.providerDisbursements).toEqual([]);
+    expect(await detail(c.id, c.customer.auth)).not.toHaveProperty(
+      'providerDisbursements',
+    );
   });
 
   it('khách huỷ muộn (vườn giữ phí lấy cây) → khách chỉ thấy REFUND 424.000, không thấy PAYOUT của vườn', async () => {
@@ -238,6 +243,15 @@ describe('Khách xem trạng thái tiền hoàn của đơn (e2e)', () => {
     expect(rows.map((row) => [row.type, row.amount, row.status])).toEqual([
       ['REFUND', '424000', 'PENDING'],
     ]);
+
+    // Vườn xem cùng đơn → chỉ thấy PAYOUT phí lấy cây của mình, không thấy REFUND của khách.
+    const providerView = await detail(c.id, c.provider.auth);
+    expect(providerView).not.toHaveProperty('customerDisbursements');
+    const providerRows = providerView.providerDisbursements as Row[];
+    expectOnlyViewKeys(providerRows);
+    expect(
+      providerRows.map((row) => [row.type, row.amount, row.status]),
+    ).toEqual([['PAYOUT', '60000', 'PENDING']]);
   });
 
   it('khách khác xem đơn → 404 ORDER_NOT_FOUND', async () => {

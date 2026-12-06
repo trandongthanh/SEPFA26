@@ -307,9 +307,41 @@ describe('Payout: settlement trong chi tiết đơn + admin trả tiền vườn
     ]);
 
     // Vườn mở chi tiết đơn thấy đã được chuyển tiền.
-    const payout = (await detail(id, c.provider.auth)).settlement.payout;
+    const providerView = await detail(id, c.provider.auth);
+    const payout = providerView.settlement.payout;
     expect(payout.status).toBe('PAID');
     expect(payout.paidAt).toEqual(expect.any(String));
+    // providerDisbursements: tiền công đã chuyển, trả lại tiền bảo đảm 800.000 còn chờ — mỗi dòng 7 khoá.
+    const mine = providerView.providerDisbursements as Record<string, any>[];
+    expect(providerView).not.toHaveProperty('customerDisbursements');
+    for (const item of mine) {
+      expect(Object.keys(item).sort()).toEqual([
+        'amount',
+        'eligibleAt',
+        'id',
+        'paidAt',
+        'receiptUrl',
+        'status',
+        'type',
+      ]);
+    }
+    expect(
+      mine.map((item) => [item.type, item.amount, item.status]).sort(),
+    ).toEqual([
+      ['PAYOUT', '412000', 'PAID'],
+      ['SECURITY_RETURN', '800000', 'PENDING'],
+    ]);
+    expect(mine.find((item) => item.type === 'PAYOUT')).toMatchObject({
+      id: row.id,
+      paidAt: expect.any(String),
+    });
+    expect(
+      mine.find((item) => item.type === 'SECURITY_RETURN')?.paidAt,
+    ).toBeNull();
+    // Khách xem cùng đơn → không có khoá của vườn.
+    expect(await detail(id, c.customer.auth)).not.toHaveProperty(
+      'providerDisbursements',
+    );
   });
 
   it('admin: khách/vườn gọi → 403; id lạ → 404; thiếu mã giao dịch → 400', async () => {
