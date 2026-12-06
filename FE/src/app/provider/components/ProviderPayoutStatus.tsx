@@ -10,8 +10,9 @@ import { CheckCircleOutlined, ClockCircleOutlined, WalletOutlined } from '@ant-d
  * Đọc nguyên số BE đã chia (orders.service loadSettlement → customer-settlement.ts loadProviderSettlement),
  * không tính lại. Trạng thái chuyển:
  * - Tiền công (lệnh PAYOUT): BE trả settlement.payout → "Chờ đối soát đến … / Đã chuyển lúc …" + biên lai.
- * - Trả lại tiền bảo đảm / tiền khai giá của khách chuyển cho vườn: BE chưa trả trạng thái lệnh chi riêng
- *   cho vườn → chỉ hiện số tiền, ghi "chuyển riêng, theo dõi ở thông báo" (việc của BE: trả danh sách lệnh chi của vườn).
+ * - Các khoản khác của vườn: BE trả providerDisbursements (GET /orders/:id khi vườn gọi) — mỗi lệnh chi
+ *   { type, amount, status, eligibleAt, paidAt, receiptUrl }: SECURITY_RETURN (trả lại tiền bảo đảm),
+ *   DECLARED_FORFEIT (tiền khai giá của khách chuyển cho vườn), OVERPAY_RETURN (vườn chuyển dư), PAYOUT.
  * Admin chuyển xong → BE gửi thông báo DISBURSEMENT_PAID kèm orderId → trang tự tải lại (useOrderLiveRefresh).
  */
 
@@ -33,8 +34,16 @@ interface SettlementView {
   payout?: Payout | null;
 }
 
+// Một lệnh chi trả về vườn (BE: providerDisbursements).
+export interface ProviderDisbursement extends Payout {
+  id: string;
+  type: 'PAYOUT' | 'SECURITY_RETURN' | 'DECLARED_FORFEIT' | 'OVERPAY_RETURN' | string;
+  amount: string;
+}
+
 interface PayoutOrder {
   settlement?: SettlementView | null;
+  providerDisbursements?: ProviderDisbursement[] | null;
   securityDeposit?: { status?: string | null; amount?: string | number | null } | null;
   dispute?: { id: string } | null;
   earlyReturn?: unknown;
@@ -84,11 +93,100 @@ function Line({
   );
 }
 
+// Trạng thái chuyển của một lệnh chi: chờ đối soát / chờ admin chuyển / đã chuyển (+ biên lai).
+// Dùng chung với khối "Đơn đã huỷ" (phí lấy cây vườn giữ).
+export function TransferStatus({ payout, label }: { payout: Payout | null | undefined; label: string }) {
+  if (!payout) return <StatusPill tone="info">Chưa có lệnh chi</StatusPill>;
+  if (payout.status === 'PAID') {
+    return (
+      <>
+        <StatusPill tone="paid">
+          <CheckCircleOutlined /> Đã chuyển lúc {at(payout.paidAt)}
+        </StatusPill>
+        {payout.receiptUrl && (
+          <span className="inline-flex items-center gap-1.5 text-[11.5px] font-semibold text-[#6027D2]">
+            Biên lai:
+            <Image
+              src={payout.receiptUrl}
+              alt={`Biên lai chuyển khoản ${label}`}
+              width={26}
+              height={26}
+              className="rounded object-cover border border-[#DDD6FE]"
+            />
+          </span>
+        )}
+      </>
+    );
+  }
+  const eligibleNow = dayjs(payout.eligibleAt).isBefore(dayjs());
+  return (
+    <StatusPill tone="wait">
+      <ClockCircleOutlined />
+      {eligibleNow ? 'Đã hết đối soát, chờ admin chuyển khoản' : `Chờ đối soát đến ${at(payout.eligibleAt)}`}
+    </StatusPill>
+  );
+}
+
+const EARLY_LINES: Record<string, [string, string]> = {
+  OVERPAY_RETURN: ['Trả lại tiền vườn chuyển dư', 'Vườn nộp tiền bảo đảm nhiều hơn số phải nộp'],
+  SECURITY_RETURN: ['Trả lại tiền bảo đảm', 'Tiền vườn nộp lúc nhận cây'],
+  DECLARED_FORFEIT: ['Tiền khai giá của khách chuyển cho vườn', 'Admin phán cây đó vườn không có lỗi'],
+  PAYOUT: ['Tiền về cho vườn', 'Phần vườn được nhận của đơn'],
+};
+
+/**
+ * Khối rút gọn "Tiền về tài khoản nhà vườn" cho đơn CHƯA hoàn tất mà BE đã có lệnh chi trả về vườn
+ * (vd vườn nộp dư tiền bảo đảm → OVERPAY_RETURN sinh ngay). Đơn COMPLETED dùng ProviderPayoutStatus;
+ * đơn CANCELLED thì phí lấy cây (PAYOUT) đã hiện trong khối "Đơn đã huỷ" nên bỏ ra ở đây.
+ */
+export function ProviderEarlyPayouts({
+  order,
+}: {
+  order: { status?: string; providerDisbursements?: ProviderDisbursement[] | null };
+}) {
+  if (order.status === 'COMPLETED') return null;
+  const rows = (order.providerDisbursements ?? []).filter(
+    (d) => !(order.status === 'CANCELLED' && d.type === 'PAYOUT'),
+  );
+  if (rows.length === 0) return null;
+  return (
+    <section
+      aria-label="Tiền về tài khoản nhà vườn"
+      className="p-4 rounded-2xl bg-white border border-[#ECE7FA] flex flex-col gap-3"
+    >
+      <span className="flex items-center gap-2 font-bold text-sm text-[#1E1B2E]">
+        <WalletOutlined className="text-[#047857]" />
+        Tiền về tài khoản nhà vườn
+      </span>
+      <div className="flex flex-col">
+        {rows.map((d) => {
+          const [title, reason] = EARLY_LINES[d.type] ?? ['Khoản tiền về cho vườn', ''];
+          return (
+            <Line
+              key={d.id}
+              title={title}
+              amount={num(d.amount)}
+              reason={reason || undefined}
+              status={<TransferStatus payout={d} label={title.toLowerCase()} />}
+            />
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
 export default function ProviderPayoutStatus({ order }: { order: PayoutOrder }) {
   const s = order.settlement;
   if (!s || s.providerReceives == null) return null;
 
-  const payout = s.payout ?? null;
+  const disbursements = order.providerDisbursements ?? [];
+  const byType = (type: string) => disbursements.find((d) => d.type === type) ?? null;
+  // Tiền công: ưu tiên lệnh PAYOUT trong providerDisbursements, thiếu thì dùng settlement.payout như cũ.
+  const payout = byType('PAYOUT') ?? s.payout ?? null;
+  const securityReturn = byType('SECURITY_RETURN');
+  const forfeitPayout = byType('DECLARED_FORFEIT');
+  const overpay = byType('OVERPAY_RETURN');
   const fee = num(s.providerFee);
   const pickup = num(s.pickupFee);
   const receives = num(s.providerReceives);
@@ -103,12 +201,6 @@ export default function ProviderPayoutStatus({ order }: { order: PayoutOrder }) 
   const disputed = !!order.dispute;
 
   const payoutPaid = payout?.status === 'PAID';
-  const eligibleNow = payout ? dayjs(payout.eligibleAt).isBefore(dayjs()) : false;
-  const separateNote = (
-    <StatusPill tone="info">
-      <ClockCircleOutlined /> Chuyển riêng, theo dõi ở thông báo
-    </StatusPill>
-  );
 
   const refundReason = disputed
     ? order.earlyReturn
@@ -164,38 +256,7 @@ export default function ProviderPayoutStatus({ order }: { order: PayoutOrder }) 
           title="Tiền công"
           amount={receives}
           reason={`${vnd(serviceAmount)} tiền công được tính − ${vnd(fee)} phí nền tảng 12% + ${vnd(pickup)} phí lấy cây`}
-          status={
-            payout ? (
-              payoutPaid ? (
-                <>
-                  <StatusPill tone="paid">
-                    <CheckCircleOutlined /> Đã chuyển lúc {at(payout.paidAt)}
-                  </StatusPill>
-                  {payout.receiptUrl && (
-                    <span className="inline-flex items-center gap-1.5 text-[11.5px] font-semibold text-[#6027D2]">
-                      Biên lai:
-                      <Image
-                        src={payout.receiptUrl}
-                        alt="Biên lai chuyển khoản tiền công"
-                        width={26}
-                        height={26}
-                        className="rounded object-cover border border-[#DDD6FE]"
-                      />
-                    </span>
-                  )}
-                </>
-              ) : (
-                <StatusPill tone="wait">
-                  <ClockCircleOutlined />
-                  {eligibleNow
-                    ? 'Đã hết đối soát, chờ admin chuyển khoản'
-                    : `Chờ đối soát đến ${at(payout.eligibleAt)}`}
-                </StatusPill>
-              )
-            ) : (
-              <StatusPill tone="info">Chưa có lệnh chi</StatusPill>
-            )
-          }
+          status={<TransferStatus payout={payout} label="tiền công" />}
         />
         {deposit > 0 && (
           <Line
@@ -206,7 +267,7 @@ export default function ProviderPayoutStatus({ order }: { order: PayoutOrder }) 
                 ? `${vnd(deposit)} đã nộp − ${vnd(compensation)} đền khách`
                 : 'Tiền vườn nộp lúc nhận cây'
             }
-            status={depositReturn > 0 ? separateNote : undefined}
+            status={depositReturn > 0 ? <TransferStatus payout={securityReturn} label="trả lại tiền bảo đảm" /> : undefined}
           />
         )}
         {forfeit > 0 && (
@@ -214,7 +275,15 @@ export default function ProviderPayoutStatus({ order }: { order: PayoutOrder }) 
             title="Tiền khai giá của khách chuyển cho vườn"
             amount={forfeit}
             reason="Admin phán cây đó vườn không có lỗi"
-            status={separateNote}
+            status={<TransferStatus payout={forfeitPayout} label="tiền khai giá" />}
+          />
+        )}
+        {overpay && (
+          <Line
+            title="Trả lại tiền vườn chuyển dư"
+            amount={num(overpay.amount)}
+            reason="Vườn nộp tiền bảo đảm nhiều hơn số phải nộp"
+            status={<TransferStatus payout={overpay} label="tiền chuyển dư" />}
           />
         )}
       </div>

@@ -65,7 +65,7 @@ export default function AdminVerifyProvidersPage() {
       const data = await adminApi.listProviders();
       setProviders(data);
     } catch {
-      message.error('Không thể tải danh sách nhà cung cấp.');
+      message.error('Không thể tải danh sách nhà vườn.');
     } finally {
       setLoading(false);
     }
@@ -190,7 +190,7 @@ export default function AdminVerifyProvidersPage() {
               <div>
                 <h1 className="text-2xl font-bold text-[#1E1B2E]">Duyệt nhà vườn</h1>
                 <p className="text-sm text-[#6E6A8A] mt-1">
-                  Quản lý và xét duyệt hồ sơ đăng ký nhà cung cấp mới.
+                  Quản lý và xét duyệt hồ sơ đăng ký nhà vườn mới.
                 </p>
               </div>
               <Button icon={<DownloadOutlined />} className="!rounded-xl !border-[#ECE7FA] !text-[#4B4764] !font-medium">
@@ -237,7 +237,7 @@ export default function AdminVerifyProvidersPage() {
                   className: '!px-4 !pb-3',
                 }}
                 className="admin-table"
-                locale={{ emptyText: 'Không có nhà cung cấp nào.' }}
+                locale={{ emptyText: 'Không có nhà vườn nào.' }}
               />
             </div>
           </div>

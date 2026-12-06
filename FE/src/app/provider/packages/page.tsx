@@ -99,7 +99,10 @@ function PackagesPageContent() {
         setPackages([]);
       }
     } catch (err: any) {
-      message.error('Không thể tải danh sách gói dịch vụ');
+      // Vườn mới đăng ký chưa lưu hồ sơ → BE trả 404 PROFILE_NOT_FOUND: chưa có gói nào, không phải lỗi.
+      if (!String(err?.response?.data?.rawCode ?? '').includes('PROFILE_NOT_FOUND')) {
+        message.error('Không thể tải danh sách gói dịch vụ');
+      }
       setPackages([]);
     } finally {
       setLoading(false);

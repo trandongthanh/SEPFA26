@@ -1088,7 +1088,7 @@ export default function AdminDisbursementsPage() {
                     <input
                       type="file"
                       accept="image/jpeg,image/png,image/webp"
-                      className="hidden"
+                      style={{ display: "none" }}
                       onChange={handleUploadReceipt}
                       disabled={uploadingReceipt}
                     />

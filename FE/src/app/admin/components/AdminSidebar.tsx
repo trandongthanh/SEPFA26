@@ -88,7 +88,7 @@ export default function AdminSidebar({ variant = 'fixed' }: { variant?: 'fixed' 
       children: [
         {
           key: '/admin/verify/providers',
-          label: 'Nhà cung cấp',
+          label: 'Nhà vườn',
           onClick: () => router.push('/admin/verify/providers'),
         },
         {

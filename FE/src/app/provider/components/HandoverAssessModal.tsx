@@ -375,7 +375,7 @@ export default function HandoverAssessModal({ orderId, onClose, onChanged }: Pro
                           <input
                             type="file"
                             accept="image/jpeg,image/png,image/webp"
-                            className="hidden"
+                            style={{ display: "none" }}
                             onChange={(e) => handleUploadPhoto(plant.id, e.target.files?.[0])}
                           />
                         </label>

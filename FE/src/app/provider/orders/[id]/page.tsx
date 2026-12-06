@@ -46,7 +46,7 @@ import CancelledOrderInfo from '../../components/CancelledOrderInfo';
 import ReturnCancelPanel from '../../components/ReturnCancelPanel';
 import { PlantHealthPicker, PlantHealthTag } from '../../components/PlantHealth';
 import ReturnPayoutPreview from '../../components/ReturnPayoutPreview';
-import ProviderPayoutStatus from '../../components/ProviderPayoutStatus';
+import ProviderPayoutStatus, { ProviderEarlyPayouts } from '../../components/ProviderPayoutStatus';
 import ReturnSchedulePanel, {
   isAddonBlockedByReturn,
   returnStartBlockedReason,
@@ -1353,6 +1353,8 @@ export default function ProviderOrderDetailPage() {
 
             {/* Tiền về tài khoản nhà vườn khi đơn đã chia tiền — đọc số BE đã chia, trạng thái chuyển từng khoản. */}
             {order.status === 'COMPLETED' && <ProviderPayoutStatus order={order} />}
+            {/* Đơn chưa hoàn tất mà đã có khoản trả về vườn (vd vườn nộp dư tiền bảo đảm) → khối rút gọn. */}
+            <ProviderEarlyPayouts order={order} />
           </div>
 
           {/* 4. Add-on Services Section (Dịch vụ phát sinh ngoài gói) */}
@@ -1916,7 +1918,7 @@ export default function ProviderOrderDetailPage() {
                 <input
                   type="file"
                   accept="image/*"
-                  className="hidden"
+                  style={{ display: "none" }}
                   onChange={handleUploadAddonPhoto}
                   disabled={addonUploading}
                 />
@@ -2019,7 +2021,7 @@ export default function ProviderOrderDetailPage() {
                 <input
                   type="file"
                   accept="image/*"
-                  className="hidden"
+                  style={{ display: "none" }}
                   onChange={handleUploadCompletePhoto}
                   disabled={completeUploading}
                 />
@@ -2545,7 +2547,7 @@ export default function ProviderOrderDetailPage() {
                           accept="image/*"
                           disabled={disputeEvidenceUploading}
                           onChange={handleUploadProviderEvidence}
-                          className="hidden"
+                          style={{ display: "none" }}
                         />
                       </label>
                     )}
