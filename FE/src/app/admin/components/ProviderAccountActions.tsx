@@ -13,7 +13,7 @@ interface Props {
   email?: string | null;
 }
 
-// Khung "Quản lý tài khoản" ở trang chi tiết nhà cung cấp:
+// Khung "Quản lý tài khoản" ở trang chi tiết người dùng (/admin/users/[id]) — không đặt ở trang duyệt hồ sơ:
 // - Đặt lại mật khẩu: POST /admin/providers/:id/reset-password → { tempPassword } (chỉ hiện 1 lần)
 // - Xóa nhà vườn:    DELETE /admin/providers/:id (xóa hồ sơ + gói + tài khoản)
 export default function ProviderAccountActions({ providerId, displayName, email }: Props) {
@@ -70,7 +70,7 @@ export default function ProviderAccountActions({ providerId, displayName, email 
       await adminApi.deleteProvider(providerId);
       message.success(`Đã xóa nhà vườn ${displayName}.`);
       setDeleteOpen(false);
-      router.push('/admin/verify/providers');
+      router.push('/admin/users');
     } catch (err: any) {
       const status = err?.response?.status;
       const code = getApiErrorCode(err);
@@ -95,7 +95,7 @@ export default function ProviderAccountActions({ providerId, displayName, email 
           <div className="min-w-0 flex-1">
             <p className="text-sm font-semibold text-[#1E1B2E] m-0">Đặt lại mật khẩu</p>
             <p className="text-xs text-[#6E6A8A] m-0 mt-0.5">
-              Tạo mật khẩu tạm mới. Mật khẩu cũ hết hiệu lực ngay.
+              Dùng khi vườn không nhận được email để tự đặt lại.
             </p>
           </div>
           <Button

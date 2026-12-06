@@ -20,6 +20,7 @@ import AdminSidebar from '../components/AdminSidebar';
 import AdminHeader from '../components/AdminHeader';
 import AdminSearchBar from '../components/AdminSearchBar';
 import { matchesQuery } from '@/lib/admin-list';
+import { useUrlParam } from '@/lib/search';
 
 type FilterTab = 'ALL' | 'CUSTOMER' | 'PROVIDER' | 'ADMIN';
 
@@ -37,7 +38,7 @@ interface MergedUser {
 
 const ROLE_LABEL: Record<string, string> = {
   CUSTOMER: 'Khách hàng',
-  PROVIDER: 'Nhà cung cấp',
+  PROVIDER: 'Nhà vườn',
   ADMIN: 'Quản trị viên',
 };
 
@@ -62,9 +63,16 @@ export default function AdminUsersPage() {
 
   const [mergedUsers, setMergedUsers] = useState<MergedUser[]>([]);
   const [loading, setLoading] = useState(false);
-  const [activeTab, setActiveTab] = useState<FilterTab>('ALL');
-  const [searchText, setSearchText] = useState('');
-  const [statusFilter, setStatusFilter] = useState<string | undefined>(undefined);
+  // Ô tìm, tab vai trò, lọc trạng thái nằm trên URL → xem chi tiết rồi quay lại vẫn giữ nguyên.
+  const [tabParam, setTabParam] = useUrlParam('tab');
+  const [searchText, setSearchText] = useUrlParam('q');
+  const [statusParam, setStatusParam] = useUrlParam('status');
+  const activeTab: FilterTab = (['ALL', 'CUSTOMER', 'PROVIDER', 'ADMIN'] as const).includes(tabParam as FilterTab)
+    ? (tabParam as FilterTab)
+    : 'ALL';
+  const setActiveTab = (tab: FilterTab) => setTabParam(tab === 'ALL' ? '' : tab);
+  const statusFilter = statusParam || undefined;
+  const setStatusFilter = (val: string | undefined) => setStatusParam(val ?? '');
 
   useEffect(() => { setMounted(true); }, []);
 
@@ -181,7 +189,7 @@ export default function AdminUsersPage() {
   const tabs: { key: FilterTab; label: string }[] = [
     { key: 'ALL', label: 'Tất cả' },
     { key: 'CUSTOMER', label: 'Khách hàng' },
-    { key: 'PROVIDER', label: 'Nhà cung cấp' },
+    { key: 'PROVIDER', label: 'Nhà vườn' },
     { key: 'ADMIN', label: 'Quản trị viên' },
   ];
 
@@ -250,9 +258,8 @@ export default function AdminUsersPage() {
       width: 100,
       align: 'center',
       render: (_, record) => {
-        const detailPath = record.role === 'PROVIDER'
-          ? `/admin/verify/providers/${record.id}`
-          : `/admin/verify/customers/${record.id}`;
+        // Trang chi tiết riêng của mục Người dùng (không mượn trang duyệt hồ sơ nữa).
+        const detailPath = `/admin/users/${record.id}?role=${record.role === 'PROVIDER' ? 'provider' : 'customer'}`;
         return record.role !== 'ADMIN' ? (
           <button
             onClick={() => router.push(detailPath)}
@@ -288,7 +295,7 @@ export default function AdminUsersPage() {
             <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
               <StatCard icon={<TeamOutlined />} label="Tổng người dùng" value={totalUsers} color="#6027D2" />
               <StatCard icon={<CheckCircleOutlined />} label="Đang hoạt động" value={totalActive} color="#10B981" />
-              <StatCard icon={<UserOutlined />} label="Nhà cung cấp" value={totalProviders} color="#8B5CF6" />
+              <StatCard icon={<UserOutlined />} label="Nhà vườn" value={totalProviders} color="#8B5CF6" />
               <StatCard icon={<LockOutlined />} label="Tài khoản bị khóa" value={totalSuspended} color="#EF4444" />
             </div>
 

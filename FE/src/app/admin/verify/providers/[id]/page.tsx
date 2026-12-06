@@ -27,7 +27,6 @@ import { adminApi } from '@/lib/admin.api';
 import type { AdminProviderItem, AdminServicePackage } from '@/lib/admin.api';
 import AdminSidebar from '../../../components/AdminSidebar';
 import AdminHeader from '../../../components/AdminHeader';
-import ProviderAccountActions from '../../../components/ProviderAccountActions';
 import {
   PROVIDER_REQUIREMENT_COUNT,
   hasProviderBank,
@@ -86,7 +85,7 @@ export default function AdminProviderDetailPage() {
       setProvider(data.provider);
       setPackages(data.packages);
     } catch {
-      message.error('Không thể tải thông tin nhà cung cấp.');
+      message.error('Không thể tải thông tin nhà vườn.');
     } finally {
       setLoading(false);
     }
@@ -164,7 +163,7 @@ export default function AdminProviderDetailPage() {
               className="flex items-center gap-2 text-sm text-[#6E6A8A] hover:text-[#6027D2] transition-colors mb-4"
             >
               <ArrowLeftOutlined />
-              <span>Chi tiết nhà cung cấp</span>
+              <span>Chi tiết hồ sơ nhà vườn</span>
             </button>
 
             {loading ? (
@@ -424,17 +423,11 @@ export default function AdminProviderDetailPage() {
                         </dd>
                       </dl>
                     </Section>
-
-                    <ProviderAccountActions
-                      providerId={provider.id}
-                      displayName={provider.displayName}
-                      email={provider.account?.email}
-                    />
                   </div>
                 </div>
               </>
             ) : (
-              <div className="text-center py-20 text-[#6E6A8A]">Không tìm thấy thông tin nhà cung cấp.</div>
+              <div className="text-center py-20 text-[#6E6A8A]">Không tìm thấy thông tin nhà vườn.</div>
             )}
           </div>
         </main>
