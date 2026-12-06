@@ -35,7 +35,7 @@ interface SettlementView {
 }
 
 // Một lệnh chi trả về vườn (BE: providerDisbursements).
-interface ProviderDisbursement extends Payout {
+export interface ProviderDisbursement extends Payout {
   id: string;
   type: 'PAYOUT' | 'SECURITY_RETURN' | 'DECLARED_FORFEIT' | 'OVERPAY_RETURN' | string;
   amount: string;
@@ -94,7 +94,8 @@ function Line({
 }
 
 // Trạng thái chuyển của một lệnh chi: chờ đối soát / chờ admin chuyển / đã chuyển (+ biên lai).
-function TransferStatus({ payout, label }: { payout: Payout | null | undefined; label: string }) {
+// Dùng chung với khối "Đơn đã huỷ" (phí lấy cây vườn giữ).
+export function TransferStatus({ payout, label }: { payout: Payout | null | undefined; label: string }) {
   if (!payout) return <StatusPill tone="info">Chưa có lệnh chi</StatusPill>;
   if (payout.status === 'PAID') {
     return (
@@ -123,6 +124,55 @@ function TransferStatus({ payout, label }: { payout: Payout | null | undefined; 
       <ClockCircleOutlined />
       {eligibleNow ? 'Đã hết đối soát, chờ admin chuyển khoản' : `Chờ đối soát đến ${at(payout.eligibleAt)}`}
     </StatusPill>
+  );
+}
+
+const EARLY_LINES: Record<string, [string, string]> = {
+  OVERPAY_RETURN: ['Trả lại tiền vườn chuyển dư', 'Vườn nộp tiền bảo đảm nhiều hơn số phải nộp'],
+  SECURITY_RETURN: ['Trả lại tiền bảo đảm', 'Tiền vườn nộp lúc nhận cây'],
+  DECLARED_FORFEIT: ['Tiền khai giá của khách chuyển cho vườn', 'Admin phán cây đó vườn không có lỗi'],
+  PAYOUT: ['Tiền về cho vườn', 'Phần vườn được nhận của đơn'],
+};
+
+/**
+ * Khối rút gọn "Tiền về tài khoản nhà vườn" cho đơn CHƯA hoàn tất mà BE đã có lệnh chi trả về vườn
+ * (vd vườn nộp dư tiền bảo đảm → OVERPAY_RETURN sinh ngay). Đơn COMPLETED dùng ProviderPayoutStatus;
+ * đơn CANCELLED thì phí lấy cây (PAYOUT) đã hiện trong khối "Đơn đã huỷ" nên bỏ ra ở đây.
+ */
+export function ProviderEarlyPayouts({
+  order,
+}: {
+  order: { status?: string; providerDisbursements?: ProviderDisbursement[] | null };
+}) {
+  if (order.status === 'COMPLETED') return null;
+  const rows = (order.providerDisbursements ?? []).filter(
+    (d) => !(order.status === 'CANCELLED' && d.type === 'PAYOUT'),
+  );
+  if (rows.length === 0) return null;
+  return (
+    <section
+      aria-label="Tiền về tài khoản nhà vườn"
+      className="p-4 rounded-2xl bg-white border border-[#ECE7FA] flex flex-col gap-3"
+    >
+      <span className="flex items-center gap-2 font-bold text-sm text-[#1E1B2E]">
+        <WalletOutlined className="text-[#047857]" />
+        Tiền về tài khoản nhà vườn
+      </span>
+      <div className="flex flex-col">
+        {rows.map((d) => {
+          const [title, reason] = EARLY_LINES[d.type] ?? ['Khoản tiền về cho vườn', ''];
+          return (
+            <Line
+              key={d.id}
+              title={title}
+              amount={num(d.amount)}
+              reason={reason || undefined}
+              status={<TransferStatus payout={d} label={title.toLowerCase()} />}
+            />
+          );
+        })}
+      </div>
+    </section>
   );
 }
 
