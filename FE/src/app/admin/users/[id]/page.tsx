@@ -213,8 +213,10 @@ function AdminUserDetail() {
                             ['Ngày sinh người đại diện', provider.dateOfBirth],
                             ['Quê quán', provider.placeOfOrigin],
                             ['Kinh nghiệm', provider.experience],
+                            ['Chuyên môn', provider.specialties],
                             ['Khu vực phục vụ', provider.serviceAreas],
                             ['Số giấy phép KD', provider.licenseInfo],
+                            ['Ghi chú duyệt lần trước', provider.verificationNote],
                           ]}
                         />
                       </Section>
@@ -227,6 +229,7 @@ function AdminUserDetail() {
                             ['Quê quán', customer.placeOfOrigin],
                             ['Địa chỉ thường trú', customer.address],
                             ['Địa chỉ lấy cây mặc định', customer.defaultPickupAddress],
+                            ['Ghi chú eKYC', customer.verificationNote],
                           ]}
                         />
                       </Section>
@@ -250,11 +253,8 @@ function AdminUserDetail() {
                   <div className="space-y-6 min-w-0">
                     <Section icon={<HistoryOutlined />} title="Chỉ số">
                       {isProvider && provider ? (
-                        <div className="grid grid-cols-3 gap-2.5">
-                          <Stat
-                            value={provider.ratingAvg ? Number(provider.ratingAvg).toFixed(1) : '—'}
-                            label="Đánh giá TB"
-                          />
+                        // Chỉ các số BE thật sự cộng: ratingAvg chưa có chức năng nào ghi nên không hiện.
+                        <div className="grid grid-cols-2 gap-2.5">
                           <Stat value={provider.cancelledOrderCount ?? 0} label="Đơn đã nhận rồi huỷ" />
                           <Stat value={provider.lateReturnCount ?? 0} label="Lần trả cây trễ" warn={(provider.lateReturnCount ?? 0) > 0} />
                         </div>
