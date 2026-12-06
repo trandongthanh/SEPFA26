@@ -483,10 +483,16 @@ function OrdersPageContent() {
       if (!debouncedQuery) {
         setGrandTotal(Object.values(res.statusCounts).reduce((sum, n) => sum + Number(n || 0), 0));
       }
-    } catch {
+    } catch (err: any) {
       if (requestId !== ordersRequestId.current) return;
       setOrders([]);
       setTotalFiltered(0);
+      // Vườn mới đăng ký chưa lưu hồ sơ → BE trả 404 PROVIDER_PROFILE_NOT_FOUND: chưa có đơn nào, không phải lỗi.
+      if (String(err?.response?.data?.rawCode ?? '').includes('PROFILE_NOT_FOUND')) {
+        setStatusCounts({});
+        if (!debouncedQuery) setGrandTotal(0);
+        return;
+      }
       message.error('Không tải được danh sách đơn hàng. Vui lòng thử lại.');
     }
   };
@@ -2046,7 +2052,7 @@ function OrdersPageContent() {
                           accept="image/*"
                           disabled={disputeEvidenceUploading}
                           onChange={handleUploadProviderEvidence}
-                          className="hidden"
+                          style={{ display: "none" }}
                         />
                       </label>
                     )}
@@ -2517,7 +2523,7 @@ function OrdersPageContent() {
                         accept="image/jpeg,image/png,image/webp"
                         disabled={addonUploading}
                         onChange={handleUploadAddonPhoto}
-                        className="hidden"
+                        style={{ display: "none" }}
                       />
                     </label>
                   )}
@@ -2623,7 +2629,7 @@ function OrdersPageContent() {
                     accept="image/jpeg,image/png,image/webp"
                     disabled={completeUploading}
                     onChange={handleUploadCompletePhoto}
-                    className="hidden"
+                    style={{ display: "none" }}
                   />
                 </label>
               )}

@@ -343,7 +343,9 @@ export default function PaymentClaimsModal({
                     <input
                       type="file"
                       accept="image/*"
-                      className="hidden"
+                      // Nằm trong <Form> của antd: antd ép input[type=file] display:block, đè class `hidden` của Tailwind
+                      // → lòi chữ "Choose File". Ẩn bằng style inline.
+                      style={{ display: 'none' }}
                       onChange={handleUploadPhoto}
                       disabled={uploadingPhoto}
                     />

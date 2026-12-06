@@ -1916,7 +1916,7 @@ export default function ProviderOrderDetailPage() {
                 <input
                   type="file"
                   accept="image/*"
-                  className="hidden"
+                  style={{ display: "none" }}
                   onChange={handleUploadAddonPhoto}
                   disabled={addonUploading}
                 />
@@ -2019,7 +2019,7 @@ export default function ProviderOrderDetailPage() {
                 <input
                   type="file"
                   accept="image/*"
-                  className="hidden"
+                  style={{ display: "none" }}
                   onChange={handleUploadCompletePhoto}
                   disabled={completeUploading}
                 />
@@ -2545,7 +2545,7 @@ export default function ProviderOrderDetailPage() {
                           accept="image/*"
                           disabled={disputeEvidenceUploading}
                           onChange={handleUploadProviderEvidence}
-                          className="hidden"
+                          style={{ display: "none" }}
                         />
                       </label>
                     )}
