@@ -1,7 +1,7 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { useRouter } from 'next/navigation';
+import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
 import {
   CheckCircleOutlined,
   ClockCircleOutlined,
@@ -49,7 +49,22 @@ const declaredRange = (p: AdminPackageWithProvider) =>
 
 type Action = 'approve' | 'reject' | 'pause' | 'resume';
 
+// useSearchParams cần Suspense (giống các trang khác trong dự án).
 export default function AdminPackagesPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="flex h-screen items-center justify-center bg-[#F6F4FC]">
+          <Spin size="large" />
+        </div>
+      }
+    >
+      <AdminPackages />
+    </Suspense>
+  );
+}
+
+function AdminPackages() {
   const router = useRouter();
   const { message } = App.useApp();
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
@@ -93,6 +108,24 @@ export default function AdminPackagesPage() {
     if (isAdmin) fetchPackages();
   }, [isAdmin, fetchPackages]);
 
+  // Mở thẳng một gói: /admin/verify/packages?id=<mã gói> (từ trang hồ sơ nhà vườn hoặc từ thông báo).
+  // Mở mỗi mã một lần sau khi tải xong (kể cả khi đang ở sẵn trang này mà bấm thông báo của gói khác);
+  // chuyển tab lọc sang đúng trạng thái của gói để dòng đó có trong bảng.
+  const urlId = useSearchParams().get('id');
+  const openedId = useRef<string | null>(null);
+  useEffect(() => {
+    if (!urlId || openedId.current === urlId || loading || packages.length === 0) return;
+    const id = urlId;
+    openedId.current = id;
+    const pkg = packages.find((p) => p.id === id);
+    if (pkg) {
+      setFilter(stateOf(pkg));
+      setSelected(pkg);
+    } else {
+      message.warning('Không tìm thấy gói này (có thể đã bị xoá).');
+    }
+  }, [urlId, loading, packages, message]);
+
   const counts = useMemo(() => {
     const c: Record<PackageState, number> = { PENDING: 0, LIVE: 0, PAUSED: 0, REJECTED: 0 };
     packages.forEach((p) => {
@@ -119,6 +152,13 @@ export default function AdminPackagesPage() {
     if (busyId) return;
     setSelected(null);
     setRejecting(false);
+    // Đóng gói mở từ đường dẫn thì bỏ ?id= để tải lại trang không tự mở lại.
+    const url = new URL(window.location.href);
+    if (url.searchParams.has('id')) {
+      url.searchParams.delete('id');
+      window.history.replaceState(window.history.state, '', url.toString());
+    }
+    openedId.current = null;
   };
 
   const runAction = async (pkg: AdminPackageWithProvider, action: Action) => {

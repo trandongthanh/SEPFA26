@@ -276,9 +276,17 @@ export default function AdminProviderDetailPage() {
                       ) : (
                         <div className="space-y-3">
                           {packages.map((pkg) => (
+                            // Bấm vào gói → mở chi tiết duyệt của đúng gói đó; các nút bên phải chỉ làm việc của nút.
                             <div
                               key={pkg.id}
-                              className="flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-xl bg-[#F6F4FC] border border-[#ECE7FA]"
+                              role="link"
+                              tabIndex={0}
+                              onClick={() => router.push(`/admin/verify/packages?id=${pkg.id}`)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') router.push(`/admin/verify/packages?id=${pkg.id}`);
+                              }}
+                              title="Xem chi tiết duyệt gói"
+                              className="flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-xl bg-[#F6F4FC] border border-[#ECE7FA] cursor-pointer hover:border-[#6027D2] transition-colors"
                             >
                               <div className="min-w-0">
                                 <p className="text-sm font-semibold text-[#1E1B2E] truncate">{pkg.name}</p>
@@ -287,7 +295,11 @@ export default function AdminProviderDetailPage() {
                                   {Number(pkg.basePrice).toLocaleString('vi-VN')}đ/cây
                                 </p>
                               </div>
-                              <div className="flex items-center gap-2 shrink-0">
+                              <div
+                                className="flex items-center gap-2 shrink-0"
+                                onClick={(e) => e.stopPropagation()}
+                                onKeyDown={(e) => e.stopPropagation()}
+                              >
                                 <Tag
                                   color={pkg.approvalStatus === 'APPROVED' ? 'success' : pkg.approvalStatus === 'REJECTED' ? 'error' : 'warning'}
                                   className="!text-xs"

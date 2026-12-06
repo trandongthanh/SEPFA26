@@ -176,7 +176,6 @@ export default function AdminUsersPage() {
   const totalUsers = mergedUsers.length;
   const totalActive = mergedUsers.filter((u) => u.status === 'ACTIVE').length;
   const totalProviders = mergedUsers.filter((u) => u.role === 'PROVIDER').length;
-  const totalSuspended = mergedUsers.filter((u) => u.status === 'SUSPENDED').length;
 
   // Filter
   const filteredUsers = mergedUsers.filter((u) => {
@@ -292,11 +291,10 @@ export default function AdminUsersPage() {
             </div>
 
             {/* Stats Cards */}
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-6">
               <StatCard icon={<TeamOutlined />} label="Tổng người dùng" value={totalUsers} color="#6027D2" />
               <StatCard icon={<CheckCircleOutlined />} label="Đang hoạt động" value={totalActive} color="#10B981" />
               <StatCard icon={<UserOutlined />} label="Nhà vườn" value={totalProviders} color="#8B5CF6" />
-              <StatCard icon={<LockOutlined />} label="Tài khoản bị khóa" value={totalSuspended} color="#EF4444" />
             </div>
 
             {/* Ô tìm, rồi tab vai trò + lọc trạng thái */}

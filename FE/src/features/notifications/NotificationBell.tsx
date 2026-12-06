@@ -68,7 +68,8 @@ const getNotificationHref = (item: NotificationItem, role?: string): string | nu
       case 'CUSTOMER_PROFILE':
         return item.refId ? `/admin/verify/customers/${item.refId}` : '/admin/verify/customers';
       case 'SERVICE_PACKAGE':
-        return '/admin/verify/packages';
+        // Có mã gói → mở thẳng chi tiết duyệt của gói đó (BE hiện chưa gửi thông báo gói chờ duyệt cho admin).
+        return item.refId ? `/admin/verify/packages?id=${item.refId}` : '/admin/verify/packages';
       default:
         return null;
     }
