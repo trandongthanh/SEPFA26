@@ -570,11 +570,7 @@ export default function AdminDisbursementsPage() {
             <div className="text-[11px] text-[#6E6A8A] uppercase">
               {record.bank.bankHolder}
             </div>
-            {qr.guessedBank && (
-              <div className="text-[11px] text-[#8A4B08] mt-0.5">
-                QR tạo theo tên ngân hàng (lệnh cũ thiếu mã BIN) — xem kỹ ngân hàng trên QR trước khi chuyển.
-              </div>
-            )}
+            {/* QR đoán ngân hàng theo tên: chỉ giữ chip "Kiểm tra NH" (rê chuột xem chi tiết) và khung nhắc trong hộp QR. */}
             {qr.missingReason && (
               <div className="text-[11px] text-[#8A4B08] mt-0.5">
                 {qr.missingReason} Chuyển tay theo số tài khoản.

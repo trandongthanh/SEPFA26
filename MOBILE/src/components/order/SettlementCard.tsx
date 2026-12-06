@@ -1,8 +1,30 @@
 import React from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { Linking, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { OrderItem } from '../../services/orderService';
 import { formatDateTime, formatVnd, toNumber } from './orderMoney';
+
+/**
+ * Tên + lý do của một lệnh chi trả về khách, theo loại lệnh (BE Disbursement.type) và tình huống của đơn,
+ * để khách biết LanCare chuyển khoản này vì sao.
+ */
+export function describeDisbursement(type: string, order: OrderItem): { title: string; reason: string } {
+  const disputed = !!order.dispute;
+  switch (type) {
+    case 'REFUND':
+      if (disputed) return { title: 'Hoàn tiền công', reason: 'Theo kết quả tranh chấp · đã gồm phí 6%' };
+      if (order.earlyReturn) return { title: 'Hoàn tiền công', reason: 'Phần công chưa dùng khi bạn lấy cây về sớm · đã gồm phí 6%' };
+      return { title: 'Hoàn tiền công', reason: 'Cây vườn không nhận hoặc đơn bị huỷ · đã gồm phí 6%' };
+    case 'COMPENSATION':
+      return { title: 'Tiền đền giá trị cây', reason: 'Theo kết quả tranh chấp: cây hư hại / chết khi trả' };
+    case 'DECLARED_RETURN':
+      return { title: 'Trả lại tiền bảo đảm khai giá', reason: 'Tiền bạn nộp kèm lúc thanh toán đơn' };
+    case 'OVERPAY_RETURN':
+      return { title: 'Trả lại tiền chuyển dư', reason: 'Bạn chuyển nhiều hơn số cần trả' };
+    default:
+      return { title: 'Khoản hoàn', reason: '' };
+  }
+}
 
 interface Props {
   order: OrderItem;
@@ -43,6 +65,9 @@ export const SettlementCard: React.FC<Props> = ({ order }) => {
   // Chuyển dư: tiền thừa so với số phải trả, LanCare trả lại ngay khi tiền về (không chờ hết đơn).
   // Không nằm trong "Tổng đã trả" nên hiện riêng, không cộng vào "Tổng nhận lại".
   const overpay = toNumber(s.overpayReturned);
+  // Lệnh chi trả về khách (BE customerDisbursements); lệnh đã huỷ không hiện.
+  const disbursements = (order.customerDisbursements ?? []).filter((d) => d.status !== 'CANCELLED');
+  const pendingCount = disbursements.filter((d) => d.status !== 'PAID').length;
 
   return (
     <View style={styles.card}>
@@ -94,25 +119,24 @@ export const SettlementCard: React.FC<Props> = ({ order }) => {
           <Text style={styles.note}>Chưa có khoản nào được hoàn. Phần này cập nhật khi đơn kết thúc.</Text>
         ))}
 
-      {order.customerDisbursements && order.customerDisbursements.length > 0 && (
+      {disbursements.length > 0 && (
         <View style={styles.disbBox}>
-          <Text style={styles.disbBoxTitle}>Trạng thái chuyển tiền</Text>
-          {order.customerDisbursements.map((d) => {
+          <View style={[styles.row, { alignItems: 'center' }]}>
+            <Text style={styles.disbBoxTitle}>Khoản hoàn cho bạn</Text>
+            <Text style={[styles.disbSummary, pendingCount > 0 ? styles.disbSummaryWait : styles.disbSummaryPaid]}>
+              {pendingCount > 0 ? `Còn ${pendingCount} khoản đang chờ chuyển` : 'Đã chuyển hết'}
+            </Text>
+          </View>
+          {disbursements.map((d) => {
             const isPaid = d.status === 'PAID';
-            const typeLabel =
-              d.type === 'DECLARED_RETURN'
-                ? 'Tiền khai giá'
-                : d.type === 'COMPENSATION'
-                ? 'Tiền bồi thường'
-                : d.type === 'OVERPAY_RETURN'
-                ? 'Tiền chuyển dư'
-                : 'Tiền hoàn đơn';
+            const { title, reason } = describeDisbursement(d.type, order);
             return (
               <View key={d.id} style={styles.disbRow}>
                 <View style={styles.row}>
-                  <Text style={styles.disbTypeLabel}>{typeLabel}</Text>
+                  <Text style={[styles.disbTypeLabel, { flex: 1 }]}>{title}</Text>
                   <Text style={styles.disbAmountText}>{formatVnd(d.amount)}</Text>
                 </View>
+                {!!reason && <Text style={styles.disbReason}>{reason}</Text>}
                 <View style={styles.disbStatusRow}>
                   <Ionicons
                     name={isPaid ? 'checkmark-circle' : 'time-outline'}
@@ -120,14 +144,18 @@ export const SettlementCard: React.FC<Props> = ({ order }) => {
                     color={isPaid ? '#059669' : '#D97706'}
                   />
                   <Text style={[styles.disbStatusText, { color: isPaid ? '#059669' : '#D97706' }]}>
-                    {isPaid
-                      ? `Đã chuyển lúc ${formatDateTime(d.paidAt)}`
-                      : 'Đang chờ chuyển về tài khoản'}
+                    {isPaid ? `Đã chuyển lúc ${formatDateTime(d.paidAt)}` : 'Đang chờ chuyển'}
                   </Text>
+                  {isPaid && !!d.receiptUrl && (
+                    <TouchableOpacity onPress={() => Linking.openURL(d.receiptUrl as string)} hitSlop={8}>
+                      <Text style={styles.receiptLink}>Xem biên lai</Text>
+                    </TouchableOpacity>
+                  )}
                 </View>
               </View>
             );
           })}
+          <Text style={styles.disbNote}>Trạng thái tự cập nhật khi LanCare chuyển khoản.</Text>
         </View>
       )}
 
@@ -189,11 +217,24 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   disbBoxTitle: {
-    fontSize: 12,
+    fontSize: 13,
     fontWeight: '700',
     color: '#166534',
     marginBottom: 2,
   },
+  disbSummary: {
+    fontSize: 11,
+    fontWeight: '700',
+    borderRadius: 8,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    overflow: 'hidden',
+  },
+  disbSummaryWait: { backgroundColor: '#FFF7E6', color: '#B45309' },
+  disbSummaryPaid: { backgroundColor: '#DCFCE7', color: '#047857' },
+  disbReason: { fontSize: 11, color: '#64748B', marginTop: 1, lineHeight: 15 },
+  receiptLink: { fontSize: 11, fontWeight: '700', color: '#6027D2', textDecorationLine: 'underline', marginLeft: 6 },
+  disbNote: { fontSize: 10.5, color: '#64748B', marginTop: 2 },
   disbRow: {
     paddingVertical: 4,
     borderTopWidth: 1,

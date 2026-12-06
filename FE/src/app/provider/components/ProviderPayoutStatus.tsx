@@ -1,0 +1,224 @@
+'use client';
+
+import React from 'react';
+import dayjs from 'dayjs';
+import { Image } from 'antd';
+import { CheckCircleOutlined, ClockCircleOutlined, WalletOutlined } from '@ant-design/icons';
+
+/**
+ * Khối "Tiền về tài khoản nhà vườn" khi đơn đã chia tiền (COMPLETED, cả đơn thường lẫn đơn tranh chấp).
+ * Đọc nguyên số BE đã chia (orders.service loadSettlement → customer-settlement.ts loadProviderSettlement),
+ * không tính lại. Trạng thái chuyển:
+ * - Tiền công (lệnh PAYOUT): BE trả settlement.payout → "Chờ đối soát đến … / Đã chuyển lúc …" + biên lai.
+ * - Trả lại tiền bảo đảm / tiền khai giá của khách chuyển cho vườn: BE chưa trả trạng thái lệnh chi riêng
+ *   cho vườn → chỉ hiện số tiền, ghi "chuyển riêng, theo dõi ở thông báo" (việc của BE: trả danh sách lệnh chi của vườn).
+ * Admin chuyển xong → BE gửi thông báo DISBURSEMENT_PAID kèm orderId → trang tự tải lại (useOrderLiveRefresh).
+ */
+
+interface Payout {
+  status: 'PENDING' | 'PAID' | string;
+  eligibleAt: string;
+  paidAt: string | null;
+  receiptUrl: string | null;
+}
+
+interface SettlementView {
+  serviceAmount?: string | null;
+  providerFee?: string | null;
+  pickupFee?: string | null;
+  providerReceives?: string | null;
+  refundAmount?: string | null;
+  compensationAmount?: string | null;
+  declaredForfeitReceived?: string | null;
+  payout?: Payout | null;
+}
+
+interface PayoutOrder {
+  settlement?: SettlementView | null;
+  securityDeposit?: { status?: string | null; amount?: string | number | null } | null;
+  dispute?: { id: string } | null;
+  earlyReturn?: unknown;
+}
+
+const num = (v: unknown) => {
+  const n = Number(v ?? 0);
+  return Number.isFinite(n) ? n : 0;
+};
+const vnd = (v: number) => `${v.toLocaleString('vi-VN')}đ`;
+const at = (iso: string | null | undefined) => (iso ? dayjs(iso).format('HH:mm DD/MM/YYYY') : '');
+
+function StatusPill({ tone, children }: { tone: 'wait' | 'paid' | 'info'; children: React.ReactNode }) {
+  const cls =
+    tone === 'paid'
+      ? 'bg-[#ECFDF5] text-[#047857] border-[#A7F3D0]'
+      : tone === 'wait'
+        ? 'bg-[#FFF7E6] text-[#B45309] border-[#F5D39A]'
+        : 'bg-[#F1F0F5] text-[#4B4764] border-[#DDD6FE] border-dashed';
+  return (
+    <span className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11.5px] font-semibold ${cls}`}>
+      {children}
+    </span>
+  );
+}
+
+function Line({
+  title,
+  amount,
+  reason,
+  status,
+}: {
+  title: string;
+  amount: number;
+  reason?: string;
+  status?: React.ReactNode;
+}) {
+  return (
+    <div className="py-3 border-t border-[#ECE7FA] first:border-t-0 flex flex-col gap-1">
+      <div className="flex items-start justify-between gap-3">
+        <span className="text-[13px] font-bold text-[#1E1B2E]">{title}</span>
+        <span className="text-[14px] font-extrabold tabular-nums whitespace-nowrap text-[#1E1B2E]">{vnd(amount)}</span>
+      </div>
+      {reason && <span className="text-[11.5px] text-[#6E6A8A]">{reason}</span>}
+      {status && <div className="flex items-center gap-2 flex-wrap pt-0.5">{status}</div>}
+    </div>
+  );
+}
+
+export default function ProviderPayoutStatus({ order }: { order: PayoutOrder }) {
+  const s = order.settlement;
+  if (!s || s.providerReceives == null) return null;
+
+  const payout = s.payout ?? null;
+  const fee = num(s.providerFee);
+  const pickup = num(s.pickupFee);
+  const receives = num(s.providerReceives);
+  // Tiền công được tính, suy từ số thật đã chia (= serviceAmount với đơn thường). Đơn tranh chấp: serviceAmount
+  // của BE chưa trừ phần hoàn công theo thoả thuận / phân xử, nên lấy theo lệnh chi để các số cộng khớp.
+  const serviceAmount = receives + fee - pickup;
+  const refund = num(s.refundAmount);
+  const compensation = num(s.compensationAmount);
+  const deposit = order.securityDeposit?.status === 'PAID' ? num(order.securityDeposit.amount) : 0;
+  const depositReturn = Math.max(0, deposit - compensation);
+  const forfeit = num(s.declaredForfeitReceived);
+  const disputed = !!order.dispute;
+
+  const payoutPaid = payout?.status === 'PAID';
+  const eligibleNow = payout ? dayjs(payout.eligibleAt).isBefore(dayjs()) : false;
+  const separateNote = (
+    <StatusPill tone="info">
+      <ClockCircleOutlined /> Chuyển riêng, theo dõi ở thông báo
+    </StatusPill>
+  );
+
+  const refundReason = disputed
+    ? order.earlyReturn
+      ? 'Hoàn tiền công cho khách: phần công chưa dùng (lấy cây sớm) và theo kết quả tranh chấp (đã gồm 6%)'
+      : 'Hoàn tiền công cho khách theo kết quả tranh chấp (đã gồm 6%)'
+    : order.earlyReturn
+      ? 'Hoàn phần công chưa dùng khi khách lấy cây về sớm (đã gồm 6%)'
+      : 'Hoàn tiền công cây vườn không nhận (đã gồm 6%)';
+
+  return (
+    <section
+      aria-label="Tiền về tài khoản nhà vườn"
+      className="p-4 rounded-2xl bg-white border border-[#ECE7FA] flex flex-col gap-3"
+    >
+      <div className="flex items-center justify-between gap-2 flex-wrap">
+        <span className="flex items-center gap-2 font-bold text-sm text-[#1E1B2E]">
+          <WalletOutlined className="text-[#047857]" />
+          Tiền về tài khoản nhà vườn
+        </span>
+        {payout && (
+          <span
+            className={`text-xs font-bold rounded-lg px-2.5 py-1 ${
+              payoutPaid ? 'bg-[#ECFDF5] text-[#047857]' : 'bg-[#FFF7E6] text-[#B45309]'
+            }`}
+          >
+            {payoutPaid ? 'Tiền công đã chuyển' : 'Tiền công đang chờ chuyển'}
+          </span>
+        )}
+      </div>
+
+      {(refund > 0 || compensation > 0) && (
+        <div className="rounded-xl border border-[#F7D4D6] bg-[#FFF8F8] px-3 py-2.5 flex flex-col gap-1.5">
+          <span className="text-[11px] font-extrabold uppercase tracking-wide text-[#C0262D]">
+            {disputed ? 'Đã trừ theo kết quả tranh chấp' : 'Đã hoàn cho khách'}
+          </span>
+          {refund > 0 && (
+            <div className="flex justify-between gap-3 text-[12.5px]">
+              <span className="text-[#4B4764]">{refundReason}</span>
+              <span className="font-semibold tabular-nums whitespace-nowrap text-[#C0262D]">−{vnd(refund)}</span>
+            </div>
+          )}
+          {compensation > 0 && (
+            <div className="flex justify-between gap-3 text-[12.5px]">
+              <span className="text-[#4B4764]">Đền giá trị cây cho khách (trừ vào tiền bảo đảm)</span>
+              <span className="font-semibold tabular-nums whitespace-nowrap text-[#C0262D]">−{vnd(compensation)}</span>
+            </div>
+          )}
+        </div>
+      )}
+
+      <div className="flex flex-col">
+        <Line
+          title="Tiền công"
+          amount={receives}
+          reason={`${vnd(serviceAmount)} tiền công được tính − ${vnd(fee)} phí nền tảng 12% + ${vnd(pickup)} phí lấy cây`}
+          status={
+            payout ? (
+              payoutPaid ? (
+                <>
+                  <StatusPill tone="paid">
+                    <CheckCircleOutlined /> Đã chuyển lúc {at(payout.paidAt)}
+                  </StatusPill>
+                  {payout.receiptUrl && (
+                    <span className="inline-flex items-center gap-1.5 text-[11.5px] font-semibold text-[#6027D2]">
+                      Biên lai:
+                      <Image
+                        src={payout.receiptUrl}
+                        alt="Biên lai chuyển khoản tiền công"
+                        width={26}
+                        height={26}
+                        className="rounded object-cover border border-[#DDD6FE]"
+                      />
+                    </span>
+                  )}
+                </>
+              ) : (
+                <StatusPill tone="wait">
+                  <ClockCircleOutlined />
+                  {eligibleNow
+                    ? 'Đã hết đối soát, chờ admin chuyển khoản'
+                    : `Chờ đối soát đến ${at(payout.eligibleAt)}`}
+                </StatusPill>
+              )
+            ) : (
+              <StatusPill tone="info">Chưa có lệnh chi</StatusPill>
+            )
+          }
+        />
+        {deposit > 0 && (
+          <Line
+            title="Trả lại tiền bảo đảm"
+            amount={depositReturn}
+            reason={
+              compensation > 0
+                ? `${vnd(deposit)} đã nộp − ${vnd(compensation)} đền khách`
+                : 'Tiền vườn nộp lúc nhận cây'
+            }
+            status={depositReturn > 0 ? separateNote : undefined}
+          />
+        )}
+        {forfeit > 0 && (
+          <Line
+            title="Tiền khai giá của khách chuyển cho vườn"
+            amount={forfeit}
+            reason="Admin phán cây đó vườn không có lỗi"
+            status={separateNote}
+          />
+        )}
+      </div>
+      <p className="m-0 text-[11px] text-[#8B86A4]">Trạng thái tự cập nhật khi admin chuyển khoản, không cần tải lại trang.</p>
+    </section>
+  );
+}

@@ -243,7 +243,8 @@ export const EarlyReturnSection: React.FC<Props> = ({ order, onChanged }) => {
 
                 <View style={styles.warnBox}>
                   <Text style={styles.warnText}>
-                    Nhà vườn sẽ trả cây trước {formatDateTime(preview.returnDueAt)}. Báo cáo chăm sóc dừng lại; đề xuất
+                    {/* Hạn 24 giờ chỉ bắt đầu khi bấm xác nhận — giờ cụ thể (res.returnDueAt) báo sau khi gửi. */}
+                    Nhà vườn trả cây trong 24 giờ kể từ lúc bạn bấm "Xác nhận lấy sớm". Báo cáo chăm sóc dừng lại; đề xuất
                     dịch vụ thêm đang chờ bạn đồng ý hoặc chờ thanh toán sẽ tự đóng. Sau khi xác nhận không huỷ được.
                   </Text>
                 </View>
