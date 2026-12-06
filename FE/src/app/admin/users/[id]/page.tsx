@@ -289,18 +289,12 @@ function AdminUserDetail() {
                       </Section>
                     )}
 
-                    {isProvider && provider ? (
+                    {isProvider && provider && (
                       <ProviderAccountActions
                         providerId={provider.id}
                         displayName={provider.displayName}
                         email={provider.account?.email}
                       />
-                    ) : (
-                      <Section icon={<UserOutlined />} title="Quản lý tài khoản">
-                        <p className="text-sm text-[#A098C2] m-0">
-                          Khách tự đặt lại mật khẩu qua email (Quên mật khẩu). Admin chưa có thao tác nào cho tài khoản khách.
-                        </p>
-                      </Section>
                     )}
                   </div>
                 </div>
