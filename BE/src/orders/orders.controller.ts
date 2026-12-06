@@ -597,6 +597,8 @@ export class OrdersController {
     description:
       'Khách gọi thì có thêm customerDisbursements (ngang hàng settlement): các lệnh chi trả về khách của đơn ' +
       '{ id, type, amount, status, eligibleAt, paidAt, receiptUrl }, xếp theo lúc tạo; chưa có → []. Vườn gọi không có khoá này. ' +
+      'Vườn gọi thì có providerDisbursements cùng hình dạng: lệnh chi trả về vườn (PAYOUT, SECURITY_RETURN, ' +
+      'DECLARED_FORFEIT, OVERPAY_RETURN), mọi trạng thái đơn; khách gọi không có khoá này. ' +
       'isOverdue (cả hai vai): đơn đã qua một trong 8 hạn mà hệ thống chưa kịp xử → hiện "Đã hết hạn – đang xử lý", khoá nút.',
   })
   getOrderDetail(
