@@ -27,7 +27,7 @@ import {
   UserOutlined,
   VideoCameraOutlined,
 } from '@ant-design/icons';
-import { Avatar, Button, Checkbox, Image, Input, Modal, Radio, Select, Spin, Tag, message } from 'antd';
+import { Avatar, Button, Checkbox, Image, Input, Modal, Select, Spin, Tag, message } from 'antd';
 import { useAuthStore } from '@/lib/auth.store';
 import {
   AddonItem,
@@ -44,6 +44,9 @@ import HandoverAssessModal from '../../components/HandoverAssessModal';
 import OrderDeadline from '../../components/OrderDeadline';
 import CancelledOrderInfo from '../../components/CancelledOrderInfo';
 import ReturnCancelPanel from '../../components/ReturnCancelPanel';
+import { PlantHealthPicker, PlantHealthTag } from '../../components/PlantHealth';
+import ReturnPayoutPreview from '../../components/ReturnPayoutPreview';
+import ProviderPayoutStatus from '../../components/ProviderPayoutStatus';
 import ReturnSchedulePanel, {
   isAddonBlockedByReturn,
   returnStartBlockedReason,
@@ -1348,71 +1351,8 @@ export default function ProviderOrderDetailPage() {
               </div>
             </div>
 
-            {/* Quyết toán khi đơn hoàn tất — đọc số BE đã chia (settlement), không tự tính lại. */}
-            {order.status === 'COMPLETED' && order.settlement?.providerReceives != null && (() => {
-              const s = order.settlement;
-              const vnd = (v: string | number | null | undefined) => `${Number(v || 0).toLocaleString('vi-VN')} VNĐ`;
-              const compensation = Number(s.compensationAmount || 0);
-              const deposit = order.securityDeposit?.status === 'PAID' ? Number(order.securityDeposit.amount || 0) : 0;
-              const depositReturn = Math.max(0, deposit - compensation);
-              const payout = s.payout;
-              return (
-                <div className="p-4 rounded-2xl bg-emerald-50/60 border border-emerald-200 text-xs space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="font-bold text-sm text-emerald-900">Quyết toán đơn</span>
-                    {payout && (
-                      <div className="flex items-center gap-2">
-                        <Tag color={payout.status === 'PAID' ? 'success' : 'gold'} className="!m-0 !rounded-lg">
-                          {payout.status === 'PAID'
-                            ? `Đã chuyển khoản${payout.paidAt ? ` lúc ${new Date(payout.paidAt).toLocaleString('vi-VN')}` : ''}`
-                            : `Admin chuyển khoản từ ${new Date(payout.eligibleAt).toLocaleString('vi-VN')}`}
-                        </Tag>
-                        {payout.receiptUrl && (
-                          <div className="flex items-center gap-1.5 bg-white px-2 py-1 rounded-lg border border-emerald-200">
-                            <span className="text-[11px] text-emerald-800 font-semibold">Biên lai:</span>
-                            <Image
-                              src={payout.receiptUrl}
-                              alt="Biên lai chuyển khoản"
-                              width={24}
-                              height={24}
-                              className="rounded object-cover"
-                            />
-                          </div>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
-                    <div>
-                      <span className="text-[#6E6A8A] block text-[11px]">Tiền công (gồm dịch vụ thêm):</span>
-                      <span className="font-bold text-sm text-[#1E1B2E] mt-0.5 block">{vnd(s.serviceAmount)}</span>
-                    </div>
-                    <div>
-                      <span className="text-[#6E6A8A] block text-[11px]">Phí nền tảng (12%):</span>
-                      <span className="font-bold text-sm text-rose-600 mt-0.5 block">-{vnd(s.providerFee)}</span>
-                    </div>
-                    <div>
-                      <span className="text-[#6E6A8A] block text-[11px]">Phí lấy cây:</span>
-                      <span className="font-bold text-sm text-[#1E1B2E] mt-0.5 block">+{vnd(s.pickupFee)}</span>
-                    </div>
-                    <div>
-                      <span className="text-[#6E6A8A] block text-[11px]">Nhà vườn nhận:</span>
-                      <span className="font-extrabold text-base text-emerald-700 mt-0.5 block">{vnd(s.providerReceives)}</span>
-                    </div>
-                  </div>
-                  <ul className="m-0 pl-4 space-y-0.5 text-[11px] text-[#4B4764]">
-                    {Number(s.refundAmount || 0) > 0 && (
-                      <li>Đã hoàn cho khách (tiền công cây bị từ chối / tranh chấp, gồm 6%): {vnd(s.refundAmount)}</li>
-                    )}
-                    {compensation > 0 && <li>Đền khách từ tiền bảo đảm: {vnd(compensation)}</li>}
-                    {deposit > 0 && <li>Tiền bảo đảm trả lại cho vườn: {vnd(depositReturn)}</li>}
-                    {Number(s.declaredForfeitReceived || 0) > 0 && (
-                      <li>Tiền khai giá của khách chuyển cho vườn: {vnd(s.declaredForfeitReceived)}</li>
-                    )}
-                  </ul>
-                </div>
-              );
-            })()}
+            {/* Tiền về tài khoản nhà vườn khi đơn đã chia tiền — đọc số BE đã chia, trạng thái chuyển từng khoản. */}
+            {order.status === 'COMPLETED' && <ProviderPayoutStatus order={order} />}
           </div>
 
           {/* 4. Add-on Services Section (Dịch vụ phát sinh ngoài gói) */}
@@ -1608,22 +1548,7 @@ export default function ProviderOrderDetailPage() {
                             {ad.donePlantHealth && (
                               <div className="flex items-center gap-1.5">
                                 <span className="text-xs text-emerald-800 font-semibold">Tình trạng cây sau khi làm:</span>
-                                <Tag
-                                  color={
-                                    ad.donePlantHealth === 'GOOD'
-                                      ? 'green'
-                                      : ad.donePlantHealth === 'AVERAGE'
-                                      ? 'gold'
-                                      : 'red'
-                                  }
-                                  className="!m-0 !text-xs !font-medium"
-                                >
-                                  {ad.donePlantHealth === 'GOOD'
-                                    ? '🌿 Tốt'
-                                    : ad.donePlantHealth === 'AVERAGE'
-                                    ? '🌱 Trung bình'
-                                    : '🥀 Kém'}
-                                </Tag>
+                                <PlantHealthTag value={ad.donePlantHealth} />
                               </div>
                             )}
                           </div>
@@ -2059,21 +1984,7 @@ export default function ProviderOrderDetailPage() {
                   ({selectedAddonForComplete.plant.name || 'Cây trong đề xuất'})
                 </span>
               </label>
-              <Radio.Group
-                value={completePlantHealth}
-                onChange={(e) => setCompletePlantHealth(e.target.value)}
-                className="w-full flex gap-3"
-              >
-                <Radio.Button value="GOOD" className="!rounded-lg !text-xs !font-medium">
-                  🌿 Tốt
-                </Radio.Button>
-                <Radio.Button value="AVERAGE" className="!rounded-lg !text-xs !font-medium">
-                  🌱 Trung bình
-                </Radio.Button>
-                <Radio.Button value="POOR" className="!rounded-lg !text-xs !font-medium">
-                  🥀 Kém
-                </Radio.Button>
-              </Radio.Group>
+              <PlantHealthPicker value={completePlantHealth} onChange={setCompletePlantHealth} />
             </div>
           )}
 
@@ -2227,7 +2138,10 @@ export default function ProviderOrderDetailPage() {
         centered
         footer={
           returnView === 'cancel' ? null : (
-          <div className="flex items-center justify-between pt-2 gap-3 flex-wrap">
+          <div className="flex flex-col gap-3 pt-2">
+          {/* Số tiền vườn dự kiến nhận — ngay trên nút gửi khách xác nhận. */}
+          <ReturnPayoutPreview order={order} addons={addons} />
+          <div className="flex items-center justify-between gap-3 flex-wrap">
             <Button
               type="link"
               onClick={() => setReturnView('cancel')}
@@ -2246,6 +2160,7 @@ export default function ProviderOrderDetailPage() {
                 Hoàn tất & Gửi khách xác nhận
               </Button>
             </div>
+          </div>
           </div>
           )
         }

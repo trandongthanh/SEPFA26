@@ -32,7 +32,7 @@ import {
   WarningOutlined,
   VideoCameraOutlined,
 } from '@ant-design/icons';
-import { Avatar, Button, Checkbox, Empty, Image, Input, Modal, Pagination, Radio, Select, Spin, Tag, message } from 'antd';
+import { Avatar, Button, Checkbox, Empty, Image, Input, Modal, Pagination, Select, Spin, Tag, message } from 'antd';
 import { useAuthStore } from '@/lib/auth.store';
 import { AddonItem, AddonStatus, DisputeDetail, DisputeReason, OrderDisputeItem, OrderItem, OrderListSort, ProviderProfileResponse, providerApi } from '@/lib/provider.api';
 import { videoCallApi } from '@/lib/video-call.api';
@@ -49,6 +49,7 @@ import dayjs from 'dayjs';
 import OrderCancelModal, { PROVIDER_CANCELLABLE_STATUSES } from '../components/OrderCancelModal';
 import RefundAddonModal from '../components/RefundAddonModal';
 import ReturnCancelPanel from '../components/ReturnCancelPanel';
+import { PlantHealthPicker, PlantHealthTag } from '../components/PlantHealth';
 import ContractDocument from '../components/ContractDocument';
 import { isAddonBlockedByReturn, returnStartBlockedReason } from '../components/ReturnSchedulePanel';
 import { OrderReturnHint, OrderReturnTags } from '../components/OrderReturnBadges';
@@ -2346,22 +2347,7 @@ function OrdersPageContent() {
                             {ad.donePlantHealth && (
                               <div className="flex items-center gap-1">
                                 <span className="text-[11px] text-emerald-800 font-semibold">Tình trạng cây:</span>
-                                <Tag
-                                  color={
-                                    ad.donePlantHealth === 'GOOD'
-                                      ? 'green'
-                                      : ad.donePlantHealth === 'AVERAGE'
-                                      ? 'gold'
-                                      : 'red'
-                                  }
-                                  className="!m-0 !text-[11px]"
-                                >
-                                  {ad.donePlantHealth === 'GOOD'
-                                    ? '🌿 Tốt'
-                                    : ad.donePlantHealth === 'AVERAGE'
-                                    ? '🌱 Trung bình'
-                                    : '🥀 Kém'}
-                                </Tag>
+                                <PlantHealthTag value={ad.donePlantHealth} />
                               </div>
                             )}
                           </div>
@@ -2600,21 +2586,7 @@ function OrdersPageContent() {
                   ({selectedAddonForComplete.plant.name || 'Cây trong đề xuất'})
                 </span>
               </label>
-              <Radio.Group
-                value={completePlantHealth}
-                onChange={(e) => setCompletePlantHealth(e.target.value)}
-                className="w-full flex gap-2 sm:gap-4"
-              >
-                <Radio.Button value="GOOD" className="!rounded-lg !text-xs !font-medium">
-                  🌿 Tốt
-                </Radio.Button>
-                <Radio.Button value="AVERAGE" className="!rounded-lg !text-xs !font-medium">
-                  🌱 Trung bình
-                </Radio.Button>
-                <Radio.Button value="POOR" className="!rounded-lg !text-xs !font-medium">
-                  🥀 Kém
-                </Radio.Button>
-              </Radio.Group>
+              <PlantHealthPicker value={completePlantHealth} onChange={setCompletePlantHealth} />
             </div>
           )}
 
