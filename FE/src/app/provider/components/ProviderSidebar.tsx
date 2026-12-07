@@ -18,6 +18,7 @@ import { useAuthStore } from '@/lib/auth.store';
 import { authApi } from '@/lib/api';
 import { ProviderProfileResponse } from '@/lib/provider.api';
 import ChangePasswordModal from '@/features/auth/components/ChangePasswordModal';
+import { useExpertChatUnread } from '@/features/expert-chat/useExpertChatUnread';
 
 interface ProviderSidebarProps {
   profile: ProviderProfileResponse | null;
@@ -32,6 +33,8 @@ export default function ProviderSidebar({ profile, variant = 'fixed' }: Provider
   const refreshToken = useAuthStore((state) => state.refreshToken);
   const clearAuth = useAuthStore((state) => state.clearAuth);
   const [passwordOpen, setPasswordOpen] = useState(false);
+  const messagesActive = pathname.startsWith('/provider/messages');
+  const chatUnread = useExpertChatUnread(user?.role === 'PROVIDER');
 
   const handleLogout = async () => {
     try {
@@ -133,11 +136,20 @@ export default function ProviderSidebar({ profile, variant = 'fixed' }: Provider
           })}
 
           <button
-            onClick={() => message.info('Kênh Hỗ trợ chuyên gia LanCare')}
-            className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl font-medium text-sm text-[#4B4764] hover:bg-[#F8F6FE] transition-colors"
+            onClick={() => router.push('/provider/messages')}
+            className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl font-semibold text-sm transition-all duration-200 ${
+              messagesActive
+                ? 'bg-[#F3E8FF] text-[#6027D2] shadow-xs backdrop-blur-xs'
+                : 'text-[#4B4764] hover:bg-[#F8F6FE] hover:text-[#6027D2]'
+            }`}
           >
-            <CustomerServiceOutlined className="text-base text-[#8B86A4]" />
-            Hỗ trợ chuyên gia
+            <CustomerServiceOutlined className={`text-base ${messagesActive ? 'text-[#6027D2]' : 'text-[#8B86A4]'}`} />
+            <span className="flex-1 text-left whitespace-nowrap">Hỗ trợ chuyên gia</span>
+            {chatUnread > 0 && (
+              <span className="min-w-[20px] h-5 px-1.5 rounded-full bg-[#E53E3E] text-white text-[11px] font-bold flex items-center justify-center">
+                {chatUnread > 99 ? '99+' : chatUnread}
+              </span>
+            )}
           </button>
         </nav>
       </div>

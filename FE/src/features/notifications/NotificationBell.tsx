@@ -9,6 +9,7 @@ import {
   DollarOutlined,
   ExclamationCircleOutlined,
   FileTextOutlined,
+  MessageOutlined,
   ReloadOutlined,
   ShoppingOutlined,
   ToolOutlined,
@@ -37,6 +38,9 @@ const getNotificationIcon = (type: NotificationType) => {
   }
   if (type.includes('PAID') || type === 'DISBURSEMENT_PAID') {
     return <DollarOutlined className="text-amber-500 text-base" />;
+  }
+  if (type === 'EXPERT_CHAT_MESSAGE') {
+    return <MessageOutlined className="text-purple-600 text-base" />;
   }
   if (type === 'VIDEO_CALL_MISSED') {
     return <VideoCameraOutlined className="text-red-500 text-base" />;
@@ -79,6 +83,8 @@ const getNotificationHref = (item: NotificationItem, role?: string): string | nu
     // Đơn, khiếu nại, add-on, báo cáo chăm sóc, giải ngân, cuộc gọi nhỡ → chi tiết đơn.
     const orderId = getNotificationOrderId(item);
     if (orderId) return `/provider/orders/${orderId}`;
+    // Tin nhắn Hỗ trợ chuyên gia → mở đúng cuộc trò chuyện (refId = mã cuộc trò chuyện).
+    if (item.refEntity === 'EXPERT_CHAT') return item.refId ? `/provider/messages?c=${item.refId}` : '/provider/messages';
     if (item.refEntity === 'SERVICE_PACKAGE') return '/provider/packages';
     if (item.refEntity === 'PROVIDER_PROFILE') return '/provider/profile';
   }
