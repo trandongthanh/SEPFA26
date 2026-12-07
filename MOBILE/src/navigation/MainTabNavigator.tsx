@@ -5,11 +5,14 @@ import { HomeScreen } from '../screens/HomeScreen';
 import { OrdersScreen } from '../screens/OrdersScreen';
 import { NotificationsScreen } from '../screens/NotificationsScreen';
 import { ProfileScreen } from '../screens/ProfileScreen';
+import { ChatListScreen } from '../screens/ChatListScreen';
+import { useExpertChat } from '../context/ExpertChatContext';
 import { useNotification } from '../context/NotificationContext';
 
 export type MainTabParamList = {
   Home: undefined;
   Orders: { initialTab?: string } | undefined;
+  Messages: undefined;
   Notifications: undefined;
   Profile: undefined;
 };
@@ -18,6 +21,7 @@ const Tab = createBottomTabNavigator<MainTabParamList>();
 
 export const MainTabNavigator: React.FC = () => {
   const { unreadCount } = useNotification();
+  const { unreadCount: chatUnreadCount } = useExpertChat();
 
   return (
     <Tab.Navigator
@@ -44,6 +48,8 @@ export const MainTabNavigator: React.FC = () => {
             iconName = focused ? 'home' : 'home-outline';
           } else if (route.name === 'Orders') {
             iconName = focused ? 'receipt' : 'receipt-outline';
+          } else if (route.name === 'Messages') {
+            iconName = focused ? 'chatbubbles' : 'chatbubbles-outline';
           } else if (route.name === 'Notifications') {
             iconName = focused ? 'notifications' : 'notifications-outline';
           } else if (route.name === 'Profile') {
@@ -63,6 +69,21 @@ export const MainTabNavigator: React.FC = () => {
         name="Orders"
         component={OrdersScreen}
         options={{ tabBarLabel: 'Đơn hàng' }}
+      />
+      <Tab.Screen
+        name="Messages"
+        component={ChatListScreen}
+        options={{
+          tabBarLabel: 'Tin nhắn',
+          tabBarBadge: chatUnreadCount > 0 ? (chatUnreadCount > 99 ? '99+' : chatUnreadCount) : undefined,
+          tabBarBadgeStyle: {
+            backgroundColor: '#E53E3E',
+            color: '#FFFFFF',
+            fontSize: 10,
+            fontWeight: '700',
+            lineHeight: 14,
+          },
+        }}
       />
       <Tab.Screen
         name="Notifications"

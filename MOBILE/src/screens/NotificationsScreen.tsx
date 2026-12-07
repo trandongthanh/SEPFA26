@@ -57,6 +57,13 @@ const getNotificationStyle = (type: NotificationType) => {
       bg: '#FFE4E6',
     };
   }
+  if (type === 'EXPERT_CHAT_MESSAGE') {
+    return {
+      icon: 'chatbubble-ellipses-outline' as const,
+      color: '#6027D2',
+      bg: '#F3E8FF',
+    };
+  }
   if (type === 'VIDEO_CALL_MISSED') {
     return {
       icon: 'videocam-outline' as const,
@@ -171,6 +178,9 @@ export const NotificationsScreen: React.FC<NotificationsScreenProps> = ({ naviga
     const orderId = getNotificationOrderId(item);
     if (orderId) {
       navigation.navigate('OrderDetail', { orderId });
+    } else if (item.refEntity === 'EXPERT_CHAT' && item.refId) {
+      // Tin nhắn hỗ trợ chuyên gia → mở đúng cuộc trò chuyện (refId = mã cuộc trò chuyện).
+      navigation.navigate('ChatRoom', { conversationId: item.refId });
     } else if (item.refEntity === 'CUSTOMER_PROFILE') {
       // Kết quả eKYC / xác minh hồ sơ → tab Tài khoản.
       navigation.navigate('Profile');

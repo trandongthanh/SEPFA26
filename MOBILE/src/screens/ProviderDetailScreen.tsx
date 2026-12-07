@@ -11,6 +11,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { providerService } from '../services/providerService';
+import { expertChatErrorText, expertChatService } from '../services/expertChatService';
 import { ProviderDetail, ServicePackage } from '../types/provider';
 
 interface ProviderDetailScreenProps {
@@ -28,6 +29,23 @@ export const ProviderDetailScreen: React.FC<ProviderDetailScreenProps> = ({
   const [packages, setPackages] = useState<ServicePackage[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [chatStarting, setChatStarting] = useState(false);
+  const [chatError, setChatError] = useState<string | null>(null);
+
+  // BE trả lại cuộc trò chuyện cũ nếu đã có (và tự mở lại nếu đang đóng) → không sợ tạo trùng.
+  const openChat = async () => {
+    if (!providerId || chatStarting) return;
+    setChatStarting(true);
+    setChatError(null);
+    try {
+      const conversation = await expertChatService.startConversation(providerId);
+      navigation.navigate('ChatRoom', { conversationId: conversation.id, conversation });
+    } catch (err) {
+      setChatError(expertChatErrorText(err, 'Chưa mở được cuộc trò chuyện. Thử lại sau.'));
+    } finally {
+      setChatStarting(false);
+    }
+  };
 
   useEffect(() => {
     if (!providerId) {
@@ -181,6 +199,23 @@ export const ProviderDetailScreen: React.FC<ProviderDetailScreenProps> = ({
               </Text>
             </View>
           ) : null}
+
+          <TouchableOpacity
+            style={[styles.chatButton, chatStarting && styles.chatButtonBusy]}
+            activeOpacity={0.8}
+            onPress={openChat}
+            disabled={chatStarting}
+          >
+            {chatStarting ? (
+              <ActivityIndicator size="small" color="#6027D2" />
+            ) : (
+              <Ionicons name="chatbubble-ellipses-outline" size={18} color="#6027D2" />
+            )}
+            <Text style={styles.chatButtonText} numberOfLines={1}>
+              {isNursery ? 'Nhắn tin cho vườn' : 'Nhắn tin cho chuyên gia'}
+            </Text>
+          </TouchableOpacity>
+          {chatError ? <Text style={styles.chatErrorText}>{chatError}</Text> : null}
         </View>
 
         {/* Public Service Packages Section */}
@@ -496,6 +531,32 @@ const styles = StyleSheet.create({
   durationText: {
     fontSize: 12,
     color: '#718096',
+  },
+  chatButton: {
+    marginTop: 14,
+    alignSelf: 'stretch',
+    flexDirection: 'row',
+    justifyContent: 'center',
+    alignItems: 'center',
+    gap: 8,
+    borderWidth: 1.5,
+    borderColor: '#6027D2',
+    borderRadius: 10,
+    paddingVertical: 10,
+  },
+  chatButtonBusy: {
+    opacity: 0.7,
+  },
+  chatButtonText: {
+    color: '#6027D2',
+    fontWeight: '700',
+    fontSize: 15,
+  },
+  chatErrorText: {
+    marginTop: 6,
+    fontSize: 12,
+    color: '#E53E3E',
+    textAlign: 'center',
   },
   bookButton: {
     backgroundColor: '#6027D2',
