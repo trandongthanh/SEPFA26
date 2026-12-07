@@ -594,6 +594,17 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
                   value={plant.speciesName}
                   onChange={(val) => handleUpdatePlant(plant.id, 'speciesName', val)}
                 />
+                {/* Gói có khai loại lan phù hợp mà khách chọn loại khác → nhắc, KHÔNG chặn (BE: chỉ tham khảo). */}
+                {(() => {
+                  const suitable: { name: string }[] = (pkg as any).suitableSpecies ?? [];
+                  if (!suitable.length || !plant.speciesName.trim()) return null;
+                  if (suitable.some((s) => s.name === plant.speciesName.trim())) return null;
+                  return (
+                    <Text style={styles.speciesHint}>
+                      Gói này hợp với {suitable.map((s) => s.name).join(', ')}. Bạn vẫn đặt được loại khác.
+                    </Text>
+                  );
+                })()}
               </View>
 
               {/* Khai báo giá trị chậu lan & Tiền bảo đảm */}
@@ -1023,6 +1034,8 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
 };
 
 const styles = StyleSheet.create({
+  // Nhắc loại lan không nằm trong "Loại lan phù hợp" của gói (chỉ tham khảo, không chặn).
+  speciesHint: { fontSize: 12, color: '#B7791F', marginTop: 6, lineHeight: 17 },
   safeArea: {
     flex: 1,
     backgroundColor: '#F7FAFC',

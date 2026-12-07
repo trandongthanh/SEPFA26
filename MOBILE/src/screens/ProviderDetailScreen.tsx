@@ -12,6 +12,9 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { providerService } from '../services/providerService';
 import { expertChatErrorText, expertChatService } from '../services/expertChatService';
+import { CarePlanDetails } from '../components/CarePlanDetails';
+import { CareCalendarSheet } from '../components/CareCalendarSheet';
+import { carePlanOf } from '../types/carePlan';
 import { ProviderDetail, ServicePackage } from '../types/provider';
 
 interface ProviderDetailScreenProps {
@@ -30,6 +33,9 @@ export const ProviderDetailScreen: React.FC<ProviderDetailScreenProps> = ({
   const [loading, setLoading] = useState<boolean>(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [chatStarting, setChatStarting] = useState(false);
+  // Gói đang mở phần chi tiết / đang xem lịch chăm
+  const [expandedPkgId, setExpandedPkgId] = useState<string | null>(null);
+  const [calendarPkg, setCalendarPkg] = useState<ServicePackage | null>(null);
   const [chatError, setChatError] = useState<string | null>(null);
 
   // BE trả lại cuộc trò chuyện cũ nếu đã có (và tự mở lại nếu đang đóng) → không sợ tạo trùng.
@@ -259,6 +265,33 @@ export const ProviderDetailScreen: React.FC<ProviderDetailScreenProps> = ({
                   </View>
                 ) : null}
 
+                {(() => {
+                  const plan = carePlanOf(pkg);
+                  if (!plan) {
+                    return <Text style={styles.noPlanText}>Vườn chưa khai lộ trình cho gói này</Text>;
+                  }
+                  const open = expandedPkgId === pkg.id;
+                  return (
+                    <View style={styles.planBox}>
+                      <Text style={styles.planSummary} numberOfLines={2}>
+                        {plan.careSchedule.length} việc chăm · Gồm {plan.inclusions.length} mục
+                        {plan.committedMetrics.length ? ` · Đo ${plan.committedMetrics.length} chỉ số mỗi kỳ` : ''}
+                      </Text>
+                      <View style={styles.planActions}>
+                        <TouchableOpacity style={styles.planBtn} onPress={() => setExpandedPkgId(open ? null : pkg.id)}>
+                          <Text style={styles.planBtnText}>{open ? 'Thu gọn' : 'Chi tiết gói'}</Text>
+                          <Ionicons name={open ? 'chevron-up' : 'chevron-down'} size={15} color="#6027D2" />
+                        </TouchableOpacity>
+                        <TouchableOpacity style={styles.planBtn} onPress={() => setCalendarPkg(pkg)}>
+                          <Ionicons name="calendar-outline" size={15} color="#6027D2" />
+                          <Text style={styles.planBtnText}>Lịch chăm</Text>
+                        </TouchableOpacity>
+                      </View>
+                      {open && <CarePlanDetails plan={plan} />}
+                    </View>
+                  );
+                })()}
+
                 <TouchableOpacity
                   style={styles.bookButton}
                   activeOpacity={0.8}
@@ -280,6 +313,11 @@ export const ProviderDetailScreen: React.FC<ProviderDetailScreenProps> = ({
           )}
         </View>
       </ScrollView>
+      <CareCalendarSheet
+        packageId={calendarPkg?.id ?? null}
+        packageName={calendarPkg?.name}
+        onClose={() => setCalendarPkg(null)}
+      />
     </SafeAreaView>
   );
 };
@@ -531,6 +569,44 @@ const styles = StyleSheet.create({
   durationText: {
     fontSize: 12,
     color: '#718096',
+  },
+  noPlanText: {
+    fontSize: 12.5,
+    color: '#A0AEC0',
+    fontStyle: 'italic',
+    marginBottom: 10,
+  },
+  planBox: {
+    backgroundColor: '#FAF8FE',
+    borderRadius: 10,
+    padding: 10,
+    marginBottom: 12,
+    gap: 8,
+  },
+  planSummary: {
+    fontSize: 12.5,
+    color: '#4A5568',
+  },
+  planActions: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  planBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    borderWidth: 1,
+    borderColor: '#D6BCFA',
+    backgroundColor: '#FFFFFF',
+    borderRadius: 8,
+    paddingVertical: 7,
+  },
+  planBtnText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#6027D2',
   },
   chatButton: {
     marginTop: 14,

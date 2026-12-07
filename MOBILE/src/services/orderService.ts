@@ -1,3 +1,4 @@
+import type { PackageCarePlan } from '../types/carePlan';
 import { apiClient } from '../config/api';
 
 export interface CreateOrderPlantDto {
@@ -45,6 +46,10 @@ export interface CareReportSchedule {
   submittedCount: number;
   expectedCount: number;
   totalPeriods: number;
+  /** Đơn có gói chi tiết: số kỳ vườn bỏ lỡ (đã khoá). Đơn cũ = null. */
+  missedCount?: number | null;
+  /** Hết hạn chăm mà kỳ cuối chưa nộp → vườn chưa trả cây được (BE 409 FINAL_REPORT_REQUIRED). */
+  finalReportRequired?: boolean;
 }
 
 export interface ServicePackageInfo {
@@ -122,6 +127,8 @@ export interface OrderItem {
   /** Cờ chỉ đọc từ BE: đơn đã quá hạn xử lý, đang chờ bộ quét tự đóng (1 phút/lần). */
   isOverdue?: boolean;
   careReportSchedule?: CareReportSchedule | null;
+  /** Bản chụp gói chi tiết lúc tạo đơn (PR #108); đơn cũ / gói chưa khai = null. */
+  packageSnapshot?: PackageCarePlan | null;
   declaredDepositTotal?: string;
   settlement?: CustomerSettlement | null;
   // Danh sách lệnh chi cho khách của đơn (tiền hoàn, bồi thường, khai giá trả lại, chuyển dư).

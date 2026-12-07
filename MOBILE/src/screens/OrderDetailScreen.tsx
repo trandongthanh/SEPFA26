@@ -64,6 +64,8 @@ import {
 import { socketService } from '../services/socketService';
 import { useOrderLiveRefresh } from '../hooks/useOrderLiveRefresh';
 import { HandoverRecordSheet } from '../components/order/HandoverRecordSheet';
+import { OrderCareCalendarCard } from '../components/order/OrderCareCalendarCard';
+import { ContractCarePlanAppendix } from '../components/order/ContractCarePlanAppendix';
 
 interface OrderDetailScreenProps {
   navigation: any;
@@ -1462,12 +1464,31 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
                     </Text>
                   </View>
                 </View>
-                {order.careReportSchedule.nextReportDueAt && (
-                  <Text style={styles.careScheduleSub}>
-                    Hạn kỳ tiếp theo:{' '}
-                    {new Date(order.careReportSchedule.nextReportDueAt).toLocaleDateString('vi-VN')}
+                {(order.careReportSchedule.missedCount ?? 0) > 0 && (
+                  <Text style={[styles.careScheduleSub, styles.careScheduleWarn]}>
+                    Vườn đã bỏ lỡ {order.careReportSchedule.missedCount} kỳ báo cáo
                   </Text>
                 )}
+                {order.careReportSchedule.finalReportRequired ? (
+                  <Text style={[styles.careScheduleSub, styles.careScheduleWarn]}>
+                    Vườn cần nộp báo cáo cuối trước khi trả cây
+                  </Text>
+                ) : order.careReportSchedule.nextReportDueAt ? (
+                  <Text style={styles.careScheduleSub}>
+                    Hạn kỳ tiếp theo:{' '}
+                    {/* Đơn có gói chi tiết: BE trả mốc 00:00 hôm sau ngày cuối → lùi 1 phút cho ra đúng ngày cuối */}
+                    {new Date(
+                      new Date(order.careReportSchedule.nextReportDueAt).getTime() - (order.packageSnapshot ? 60000 : 0),
+                    ).toLocaleDateString('vi-VN')}
+                  </Text>
+                ) : null}
+              </View>
+            )}
+
+            {/* Lịch chăm của đơn (GET /orders/:id/care-calendar) — chỉ khi đơn đã nhận cây */}
+            {['IN_CARE', 'RETURN_IN_PROGRESS', 'RETURN_AWAITING_CONFIRM', 'COMPLETED', 'DISPUTED'].includes(order.status) && (
+              <View style={styles.careCalendarWrap}>
+                <OrderCareCalendarCard orderId={order.id} refreshKey={order.status} />
               </View>
             )}
 
@@ -1519,9 +1540,16 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
                       </Text>
                     </View>
 
+                    {/* Số đo ngoài khoảng gói cam kết (BE environmentCheck: LOW / HIGH) → tô đỏ */}
                     <Text style={styles.careEnvText}>
-                      Môi trường: {rpt.airTemperature}°C · {rpt.airHumidity}% · {rpt.lightIntensity} Lux
+                      Môi trường:{' '}
+                      <Text style={envOut(rpt.environmentCheck?.temperature) && styles.envOut}>{rpt.airTemperature}°C</Text> ·{' '}
+                      <Text style={envOut(rpt.environmentCheck?.humidity) && styles.envOut}>{rpt.airHumidity}%</Text> ·{' '}
+                      <Text style={envOut(rpt.environmentCheck?.light) && styles.envOut}>{rpt.lightIntensity} Lux</Text>
                     </Text>
+                    {rpt.environmentCheck?.outOfRange && (
+                      <Text style={styles.envWarn}>Có số đo ngoài khoảng vườn cam kết</Text>
+                    )}
                     <Text style={styles.careActivityText}>
                       Tưới: {rpt.watered ? `${rpt.waterAmountMl} ml` : 'Không'} · Bón:{' '}
                       {rpt.fertilized ? rpt.fertilizerType : 'Không'}
@@ -2651,10 +2679,27 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
                         </View>
                       </View>
 
-                      <Text style={styles.contractFooterNote}>
-                        Hợp đồng điện tử này được tạo lập và bảo chứng an toàn bởi Hệ thống LanCare Hub theo quy định của pháp luật Việt Nam.
-                      </Text>
+                      {/* Không có Phụ lục: chú thích cuối giữ trong thẻ chữ ký như cũ */}
+                      {!contractData.carePlan && (
+                        <Text style={styles.contractFooterNote}>
+                          Hợp đồng điện tử này được tạo lập và bảo chứng an toàn bởi Hệ thống LanCare Hub theo quy định của pháp luật Việt Nam.
+                        </Text>
+                      )}
                     </View>
+
+                    {/* Phụ lục – Lộ trình chăm sóc: sau chữ ký, trước chú thích cuối — giống bản HTML của BE */}
+                    {contractData.carePlan && (
+                      <>
+                        <ContractCarePlanAppendix
+                          plan={contractData.carePlan}
+                          titleStyle={styles.contractSectionTitle}
+                          cardStyle={styles.contractCard}
+                        />
+                        <Text style={styles.contractFooterNote}>
+                          Hợp đồng điện tử này được tạo lập và bảo chứng an toàn bởi Hệ thống LanCare Hub theo quy định của pháp luật Việt Nam.
+                        </Text>
+                      </>
+                    )}
                   </ScrollView>
 
                   {/* Bottom sign button inside modal if not yet signed */}
@@ -3694,7 +3739,13 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
   );
 };
 
+const envOut = (level?: string) => level === 'LOW' || level === 'HIGH';
+
 const styles = StyleSheet.create({
+  careScheduleWarn: { color: '#DC2626', fontWeight: '600' },
+  careCalendarWrap: { marginTop: 12, marginBottom: 12 },
+  envOut: { color: '#DC2626', fontWeight: '700' },
+  envWarn: { fontSize: 12, color: '#DC2626', marginTop: 2 },
   // Nút mở biên bản nhận / trả cây (trong thẻ bước và ở thanh nút nhanh)
   recordLinkBtn: {
     flexDirection: 'row',

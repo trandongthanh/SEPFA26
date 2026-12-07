@@ -38,6 +38,9 @@ import ProviderHeader from '../components/ProviderHeader';
 import ProviderSidebar from '../components/ProviderSidebar';
 import ListToolbar, { NoResults } from '../components/ListToolbar';
 import Highlight from '../components/Highlight';
+import CarePlanFields, { carePlanToForm, toCareTasks } from '../components/CarePlanFields';
+import { CARE_PLAN_ERROR_TEXT, checkCarePlan, describeTask } from '@/lib/care-plan';
+import { getApiErrorCode } from '@/lib/api';
 import { matchesQuery, useUrlParam } from '@/lib/search';
 
 const PACKAGE_FILTERS = [
@@ -155,6 +158,7 @@ function PackagesPageContent() {
       return;
     }
     form.setFieldsValue({
+      ...carePlanToForm(editingPackage as any),
       name: editingPackage.name,
       description: editingPackage.description ?? '',
       durationDays: Number(editingPackage.durationDays),
@@ -166,7 +170,7 @@ function PackagesPageContent() {
     });
   }, [isModalOpen, editingPackage, form]);
 
-  // Tạo hoặc sửa gói — cùng 8 trường của UpsertPackageDto (BE bắt buộc gửi đủ cả khi sửa).
+  // Tạo hoặc sửa gói — đủ trường của UpsertPackageDto gồm cả gói chi tiết (BE bắt buộc gửi đủ cả khi sửa).
   const handleSubmitPackage = async (values: any) => {
     setSubmitting(true);
     try {
@@ -179,7 +183,34 @@ function PackagesPageContent() {
         basePrice: Number(values.basePrice),
         minDeclaredValue: Number(values.minDeclaredValue || 0),
         maxDeclaredValue: Number(values.maxDeclaredValue || 0),
+        // Gói chi tiết (PR #108) — BE bắt buộc khi tạo VÀ khi sửa (ghi đè cả khối).
+        careSchedule: toCareTasks(values.careSchedule),
+        inclusions: (values.inclusions ?? []).map((x: string) => x.trim()).filter(Boolean),
+        exclusions: (values.exclusions ?? []).map((x: string) => x.trim()).filter(Boolean),
+        acceptanceConditions: (values.acceptanceConditions ?? []).map((x: string) => x.trim()).filter(Boolean),
+        careEnvironment: {
+          tempMinC: Number(values.careEnvironment.tempMinC),
+          tempMaxC: Number(values.careEnvironment.tempMaxC),
+          humidityMinPct: Number(values.careEnvironment.humidityMinPct),
+          humidityMaxPct: Number(values.careEnvironment.humidityMaxPct),
+          lightMinLux: Number(values.careEnvironment.lightMinLux),
+          lightMaxLux: Number(values.careEnvironment.lightMaxLux),
+        },
+        committedMetrics: values.committedMetrics ?? [],
+        suitableSpeciesCodes: values.suitableSpeciesCodes ?? [],
+        customSpeciesNames: (values.customSpeciesNames ?? []).map((x: string) => x.trim()).filter(Boolean),
       };
+      // Kiểm luật chéo giống BE trước khi gửi (BE vẫn kiểm lại).
+      const planError = checkCarePlan({
+        durationDays: payload.durationDays,
+        reportFrequencyDays: payload.reportFrequencyDays,
+        careSchedule: payload.careSchedule,
+        careEnvironment: payload.careEnvironment,
+      });
+      if (planError) {
+        message.error(CARE_PLAN_ERROR_TEXT[planError]);
+        return;
+      }
 
       if (editingPackage) {
         await providerApi.updatePackage(editingPackage.id, payload);
@@ -196,7 +227,10 @@ function PackagesPageContent() {
         err?.message ||
         'Tạo gói dịch vụ thất bại. Vui lòng kiểm tra lại thông tin.';
       const msgText = Array.isArray(rawMsg) ? rawMsg.join(', ') : String(rawMsg);
-      if (msgText.includes('PROFILE_NOT_FOUND')) {
+      const code = getApiErrorCode(err);
+      if (code && CARE_PLAN_ERROR_TEXT[code]) {
+        message.error(CARE_PLAN_ERROR_TEXT[code]);
+      } else if (msgText.includes('PROFILE_NOT_FOUND')) {
         message.error('Vui lòng hoàn thiện và lưu Hồ sơ nhà vườn trước khi tạo gói dịch vụ.');
       } else if (msgText.includes('PROFILE_NOT_APPROVED')) {
         message.error('Chỉ nhà vườn đã được Admin phê duyệt hồ sơ mới có thể tạo gói dịch vụ mới.');
@@ -403,6 +437,19 @@ function PackagesPageContent() {
                       </div>
                     )}
 
+                    {!pkg.careSchedule?.length ? (
+                      <div className="text-[11px] text-[#92400E] bg-[#FFFBEB] p-2 rounded-xl border border-[#FDE68A] mb-3">
+                        Chưa khai lộ trình chăm sóc. Bấm "Sửa gói" để bổ sung.
+                      </div>
+                    ) : (
+                      <div className="mb-3 flex flex-wrap gap-1.5">
+                        {pkg.careSchedule.slice(0, 3).map((t, i) => (
+                          <span key={i} className="text-[11px] px-2 py-0.5 rounded-full bg-[#F3E8FF] text-[#6027D2] whitespace-nowrap">{describeTask(t)}</span>
+                        ))}
+                        {pkg.careSchedule.length > 3 && <span className="text-[11px] text-[#8B86A4]">+{pkg.careSchedule.length - 3} việc</span>}
+                      </div>
+                    )}
+
                     <p className="text-xs text-[#4B4764] leading-relaxed mb-4 line-clamp-3">
                       {pkg.description || 'Chưa có mô tả chi tiết cho gói chăm sóc này.'}
                     </p>
@@ -470,7 +517,8 @@ function PackagesPageContent() {
           open={isModalOpen}
           onCancel={closeModal}
           footer={null}
-          width={640}
+          width={940}
+          styles={{ body: { maxHeight: 'calc(100vh - 180px)', overflowY: 'auto', paddingRight: 8 } }}
           destroyOnClose
           className="rounded-2xl overflow-hidden"
         >
@@ -485,6 +533,13 @@ function PackagesPageContent() {
               basePrice: 500000,
               minDeclaredValue: 1000000,
               maxDeclaredValue: 5000000,
+              careSchedule: [{ category: 'WATERING', repeat: 'EVERY', everyDays: 2, startDay: 1 }],
+              inclusions: [''],
+              exclusions: [],
+              acceptanceConditions: [''],
+              committedMetrics: [],
+              suitableSpeciesCodes: [],
+              customSpeciesNames: [],
             }}
             className="pt-3 space-y-4"
           >
@@ -530,14 +585,17 @@ function PackagesPageContent() {
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <Form.Item
                 name="durationDays"
+                extra={<span className="text-[11px]">Tối đa 365 ngày</span>}
                 label={<span className="font-semibold text-xs text-[#1E1B2E]">Thời gian (ngày)</span>}
                 rules={[{ required: true, message: 'Bắt buộc' }]}
               >
-                <InputNumber min={1} className="!w-full !rounded-xl !py-1" />
+                <InputNumber min={1} max={365} precision={0} className="!w-full !rounded-xl !py-1" />
               </Form.Item>
 
               <Form.Item
                 name="reportFrequencyDays"
+                dependencies={['durationDays']}
+                extra={<span className="text-[11px]">Không quá số ngày gói</span>}
                 label={<span className="font-semibold text-xs text-[#1E1B2E]">Tần suất báo cáo (ngày)</span>}
                 rules={[{ required: true, message: 'Bắt buộc' }]}
               >
@@ -594,6 +652,8 @@ function PackagesPageContent() {
                 />
               </Form.Item>
             </div>
+
+            <CarePlanFields form={form} initialSpecies={editingPackage?.suitableSpecies ?? []} />
 
             {/* Không có công tắc mở bán: BE chỉ cho Admin bật/tắt (tạo/sửa gói luôn tạm ngưng chờ duyệt). */}
             <p className="m-0 text-xs text-[#6E6A8A]">

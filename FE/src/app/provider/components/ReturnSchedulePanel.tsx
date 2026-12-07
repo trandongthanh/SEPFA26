@@ -31,6 +31,8 @@ interface OrderWithSchedule {
   abandonedAt?: string | null;
   serviceEndAt?: string | null;
   careDueAt?: string | null;
+  // Chỉ có ở chi tiết đơn (GET /orders/:id), danh sách đơn không có.
+  careReportSchedule?: { finalReportRequired?: boolean } | null;
 }
 
 /** Khách đã bấm lấy cây về sớm, hoặc vườn đã báo khách vắng ≥ 1 lần → BE chặn add-on mới (addon-rules.ts). */
@@ -72,6 +74,8 @@ export function returnStartBlockedReason(order: OrderWithSchedule | null | undef
   const absentCount = rs ? rs.absentCount : order.customerAbsentCount ?? 0;
   const redeliveryAt = rs ? rs.redeliveryAt : order.redeliveryAt ?? null;
   if (awaitingAdmin) return 'Chờ Admin xét khách bỏ cây.';
+  // Gói chi tiết: hết hạn chăm mà kỳ cuối còn mở, chưa nộp → BE 409 FINAL_REPORT_REQUIRED.
+  if (order.careReportSchedule?.finalReportRequired) return 'Cần nộp báo cáo kỳ cuối trước khi trả cây.';
   if (absentCount === 1 && !redeliveryAt) return 'Mở lại khi khách chọn giờ giao lại.';
   return null;
 }

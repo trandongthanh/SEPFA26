@@ -11,6 +11,7 @@ import {
   SafetyCertificateFilled,
   UserOutlined,
 } from '@ant-design/icons';
+import CarePlanAppendix from './CarePlanAppendix';
 
 /**
  * Nội dung hợp đồng điện tử đầy đủ (I–VII) — DÙNG CHUNG cho trang danh sách đơn và trang chi tiết đơn của
@@ -428,6 +429,9 @@ export default function ContractDocument({ contractData, orderStatus }: { contra
           </div>
         </div>
       </div>
+
+      {/* Phụ lục – Lộ trình chăm sóc: đơn có gói chi tiết (Điều 1 do BE trả đã trỏ sang đây), đặt sau chữ ký như bản HTML của BE */}
+      <CarePlanAppendix plan={contractData.carePlan} />
 
       <div className="text-center pt-2 text-[11px] text-gray-400 border-t border-gray-100">
         Hợp đồng điện tử này được tạo lập và bảo chứng an toàn bởi Hệ thống LanCare Hub theo quy định của pháp luật Việt Nam.

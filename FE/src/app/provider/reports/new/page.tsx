@@ -23,6 +23,8 @@ import {
   message,
 } from 'antd';
 import { useAuthStore } from '@/lib/auth.store';
+import { COMMITTED_METRICS, COMMITTED_METRIC_LABELS, CommittedMetric, PackageCarePlan } from '@/lib/care-plan';
+import { OrderCareCalendar, ddmm, getOrderCareCalendar } from '@/lib/order-care-calendar';
 import {
   CareEvidenceType,
   CareReportSchedule,
@@ -67,6 +69,17 @@ interface PlantFormDraft {
   photos: Record<CareEvidenceType, string>;
 }
 
+/** Khoảng gói cam kết dưới ô đo; ngoài khoảng tô đỏ (BE gắn cờ environmentCheck khi đọc báo cáo). */
+function EnvHint({ value, min, max, unit }: { value?: number | null; min: number; max: number; unit: string }) {
+  const out = value != null && (Number(value) < min || Number(value) > max);
+  const fmt = (n: number) => n.toLocaleString('vi-VN');
+  return (
+    <span className={`text-[11px] ${out ? 'text-rose-600 font-semibold' : 'text-[#8B86A4]'}`}>
+      Gói cam kết {fmt(min)}–{fmt(max)} {unit}{out ? ' · ngoài khoảng' : ''}
+    </span>
+  );
+}
+
 function createInitialPlantDraft(plant: OrderPlantSummary): PlantFormDraft {
   return {
     plantId: plant.id,
@@ -100,11 +113,19 @@ function NewReportPageContent() {
   const [inCareOrders, setInCareOrders] = useState<OrderItem[]>([]);
   const [selectedOrderSchedule, setSelectedOrderSchedule] = useState<CareReportSchedule | null>(null);
   const [plantDrafts, setPlantDrafts] = useState<PlantFormDraft[]>([]);
+  // Gói chi tiết của đơn (bản chụp lúc đặt) + lịch kỳ báo cáo — null với đơn cũ.
+  const [carePlan, setCarePlan] = useState<PackageCarePlan | null>(null);
+  const [calendar, setCalendar] = useState<OrderCareCalendar | null>(null);
+  const [showMetricErrors, setShowMetricErrors] = useState(false);
+  const committed: CommittedMetric[] = carePlan?.committedMetrics ?? [];
   const [uploadingPhotoKey, setUploadingPhotoKey] = useState<string | null>(null);
 
   const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
   const [form] = Form.useForm();
   const watered = Form.useWatch('watered', form);
+  const airTemperature = Form.useWatch('airTemperature', form);
+  const airHumidity = Form.useWatch('airHumidity', form);
+  const lightIntensity = Form.useWatch('lightIntensity', form);
   const fertilized = Form.useWatch('fertilized', form);
 
   useEffect(() => {
@@ -122,6 +143,8 @@ function NewReportPageContent() {
     if (!orderId) {
       setPlantDrafts([]);
       setSelectedOrderSchedule(null);
+      setCarePlan(null);
+      setCalendar(null);
       return;
     }
     setLoadingOrderDetail(true);
@@ -131,6 +154,9 @@ function NewReportPageContent() {
       const activePlants = rawPlants.filter((p) => p.handoverDecision !== 'REJECT');
       setPlantDrafts(activePlants.map(createInitialPlantDraft));
       setSelectedOrderSchedule(detail?.careReportSchedule ?? null);
+      setCarePlan((detail as any)?.packageSnapshot ?? null);
+      setCalendar((detail as any)?.packageSnapshot ? await getOrderCareCalendar(orderId).catch(() => null) : null);
+      setShowMetricErrors(false);
     } catch {
       message.error('Không thể tải danh sách cây của đơn hàng.');
       setPlantDrafts([]);
@@ -198,6 +224,14 @@ function NewReportPageContent() {
   const handleCreateReport = async (values: any) => {
     if (plantDrafts.length === 0) {
       message.error('Vui lòng chọn đơn hàng có cây đang chăm sóc.');
+      return;
+    }
+
+    // Gói cam kết đo số nào thì mỗi cây phải có số đó (0 vẫn hợp lệ) — khớp BE checkCommittedMetrics.
+    const missingMetric = plantDrafts.find((d) => committed.some((m) => (d as any)[m] === undefined || (d as any)[m] === null));
+    if (missingMetric) {
+      setShowMetricErrors(true);
+      message.error(`Cây "${missingMetric.plantName}" còn thiếu chỉ số gói đã cam kết đo.`);
       return;
     }
 
@@ -364,7 +398,29 @@ function NewReportPageContent() {
                     />
                   </Form.Item>
 
-                  {selectedOrderSchedule && (
+                  {selectedOrderSchedule && carePlan && calendar && (() => {
+                    // Đơn có gói chi tiết: kỳ = cửa sổ ±1 ngày chứa hôm nay (BE tự xác định khi nộp).
+                    const periods = calendar.days.filter((d) => d.report).map((d) => d.report!);
+                    const open = periods.find((p) => p.status === 'OPEN');
+                    const next = periods.find((p) => p.status === 'UPCOMING');
+                    const missed = selectedOrderSchedule.missedCount ?? 0;
+                    return (
+                      <Alert
+                        type={open ? 'info' : 'warning'}
+                        showIcon
+                        icon={<ClockCircleOutlined />}
+                        message={
+                          open
+                            ? `Đang mở nộp Kỳ ${open.periodIndex}: ${open.openDate === open.closeDate ? 'chỉ ngày ' + ddmm(open.closeDate) : ddmm(open.openDate) + ' – ' + ddmm(open.closeDate)}`
+                            : next
+                              ? `Chưa tới kỳ nộp. Kỳ ${next.periodIndex} mở ${ddmm(next.openDate)} – ${ddmm(next.closeDate)}`
+                              : 'Đã hết các kỳ báo cáo của gói.'
+                        }
+                        description={`Đã nộp ${selectedOrderSchedule.submittedCount}/${selectedOrderSchedule.totalPeriods} kỳ${missed > 0 ? ` · Bỏ lỡ ${missed} kỳ (đã khoá, không nộp bù)` : ''}`}
+                      />
+                    );
+                  })()}
+                  {selectedOrderSchedule && !carePlan && (
                     <Alert
                       type={selectedOrderSchedule.isReportOverdue ? 'warning' : 'info'}
                       showIcon
@@ -391,8 +447,9 @@ function NewReportPageContent() {
                       label={<span className="font-semibold text-xs text-[#4B4764]">Nhiệt độ (°C)</span>}
                       rules={[{ required: true, message: 'Nhập nhiệt độ' }]}
                       className="!mb-0"
+                      extra={carePlan && <EnvHint value={airTemperature} min={carePlan.careEnvironment.tempMinC} max={carePlan.careEnvironment.tempMaxC} unit="°C" />}
                     >
-                      <InputNumber min={-10} max={60} step={0.5} className="w-full !rounded-xl" />
+                      <InputNumber min={-10} max={60} step={0.5} precision={1} className="w-full !rounded-xl" />
                     </Form.Item>
 
                     <Form.Item
@@ -400,8 +457,9 @@ function NewReportPageContent() {
                       label={<span className="font-semibold text-xs text-[#4B4764]">Độ ẩm không khí (%)</span>}
                       rules={[{ required: true, message: 'Nhập độ ẩm' }]}
                       className="!mb-0"
+                      extra={carePlan && <EnvHint value={airHumidity} min={carePlan.careEnvironment.humidityMinPct} max={carePlan.careEnvironment.humidityMaxPct} unit="%" />}
                     >
-                      <InputNumber min={0} max={100} step={1} className="w-full !rounded-xl" />
+                      <InputNumber min={0} max={100} step={1} precision={1} className="w-full !rounded-xl" />
                     </Form.Item>
 
                     <Form.Item
@@ -409,8 +467,9 @@ function NewReportPageContent() {
                       label={<span className="font-semibold text-xs text-[#4B4764]">Ánh sáng (Lux)</span>}
                       rules={[{ required: true, message: 'Nhập cường độ ánh sáng' }]}
                       className="!mb-0"
+                      extra={carePlan && <EnvHint value={lightIntensity} min={carePlan.careEnvironment.lightMinLux} max={carePlan.careEnvironment.lightMaxLux} unit="lux" />}
                     >
-                      <InputNumber min={0} max={200000} step={500} className="w-full !rounded-xl" />
+                      <InputNumber min={0} max={200000} step={500} precision={0} className="w-full !rounded-xl" />
                     </Form.Item>
                   </div>
 
@@ -596,54 +655,32 @@ function NewReportPageContent() {
                             </div>
                           </div>
 
-                          {/* Chỉ số đo tùy chọn */}
+                          {/* Chỉ số đo: đủ 7 số của BE; số gói đã cam kết là bắt buộc (BE 400 REPORT_METRIC_REQUIRED) */}
                           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                            <div>
-                              <label className="block text-[11px] font-medium text-[#6E6A8A] mb-1">Dài lá (cm)</label>
-                              <InputNumber
-                                min={0}
-                                max={200}
-                                step={0.5}
-                                placeholder="VD: 18.5"
-                                className="w-full"
-                                value={draft.leafLengthCm}
-                                onChange={(v) => updatePlantDraft(idx, { leafLengthCm: v ?? undefined })}
-                              />
-                            </div>
-                            <div>
-                              <label className="block text-[11px] font-medium text-[#6E6A8A] mb-1">Số lá</label>
-                              <InputNumber
-                                min={0}
-                                max={1000}
-                                placeholder="VD: 6"
-                                className="w-full"
-                                value={draft.leafCount}
-                                onChange={(v) => updatePlantDraft(idx, { leafCount: v ?? undefined })}
-                              />
-                            </div>
-                            <div>
-                              <label className="block text-[11px] font-medium text-[#6E6A8A] mb-1">Dài rễ mới (cm)</label>
-                              <InputNumber
-                                min={0}
-                                max={200}
-                                step={0.5}
-                                placeholder="VD: 3"
-                                className="w-full"
-                                value={draft.newRootLengthCm}
-                                onChange={(v) => updatePlantDraft(idx, { newRootLengthCm: v ?? undefined })}
-                              />
-                            </div>
-                            <div>
-                              <label className="block text-[11px] font-medium text-[#6E6A8A] mb-1">Số chồi mới</label>
-                              <InputNumber
-                                min={0}
-                                max={1000}
-                                placeholder="VD: 1"
-                                className="w-full"
-                                value={draft.newShootCount}
-                                onChange={(v) => updatePlantDraft(idx, { newShootCount: v ?? undefined })}
-                              />
-                            </div>
+                            {COMMITTED_METRICS.map((m) => {
+                              const required = committed.includes(m);
+                              const isLen = m === 'leafLengthCm' || m === 'newRootLengthCm';
+                              const example: Record<string, string> = { leafLengthCm: '18.5', leafCount: '6', newRootLengthCm: '3', newShootCount: '1', flowerSpikeCount: '1', budCount: '4', flowerCount: '3' };
+                              return (
+                                <div key={m}>
+                                  <label className="block text-[11px] font-medium text-[#6E6A8A] mb-1 whitespace-nowrap">
+                                    {COMMITTED_METRIC_LABELS[m]}
+                                    {required && <span className="text-red-500"> *</span>}
+                                  </label>
+                                  <InputNumber
+                                    min={0}
+                                    max={isLen ? 200 : 1000}
+                                    step={isLen ? 0.5 : 1}
+                                    precision={isLen ? 1 : 0}
+                                    placeholder={`VD: ${example[m]}`}
+                                    status={required && showMetricErrors && (draft as any)[m] == null ? 'error' : undefined}
+                                    className="w-full"
+                                    value={(draft as any)[m]}
+                                    onChange={(v) => updatePlantDraft(idx, { [m]: v ?? undefined } as any)}
+                                  />
+                                </div>
+                              );
+                            })}
                           </div>
 
                           <div>
@@ -748,7 +785,7 @@ function NewReportPageContent() {
                     htmlType="submit"
                     icon={<SendOutlined />}
                     loading={submitting}
-                    disabled={plantDrafts.length === 0}
+                    disabled={plantDrafts.length === 0 || (!!carePlan && !calendar?.days.some((d) => d.report?.status === 'OPEN'))}
                     className="!rounded-xl !px-8 !bg-[#6027D2] hover:!bg-[#4E1BA8] !font-semibold shadow-sm"
                   >
                     Nộp báo cáo

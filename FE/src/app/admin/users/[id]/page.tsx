@@ -257,6 +257,7 @@ function AdminUserDetail() {
                         <div className="grid grid-cols-2 gap-2.5">
                           <Stat value={provider.cancelledOrderCount ?? 0} label="Đơn đã nhận rồi huỷ" />
                           <Stat value={provider.lateReturnCount ?? 0} label="Lần trả cây trễ" warn={(provider.lateReturnCount ?? 0) > 0} />
+                          <Stat value={provider.missedReportCount ?? 0} label="Kỳ báo cáo bỏ lỡ" warn={(provider.missedReportCount ?? 0) > 0} />
                         </div>
                       ) : customer ? (
                         <Stat value={customer.lostDisputeCount} label="Tranh chấp bị xử thua" />

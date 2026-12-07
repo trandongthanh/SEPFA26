@@ -1,3 +1,4 @@
+import type { CareEnvironment, CareTask, CommittedMetric, PackageCarePlan, SuitableSpecies } from './care-plan';
 import { api } from './api';
 
 export interface ProviderProfileResponse {
@@ -102,6 +103,10 @@ export interface CareReportSchedule {
   submittedCount: number;
   expectedCount: number;
   totalPeriods: number;
+  /** Đơn có gói chi tiết: số kỳ bỏ lỡ (đã khoá). Đơn cũ = null. */
+  missedCount: number | null;
+  /** Hết hạn chăm mà kỳ cuối còn mở, chưa nộp → BE chặn return/start (409 FINAL_REPORT_REQUIRED). */
+  finalReportRequired: boolean;
 }
 
 export interface OrderPlantSummary {
@@ -126,6 +131,8 @@ export interface OrderItem {
   /** Cờ chỉ đọc từ BE: đơn đã quá hạn xử lý, đang chờ bộ quét tự đóng (1 phút/lần). */
   isOverdue?: boolean;
   careReportSchedule?: CareReportSchedule | null;
+  /** Bản chụp gói chi tiết lúc tạo đơn (PR #108); đơn cũ / gói chưa khai = null. */
+  packageSnapshot?: PackageCarePlan | null;
   handoverStatus?: string | null;
   // Chặng trả cây (cột của đơn, có trong danh sách): lấy sớm, hạn trả, khách vắng, khách bỏ cây.
   serviceEndAt?: string | null;
@@ -167,6 +174,14 @@ export interface ServicePackageItem {
   pricePerMonth?: string;
   status?: string;
   createdAt?: string;
+  // Gói chi tiết (PR #108). Gói cũ chưa khai = null hết.
+  careSchedule?: CareTask[] | null;
+  inclusions?: string[] | null;
+  exclusions?: string[] | null;
+  acceptanceConditions?: string[] | null;
+  careEnvironment?: CareEnvironment | null;
+  committedMetrics?: CommittedMetric[] | null;
+  suitableSpecies?: SuitableSpecies[] | null;
 }
 
 export interface CreatePackagePayload {
@@ -179,6 +194,15 @@ export interface CreatePackagePayload {
   minDeclaredValue: number;
   maxDeclaredValue: number;
   // Không gửi isActive: BE bỏ qua, chỉ Admin bật/tắt mở bán (tạo/sửa gói luôn isActive=false).
+  // Gói chi tiết — BẮT BUỘC: careSchedule, inclusions, acceptanceConditions, careEnvironment (thiếu → 400).
+  careSchedule: CareTask[];
+  inclusions: string[];
+  exclusions?: string[];
+  acceptanceConditions: string[];
+  careEnvironment: CareEnvironment;
+  committedMetrics?: CommittedMetric[];
+  suitableSpeciesCodes?: string[];
+  customSpeciesNames?: string[];
 }
 
 export type SubstrateMoisture = 'LOW' | 'MEDIUM' | 'HIGH';
@@ -250,7 +274,12 @@ export interface CareReportPage {
   limit: number;
 }
 
+// BE checkEnvironment: thấp hơn min = LOW, cao hơn max = HIGH, bằng đúng hai đầu vẫn IN_RANGE.
+export type EnvironmentLevel = 'LOW' | 'IN_RANGE' | 'HIGH';
+
 export interface CareReportItem {
+  // So số đo với khoảng môi trường gói cam kết (PR #108); đơn không có bản chụp gói = null.
+  environmentCheck?: { temperature: EnvironmentLevel; humidity: EnvironmentLevel; light: EnvironmentLevel; outOfRange: boolean } | null;
   id: string;
   serviceOrderId: string;
   periodIndex: number;

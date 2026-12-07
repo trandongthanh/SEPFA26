@@ -10,6 +10,7 @@ import {
   ReloadOutlined,
 } from '@ant-design/icons';
 import { Alert, App, Button, Drawer, Input, Segmented, Spin, Table, Tag } from 'antd';
+import CarePlanAppendix from '@/app/provider/components/CarePlanAppendix';
 import type { ColumnsType } from 'antd/es/table';
 import dayjs from 'dayjs';
 import { useAuthStore } from '@/lib/auth.store';
@@ -480,7 +481,8 @@ function AdminPackages() {
               <dd className="m-0 font-medium">{sel.durationDays} ngày</dd>
               <dt className="text-[#6E6A8A]">Báo cáo</dt>
               <dd className="m-0 font-medium">
-                Mỗi {sel.reportFrequencyDays} ngày (≈ {Math.ceil(sel.durationDays / sel.reportFrequencyDays)} kỳ)
+                {/* Số kỳ đúng như BE: reportDays = ceil(số ngày / tần suất), kỳ cuối rơi vào ngày cuối gói */}
+                Mỗi {sel.reportFrequencyDays} ngày ({Math.ceil(sel.durationDays / sel.reportFrequencyDays)} kỳ)
               </dd>
               <dt className="text-[#6E6A8A]">Số cây tối đa</dt>
               <dd className="m-0 font-medium">{sel.maxPlants} cây</dd>
@@ -491,6 +493,23 @@ function AdminPackages() {
               <dt className="text-[#6E6A8A]">Ngày tạo</dt>
               <dd className="m-0 font-medium">{dayjs(sel.createdAt).format('DD/MM/YYYY HH:mm')}</dd>
             </dl>
+            {/* Gói chi tiết (PR #108): admin duyệt cả lộ trình và cam kết; gói cũ chưa khai thì báo rõ */}
+            {sel.careSchedule?.length && sel.careEnvironment ? (
+              <CarePlanAppendix
+                title="LỘ TRÌNH & CAM KẾT CỦA GÓI"
+                plan={{
+                  careSchedule: sel.careSchedule,
+                  inclusions: sel.inclusions ?? [],
+                  exclusions: sel.exclusions ?? null,
+                  acceptanceConditions: sel.acceptanceConditions ?? [],
+                  careEnvironment: sel.careEnvironment,
+                  committedMetrics: sel.committedMetrics ?? [],
+                  suitableSpecies: sel.suitableSpecies ?? null,
+                }}
+              />
+            ) : (
+              <Alert type="info" showIcon message="Gói cũ chưa khai lộ trình chăm sóc." />
+            )}
             {sel.provider && (
               <Button
                 type="link"

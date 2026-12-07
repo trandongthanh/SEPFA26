@@ -20,6 +20,7 @@ import { useAuthStore } from '@/lib/auth.store';
 import {
   CareEvidenceType,
   CareReportItem,
+  EnvironmentLevel,
   OrderItem,
   OverallHealth,
   PartCondition,
@@ -75,6 +76,21 @@ const EVIDENCE_LABELS: Record<CareEvidenceType, string> = {
   STEM: 'Cận thân',
   ROOT: 'Cận rễ',
 };
+
+// Cờ môi trường của BE (environmentCheck): LOW / HIGH = ngoài khoảng gói cam kết; đơn cũ = null → không tô.
+const envCls = (lv?: EnvironmentLevel) => (lv === 'LOW' || lv === 'HIGH' ? 'text-rose-600' : 'text-[#1E1B2E]');
+const envSuffix = (lv?: EnvironmentLevel) => (lv === 'HIGH' ? ' (cao hơn cam kết)' : lv === 'LOW' ? ' (thấp hơn cam kết)' : '');
+function EnvValues({ r }: { r: CareReportItem }) {
+  const c = r.environmentCheck;
+  const v = (val: string, lv?: EnvironmentLevel) => (
+    <span className={lv === 'LOW' || lv === 'HIGH' ? 'text-rose-600' : 'text-[#6027D2]'}>{val}</span>
+  );
+  return (
+    <strong className="whitespace-nowrap">
+      {v(`${r.airTemperature}°C`, c?.temperature)} · {v(`${r.airHumidity}%`, c?.humidity)} · {v(`${r.lightIntensity} Lux`, c?.light)}
+    </strong>
+  );
+}
 
 function ReportsPageContent() {
   const router = useRouter();
@@ -404,9 +420,12 @@ function ReportsPageContent() {
                         </p>
                         <p>
                           Môi trường:{' '}
-                          <strong className="text-[#6027D2]">
-                            {rpt.airTemperature}°C · {rpt.airHumidity}% · {rpt.lightIntensity} Lux
-                          </strong>
+                          <EnvValues r={rpt} />
+                          {rpt.environmentCheck?.outOfRange && (
+                            <span className="block w-fit mt-1 text-[11px] font-semibold px-1.5 py-0.5 rounded-full bg-rose-50 border border-rose-200 text-rose-700 whitespace-nowrap">
+                              Ngoài khoảng cam kết
+                            </span>
+                          )}
                         </p>
                         <div className="flex flex-wrap gap-1.5 pt-1">
                           {rpt.watered && (
@@ -514,15 +533,15 @@ function ReportsPageContent() {
               <div className="p-4 rounded-xl bg-[#F6F4FC] border border-[#ECE7FA] grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs">
                 <div>
                   <span className="text-[#6E6A8A]">Nhiệt độ:</span>{' '}
-                  <strong className="text-[#1E1B2E]">{detailReport.airTemperature}°C</strong>
+                  <strong className={envCls(detailReport.environmentCheck?.temperature)}>{detailReport.airTemperature}°C{envSuffix(detailReport.environmentCheck?.temperature)}</strong>
                 </div>
                 <div>
                   <span className="text-[#6E6A8A]">Độ ẩm:</span>{' '}
-                  <strong className="text-[#1E1B2E]">{detailReport.airHumidity}%</strong>
+                  <strong className={envCls(detailReport.environmentCheck?.humidity)}>{detailReport.airHumidity}%{envSuffix(detailReport.environmentCheck?.humidity)}</strong>
                 </div>
                 <div>
                   <span className="text-[#6E6A8A]">Ánh sáng:</span>{' '}
-                  <strong className="text-[#1E1B2E]">{detailReport.lightIntensity} Lux</strong>
+                  <strong className={envCls(detailReport.environmentCheck?.light)}>{detailReport.lightIntensity} Lux{envSuffix(detailReport.environmentCheck?.light)}</strong>
                 </div>
                 <div>
                   <span className="text-[#6E6A8A]">Tưới nước:</span>{' '}

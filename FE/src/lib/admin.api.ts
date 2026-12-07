@@ -1,3 +1,4 @@
+import type { CareEnvironment, CareTask, CommittedMetric, SuitableSpecies } from './care-plan';
 import { api } from './api';
 import type { CareReportItem } from './provider.api';
 
@@ -43,6 +44,8 @@ export interface AdminProviderItem {
   cancelledOrderCount?: number;
   // Số đơn vườn trả cây trễ hạn (BE bộ quét cộng tối đa 1 lần/đơn). Chỉ admin thấy.
   lateReturnCount?: number;
+  // Số kỳ báo cáo vườn bỏ lỡ (PR #108; GET /admin/providers và /admin/providers/:id). Chỉ admin thấy.
+  missedReportCount?: number;
   // Chỉ có ở GET /admin/providers (danh sách).
   canVerify?: boolean;
   account: AdminAccountInfo | null;
@@ -56,6 +59,14 @@ export interface AdminProviderDetailResponse {
 }
 
 export interface AdminServicePackage {
+  // Gói chi tiết (PR #108) — GET /admin/providers/packages trả nguyên cột; gói cũ = null.
+  careSchedule?: CareTask[] | null;
+  inclusions?: string[] | null;
+  exclusions?: string[] | null;
+  acceptanceConditions?: string[] | null;
+  careEnvironment?: CareEnvironment | null;
+  committedMetrics?: CommittedMetric[] | null;
+  suitableSpecies?: SuitableSpecies[] | null;
   id: string;
   providerId: string;
   name: string;
