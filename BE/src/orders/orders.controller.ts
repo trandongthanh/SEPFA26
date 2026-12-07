@@ -355,7 +355,7 @@ export class OrdersController {
   @ApiResponse({
     status: 409,
     description:
-      'CARE_NOT_DUE (đơn thường chưa tới hạn chăm; đơn lấy sớm / đã chọn lại giờ giao thì không chặn) | INVALID_STATE_TRANSITION | ADDON_OPEN (đơn thường còn add-on khách đã trả tiền mà vườn chưa báo xong hoặc trả lại; đơn lấy sớm thì tự hoàn) | ADDON_AWAITING_PAYMENT (còn add-on khách đã đồng ý, đang trong 24 giờ trả tiền) | AWAITING_REDELIVERY_TIME (khách vắng 1 lần, chưa chọn lại giờ giao) | AWAITING_ADMIN_REVIEW (khách vắng 2 lần, chờ Admin xét "khách bỏ cây")',
+      'CARE_NOT_DUE (đơn thường chưa tới hạn chăm; đơn lấy sớm / đã chọn lại giờ giao thì không chặn) | INVALID_STATE_TRANSITION | ADDON_OPEN (đơn thường còn add-on khách đã trả tiền mà vườn chưa báo xong hoặc trả lại; đơn lấy sớm thì tự hoàn) | ADDON_AWAITING_PAYMENT (còn add-on khách đã đồng ý, đang trong 24 giờ trả tiền) | AWAITING_REDELIVERY_TIME (khách vắng 1 lần, chưa chọn lại giờ giao) | AWAITING_ADMIN_REVIEW (khách vắng 2 lần, chờ Admin xét "khách bỏ cây") | FINAL_REPORT_REQUIRED (đơn có gói chi tiết: hết hạn chăm mà kỳ báo cáo cuối còn mở, chưa nộp — nộp rồi mới trả; xem careReportSchedule.finalReportRequired)',
   })
   @ApiResponse({ status: 403, description: 'PROFILE_NOT_APPROVED' })
   @ApiResponse({ status: 404, description: 'ORDER_NOT_FOUND' })
@@ -538,6 +538,32 @@ export class OrdersController {
     );
   }
 
+  @Roles('CUSTOMER', 'PROVIDER')
+  @Get(':orderId/care-calendar')
+  @ApiOperation({
+    summary:
+      'Lịch chăm của đơn theo ngày thật: việc từng ngày (từ bản chụp gói) + ngày báo cáo và trạng thái',
+    description:
+      'Ngày 1 = ngày nhận cây (giờ VN); nhận từ 12:00 → ngày 1 là hôm sau. { configured, durationDays, reportFrequencyDays, note, startDate, today, serviceEndDay, ' +
+      'days: [{ day, date, isToday, isPast, isCancelled, tasks: [{ category, detail }], ' +
+      'report: { periodIndex, status, cancelReason, openDate, closeDate, reportId, submittedAt, isLate } | null }] }. ' +
+      'report.status: SUBMITTED | OPEN (đang trong cửa sổ, nộp được) | MISSED (cửa sổ đã đóng, vườn bị ghi bỏ lỡ) | UPCOMING | ' +
+      'CANCELLED (không bắt nộp; cancelReason EARLY_RETURN = khách lấy sớm → FE hiện "Chưa nộp – không tính do khách lấy sớm", ' +
+      'ORDER_ENDED = đơn kết thúc khi cửa sổ chưa đóng) | OVERDUE (chỉ đơn cũ không gói chi tiết). ' +
+      'days[].isCancelled (ngày sau mốc lấy sớm) độc lập với report.status.',
+  })
+  @ApiResponse({ status: 404, description: 'ORDER_NOT_FOUND' })
+  getCareCalendar(
+    @CurrentUser() user: CurrentUserData,
+    @Param('orderId', ParseUUIDPipe) orderId: string,
+  ) {
+    return this.ordersService.getCareCalendar(
+      user.accountId,
+      user.role,
+      orderId,
+    );
+  }
+
   // PHẢI đứng trước @Get(':orderId') — không thì 'pickup-fee-quote' bị hiểu là orderId (400 UUID).
   @Roles('CUSTOMER')
   @Get('pickup-fee-quote')
@@ -599,7 +625,9 @@ export class OrdersController {
       '{ id, type, amount, status, eligibleAt, paidAt, receiptUrl }, xếp theo lúc tạo; chưa có → []. Vườn gọi không có khoá này. ' +
       'Vườn gọi thì có providerDisbursements cùng hình dạng: lệnh chi trả về vườn (PAYOUT, SECURITY_RETURN, ' +
       'DECLARED_FORFEIT, OVERPAY_RETURN), mọi trạng thái đơn; khách gọi không có khoá này. ' +
-      'isOverdue (cả hai vai): đơn đã qua một trong 8 hạn mà hệ thống chưa kịp xử → hiện "Đã hết hạn – đang xử lý", khoá nút.',
+      'isOverdue (cả hai vai): đơn đã qua một trong 8 hạn mà hệ thống chưa kịp xử → hiện "Đã hết hạn – đang xử lý", khoá nút. ' +
+      'careReportSchedule: { nextReportDueAt, isReportOverdue, submittedCount, expectedCount, totalPeriods, missedCount, finalReportRequired } | null — ' +
+      'đơn có gói chi tiết: missedCount = số kỳ bỏ lỡ, kỳ huỷ do lấy sớm không tính vào totalPeriods; finalReportRequired = vườn phải nộp báo cáo cuối trước khi trả cây; isReportOverdue = đã bỏ lỡ ≥ 1 kỳ (giữ tới hết đơn). Đơn cũ: missedCount null, finalReportRequired false.',
   })
   getOrderDetail(
     @CurrentUser() user: CurrentUserData,

@@ -7,6 +7,7 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, In, Repository } from 'typeorm';
+import type { ReportPeriodView } from '../care-reports/report-windows';
 import { CryptoService } from '../crypto/crypto.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { disburseHoldMs, settleOrder } from '../payments/settle-order';
@@ -21,6 +22,7 @@ import { HandoverCancelPhoto } from './entities/handover-cancel-photo.entity';
 import { Handover } from './entities/handover.entity';
 import { ServiceOrder } from './entities/service-order.entity';
 import { OrderStateService } from './order-state.service';
+import { notifyMissedReports, recordClosedMisses } from './report-misses';
 import { PLANT_HOLD_MS, canAbandon } from './return-deadlines';
 import { buildReturnSchedule } from './return-schedule-view';
 
@@ -208,6 +210,7 @@ export class OrderAbandonService {
    *  2. Đã chốt rồi hoặc !canAbandon(order, now) → 409 ABANDON_NOT_ALLOWED.
    *  3. Add-on còn dở: PENDING / ACCEPTED → EXPIRED (ORDER_RETURNING); PAID chưa làm → hoàn trọn cho khách
    *     (refundPaidAddon, người hoàn = Admin) — vườn không được tính công việc chưa làm.
+   *  3b. Kỳ báo cáo đã đóng chưa nộp (đơn có bản chụp gói) → ghi bỏ lỡ ngay (report-misses.ts).
    *  4. IN_CARE → COMPLETED; ghi abandonedAt = now, abandonedByAccountId, abandonNote, plantHoldUntil = now + 14 ngày,
    *     returnDueAt = null (hết đồng hồ hạn trả).
    *  5. settleOrder — chia tiền như đơn xong (tự cộng phần công chưa dùng nếu khách đã bấm lấy sớm).
@@ -217,6 +220,8 @@ export class OrderAbandonService {
    * Khách không mở tranh chấp được nữa (đơn đã COMPLETED); cây hỏng trong 14 ngày giữ là rủi ro của khách.
    */
   async abandon(adminAccountId: string, orderId: string, dto: AbandonOrderDto) {
+    let missedReports: ReportPeriodView[] = [];
+    let missedOrder: ServiceOrder | null = null;
     const result = await this.dataSource.transaction(async (manager) => {
       const locked = await this.orderState.lock(manager, orderId);
       if (!locked) {
@@ -252,6 +257,11 @@ export class OrderAbandonService {
         }
       }
 
+      // Kỳ báo cáo đã đóng mà chưa nộp → ghi bỏ lỡ ngay (đơn sắp rời IN_CARE, bộ quét không quét nữa).
+      // Kỳ còn mở lúc chốt → lịch hiện CANCELLED (ORDER_ENDED), không tính bỏ lỡ.
+      missedReports = await recordClosedMisses(manager, locked, now);
+      missedOrder = locked;
+
       const plantHoldUntil = new Date(now.getTime() + PLANT_HOLD_MS);
       locked.abandonedAt = now;
       locked.abandonedByAccountId = adminAccountId;
@@ -276,6 +286,9 @@ export class OrderAbandonService {
       };
     });
 
+    if (missedOrder) {
+      await notifyMissedReports(this.notifications, missedOrder, missedReports);
+    }
     const metadata = {
       event: 'ORDER_ABANDONED',
       orderId: result.orderId,

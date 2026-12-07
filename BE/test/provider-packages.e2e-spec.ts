@@ -266,6 +266,20 @@ describe('Admin duyệt gói dịch vụ (e2e)', () => {
           basePrice: 200000,
           minDeclaredValue: 100000,
           maxDeclaredValue: 5000000,
+          // Body hợp lệ đủ trường gói chi tiết → 400 chắc chắn đến từ ParseUUIDPipe, không phải DTO.
+          careSchedule: [
+            { category: 'WATERING', everyDays: 2, startDay: 1, detail: 'Tưới' },
+          ],
+          inclusions: ['Tưới theo lộ trình'],
+          acceptanceConditions: ['Cây không thối nhũn'],
+          careEnvironment: {
+            tempMinC: 22,
+            tempMaxC: 32,
+            humidityMinPct: 65,
+            humidityMaxPct: 80,
+            lightMinLux: 10000,
+            lightMaxLux: 20000,
+          },
         })
         .expect(400),
       await request(http).delete(url).set(providerAuth).expect(400),

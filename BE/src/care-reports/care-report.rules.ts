@@ -1,4 +1,5 @@
 // Luật nghiệp vụ của báo cáo chăm sóc — hàm thuần, trả mã lỗi (null = hợp lệ).
+import type { CommittedMetric } from '../providers/care-plan';
 import type { EvidenceType, PartCondition } from './care-report.constants';
 
 /** Tưới thì phải ghi lượng nước, bón thì phải ghi loại phân; không làm thì không được gửi. */
@@ -63,4 +64,20 @@ export function checkPlantPhotos(plant: {
     return 'PLANT_PHOTO_REQUIRED';
   }
   return null;
+}
+
+/**
+ * (Mốc 3) Gói cam kết đo số nào thì MỖI cây trong báo cáo phải có số đó (0 hợp lệ, thiếu/null thì không).
+ * Vd gói cam kết leafCount + budCount, cây A gửi leafCount 6 nhưng không gửi budCount → REPORT_METRIC_REQUIRED.
+ */
+export function checkCommittedMetrics(
+  plants: Array<Partial<Record<CommittedMetric, number | null>>>,
+  committed: readonly CommittedMetric[],
+): 'REPORT_METRIC_REQUIRED' | null {
+  const missing = plants.some((plant) =>
+    committed.some(
+      (metric) => plant[metric] === undefined || plant[metric] === null,
+    ),
+  );
+  return missing ? 'REPORT_METRIC_REQUIRED' : null;
 }

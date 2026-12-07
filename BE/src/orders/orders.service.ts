@@ -14,6 +14,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { createHash } from 'crypto';
 import { Brackets, DataSource, In, Not, Repository } from 'typeorm';
 import { CareReport } from '../care-reports/entities/care-report.entity';
+import { snapshotCarePlan } from '../providers/care-plan';
 import { hasBankInfo } from '../common/bank-info';
 import { parseIsoWithTz } from '../common/iso-datetime';
 import { likePattern, unaccentSql } from '../common/search';
@@ -50,7 +51,10 @@ import { QueryOrderDto } from './dto/query-order.dto';
 import { QueryPickupFeeQuoteDto } from './dto/query-pickup-fee-quote.dto';
 import { RespondNegotiationDto } from './dto/respond-negotiation.dto';
 import { ShippingRateInputDto } from './dto/replace-shipping-rates.dto';
-import { computeCareReportSchedule } from './care-report-schedule';
+import {
+  computeCareReportSchedule,
+  computeWindowReportSchedule,
+} from './care-report-schedule';
 import { AddonProposal } from './entities/addon-proposal.entity';
 import { AgreementSignature } from './entities/agreement-signature.entity';
 import { AssessmentPhoto } from './entities/assessment-photo.entity';
@@ -81,6 +85,10 @@ import {
 } from './cancel-rules';
 import { OrderCancelService } from './order-cancel.service';
 import { OrderStateService } from './order-state.service';
+import {
+  buildOrderCareCalendar,
+  type OrderCareCalendar,
+} from './order-care-calendar';
 import { assertTransition, type OrderStatus } from './order-status';
 import {
   buildEarlyReturnPreview,
@@ -354,6 +362,8 @@ export class OrdersService {
             pickupFeeSnapshot: String(pickupFee),
             durationDaysSnapshot: pkg.durationDays,
             reportFrequencySnapshot: pkg.reportFrequencyDays,
+            // Gói chi tiết (lộ trình, gồm / không gồm, điều kiện…) chụp tại đây: vườn sửa gói sau không đổi đơn.
+            packageSnapshot: snapshotCarePlan(pkg),
             provisionalTotal: provisionalTotal.toString(),
             scheduledPickupAt,
             pickupAddress: dto.pickupAddress?.trim() || null,
@@ -821,10 +831,11 @@ export class OrdersService {
         order: { createdAt: 'DESC' },
       }),
       order.careStartedAt
-        ? this.dataSource
-            .getRepository(CareReport)
-            .count({ where: { serviceOrderId: order.id } })
-        : Promise.resolve(0),
+        ? this.dataSource.getRepository(CareReport).find({
+            where: { serviceOrderId: order.id },
+            select: { periodIndex: true },
+          })
+        : Promise.resolve([]),
     ]);
     const assessmentsByHandover = await this.loadAssessments(
       [handover?.id, returnHandover?.id].filter((id): id is string => !!id),
@@ -905,6 +916,8 @@ export class OrdersService {
       ...(role === 'PROVIDER' ? { providerDisbursements } : {}),
       // Tiền bảo đảm khai giá khách nộp cùng tiền đơn (từng cây ở plants[].declaredDeposit).
       declaredDepositTotal: this.sumDeclaredDeposit(order.plants),
+      // Bản chụp gói chi tiết lúc tạo đơn (lộ trình, gồm / không gồm, điều kiện nhận…); đơn cũ = null.
+      packageSnapshot: order.packageSnapshot,
       openAddonCount,
       dispute: dispute
         ? {
@@ -1014,14 +1027,25 @@ export class OrdersService {
         order.serviceEndAt === null &&
         !!order.careDueAt &&
         now.getTime() > order.careDueAt.getTime(),
-      careReportSchedule: computeCareReportSchedule({
-        status: order.status,
-        careStartedAt: order.careStartedAt,
-        careDueAt: order.careDueAt,
-        serviceEndAt: order.serviceEndAt,
-        reportFrequencyDays: order.reportFrequencySnapshot,
-        submittedCount: submittedReports,
-      }),
+      // Đơn có bản chụp gói → cửa sổ nộp ±1 ngày (mốc 3, có missedCount); đơn cũ → luật nộp bù cũ.
+      careReportSchedule: order.packageSnapshot
+        ? computeWindowReportSchedule({
+            status: order.status,
+            careStartedAt: order.careStartedAt,
+            careDueAt: order.careDueAt,
+            serviceEndAt: order.serviceEndAt,
+            durationDays: order.durationDaysSnapshot,
+            reportFrequencyDays: order.reportFrequencySnapshot,
+            submittedPeriods: submittedReports.map((r) => r.periodIndex),
+          })
+        : computeCareReportSchedule({
+            status: order.status,
+            careStartedAt: order.careStartedAt,
+            careDueAt: order.careDueAt,
+            serviceEndAt: order.serviceEndAt,
+            reportFrequencyDays: order.reportFrequencySnapshot,
+            submittedCount: submittedReports.length,
+          }),
       // Chặng trả cây (khách lấy sớm / khách vắng / khách bỏ cây) — contract FE: api-lay-cay-som-fe.html mục 2.
       // Bốn khối luôn có trong response, không áp dụng thì null.
       // Xem trước "lấy cây về sớm bây giờ thì nhận lại bao nhiêu" — chỉ khách, chỉ khi bấm được (khác → null).
@@ -1660,7 +1684,11 @@ export class OrdersService {
           }
         : null,
       parties,
-      clauses: this.contractClauses(),
+      // Đơn có bản chụp gói chi tiết → hợp đồng có Phụ lục lộ trình + Điều 1 trỏ sang phụ lục.
+      carePlan: order.packageSnapshot ?? null,
+      clauses: this.contractTemplate.generateClauses({
+        withCarePlan: order.packageSnapshot !== null,
+      }),
     };
   }
 
@@ -1675,6 +1703,29 @@ export class OrdersService {
   }
 
   // Load đơn với tư cách 1 TRONG 2 BÊN của đơn (theo role JWT) — người ngoài → 404.
+  // Lịch chăm của đơn theo ngày thật (ngày 1 = ngày nhận cây, giờ VN) — chỉ khách / vườn của đơn.
+  async getCareCalendar(
+    accountId: string,
+    role: string,
+    orderId: string,
+  ): Promise<OrderCareCalendar> {
+    const order = await this.getOrderAsParty(accountId, role, orderId);
+    const reports = await this.dataSource.getRepository(CareReport).find({
+      where: { serviceOrderId: order.id },
+      select: { id: true, periodIndex: true, submittedAt: true, isLate: true },
+    });
+    return buildOrderCareCalendar({
+      carePlan: order.packageSnapshot,
+      durationDays: order.durationDaysSnapshot,
+      reportFrequencyDays: order.reportFrequencySnapshot,
+      careStartedAt: order.careStartedAt,
+      serviceEndAt: order.serviceEndAt,
+      orderStatus: order.status,
+      reports,
+      now: new Date(),
+    });
+  }
+
   private async getOrderAsParty(
     accountId: string,
     role: string,

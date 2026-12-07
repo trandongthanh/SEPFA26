@@ -25,6 +25,12 @@ import {
 } from './order-cancel.service';
 import { OrderStateService } from './order-state.service';
 import {
+  handledPeriods,
+  missesToRecord,
+  notifyMissedReports,
+  recordClosedMisses,
+} from './report-misses';
+import {
   RESCHEDULE_WINDOW_MS,
   RETURN_REMIND_BEFORE_MS,
 } from './return-deadlines';
@@ -106,6 +112,7 @@ export class OrderDeadlinesService {
     remindedReturns: number;
     lateReturns: number;
     abandonReviews: number;
+    missedReports: number;
   } | null> {
     if (this.running) {
       return null;
@@ -146,6 +153,9 @@ export class OrderDeadlinesService {
         ),
         abandonReviews: await this.runStep('flagAbandonReviews', () =>
           this.flagAbandonReviews(now),
+        ),
+        missedReports: await this.runStep('recordMissedReports', () =>
+          this.recordMissedReports(now),
         ),
       };
     } finally {
@@ -789,6 +799,58 @@ export class OrderDeadlinesService {
       customer: payload,
       provider: payload,
     });
+  }
+
+  /**
+   * (Mốc 3) Kỳ báo cáo bỏ lỡ — chỉ đơn IN_CARE có bản chụp gói: cửa sổ nộp ±1 ngày (giờ VN) đã đóng
+   * (hôm nay > ngày đóng) mà chưa có báo cáo kỳ đó và chưa ghi → thêm care_report_misses, vườn
+   * missed_report_count + 1 mỗi kỳ, báo khách + vườn. Vd nhận cây 01/12, 7 ngày/lần: 00:00 16/12 chưa có
+   * kỳ 2 (cửa sổ 13–15/12) → ghi bỏ lỡ kỳ 2. Trả số đơn có ghi mới.
+   */
+  async recordMissedReports(now: Date = new Date()): Promise<number> {
+    const candidates = await this.orderRepo
+      .createQueryBuilder('o')
+      .select([
+        'o.id',
+        'o.status',
+        'o.careStartedAt',
+        'o.serviceEndAt',
+        'o.durationDaysSnapshot',
+        'o.reportFrequencySnapshot',
+        'o.packageSnapshot',
+      ])
+      .where('o.status = :status', { status: 'IN_CARE' })
+      .andWhere('o.packageSnapshot IS NOT NULL')
+      .andWhere('o.careStartedAt IS NOT NULL')
+      .getMany();
+    if (candidates.length === 0) {
+      return 0;
+    }
+    // Lọc trước ngoài transaction (chỉ là danh sách ứng viên): đơn còn kỳ bỏ lỡ chưa ghi.
+    const ids = candidates.map((order) => order.id);
+    const handled = await handledPeriods(this.dataSource.manager, ids);
+    const due = candidates
+      .filter(
+        (order) => missesToRecord(order, now, handled.get(order.id)).length > 0,
+      )
+      .slice(0, SWEEP_BATCH_SIZE);
+
+    return this.processEach(
+      'Ghi kỳ báo cáo bỏ lỡ',
+      due.map((order) => ({ id: order.id, orderId: order.id })),
+      async (manager, { orderId }) => {
+        const order = await this.orderState.lock(manager, orderId);
+        if (!order || order.status !== 'IN_CARE') {
+          return false;
+        }
+        // Cùng hàm với lúc vườn bắt đầu trả cây / Admin chốt khách bỏ cây (report-misses.ts).
+        const missed = await recordClosedMisses(manager, order, now);
+        if (missed.length === 0) {
+          return false;
+        }
+        return () => notifyMissedReports(this.notifications, order, missed);
+      },
+    );
   }
 
   private async processEach(
