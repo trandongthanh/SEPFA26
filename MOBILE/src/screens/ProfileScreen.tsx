@@ -242,7 +242,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ navigation }) => {
 
   const handleLogout = async () => {
     Alert.alert('Đăng xuất', 'Bạn có chắc chắn muốn đăng xuất?', [
-      { text: 'Hủy', style: 'cancel' },
+      { text: 'Huỷ', style: 'cancel' },
       {
         text: 'Đăng xuất',
         style: 'destructive',
@@ -790,7 +790,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ navigation }) => {
                   </Text>
                 </View>
                 <Text style={{ fontSize: 11, color: '#6B7280', marginTop: 4, marginBottom: 10 }}>
-                  Dùng để nhận tiền hoàn hủy đơn hoặc tiền bồi thường khi phát sinh khiếu nại tranh chấp.
+                  Dùng để nhận tiền hoàn huỷ đơn hoặc tiền bồi thường khi phát sinh khiếu nại tranh chấp.
                 </Text>
 
                 <View style={styles.inputGroup}>
@@ -839,7 +839,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ navigation }) => {
                 style={styles.cancelModalButton}
                 onPress={() => setIsProfileModalVisible(false)}
               >
-                <Text style={styles.cancelModalButtonText}>Hủy</Text>
+                <Text style={styles.cancelModalButtonText}>Huỷ</Text>
               </TouchableOpacity>
 
               <TouchableOpacity
@@ -968,7 +968,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ navigation }) => {
                 disabled={changingPassword}
                 onPress={() => setIsPasswordModalVisible(false)}
               >
-                <Text style={styles.cancelModalButtonText}>Hủy</Text>
+                <Text style={styles.cancelModalButtonText}>Huỷ</Text>
               </TouchableOpacity>
 
               <TouchableOpacity

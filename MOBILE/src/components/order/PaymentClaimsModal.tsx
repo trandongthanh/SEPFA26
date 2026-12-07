@@ -68,7 +68,7 @@ const STATUS_INFO = (c: PaymentClaimItem): { label: string; color: string; bg: s
       ? { label: 'Đã hoàn tiền', color: '#15803D', bg: '#DCFCE7' }
       : { label: 'Đã duyệt · chờ chuyển tiền', color: '#15803D', bg: '#DCFCE7' };
   }
-  return { label: 'Đang chờ admin kiểm tra', color: '#B45309', bg: '#FEF3C7' };
+  return { label: 'Đang chờ LanCare kiểm tra', color: '#B45309', bg: '#FEF3C7' };
 };
 
 export const PaymentClaimsModal: React.FC<Props> = ({
@@ -277,7 +277,7 @@ export const PaymentClaimsModal: React.FC<Props> = ({
                 </TouchableOpacity>
                 <Text style={[styles.sub, { textAlign: 'center' }]}>
                   {limitReached
-                    ? `Đã có ${PAYMENT_CLAIM_MAX_OPEN} phiếu đang chờ xử lý. Vui lòng chờ admin kiểm tra.`
+                    ? `Đã có ${PAYMENT_CLAIM_MAX_OPEN} phiếu đang chờ xử lý. Vui lòng chờ LanCare kiểm tra.`
                     : `Mỗi đơn tối đa ${PAYMENT_CLAIM_MAX_OPEN} phiếu đang chờ xử lý.`}
                 </Text>
               </>
@@ -296,7 +296,7 @@ export const PaymentClaimsModal: React.FC<Props> = ({
               {limitReached ? (
                 <View style={styles.reason}>
                   <Text style={styles.reasonText}>
-                    Đơn này đã có {PAYMENT_CLAIM_MAX_OPEN} phiếu đang chờ xử lý. Vui lòng chờ admin kiểm tra trước khi gửi thêm.
+                    Đơn này đã có {PAYMENT_CLAIM_MAX_OPEN} phiếu đang chờ xử lý. Vui lòng chờ LanCare kiểm tra trước khi gửi thêm.
                   </Text>
                 </View>
               ) : null}
