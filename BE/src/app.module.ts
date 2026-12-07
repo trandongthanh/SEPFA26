@@ -23,6 +23,7 @@ import { NotificationsModule } from './notifications/notifications.module';
 import { BanksModule } from './banks/banks.module';
 import { LegalDocumentsModule } from './legal-documents/legal-documents.module';
 import { OrchidSpeciesModule } from './orchid-species/orchid-species.module';
+import { ExpertChatsModule } from './expert-chats/expert-chats.module';
 @Module({
   imports: [
     ConfigModule.forRoot({
@@ -61,6 +62,7 @@ import { OrchidSpeciesModule } from './orchid-species/orchid-species.module';
     BanksModule,
     LegalDocumentsModule,
     OrchidSpeciesModule,
+    ExpertChatsModule,
   ],
   providers: [
     // Thứ tự guard = thứ tự khai báo: rate limit chạy TRƯỚC xác thực.
