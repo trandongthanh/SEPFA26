@@ -32,7 +32,7 @@ const PLAN: PackageCarePlan = {
 };
 
 // 14:37 01/12/2026 giờ VN = 07:37Z.
-const START = new Date('2026-12-01T07:37:00Z');
+const START = new Date('2026-12-01T02:37:00Z'); // 09:37 01/12 giờ VN (trước 12:00 → ngày 1 = 01/12)
 const vn = (iso: string) => new Date(`${iso}+07:00`);
 
 const build = (over: Partial<OrderCareCalendarInput> = {}) =>
@@ -42,6 +42,7 @@ const build = (over: Partial<OrderCareCalendarInput> = {}) =>
     reportFrequencyDays: 7,
     careStartedAt: START,
     serviceEndAt: null,
+    orderStatus: 'IN_CARE',
     reports: [],
     now: vn('2026-12-15T10:00:00'),
     ...over,
@@ -71,9 +72,12 @@ describe('buildOrderCareCalendar', () => {
     expect(dayOf(cal, 17).isPast).toBe(false);
   });
 
-  it('nhận cây 22:00 01/12 → ngày 1 vẫn là 01/12; nhận 00:30 02/12 → ngày 1 là 02/12', () => {
-    expect(build({ careStartedAt: vn('2026-12-01T22:00:00') }).startDate).toBe(
+  it('nhận cây 11:59 01/12 → ngày 1 là 01/12; 22:00 01/12 hoặc 00:30 02/12 → ngày 1 là 02/12', () => {
+    expect(build({ careStartedAt: vn('2026-12-01T11:59:00') }).startDate).toBe(
       '2026-12-01',
+    );
+    expect(build({ careStartedAt: vn('2026-12-01T22:00:00') }).startDate).toBe(
+      '2026-12-02',
     );
     expect(build({ careStartedAt: vn('2026-12-02T00:30:00') }).startDate).toBe(
       '2026-12-02',
@@ -89,6 +93,7 @@ describe('buildOrderCareCalendar', () => {
     expect(dayOf(cal, 7).report).toEqual({
       periodIndex: 1,
       status: 'SUBMITTED',
+      cancelReason: null,
       openDate: '2026-12-06',
       closeDate: '2026-12-08',
       reportId: 'r1',
@@ -151,6 +156,22 @@ describe('buildOrderCareCalendar', () => {
     expect(dayOf(cal, 17).isCancelled).toBe(false);
     expect(dayOf(cal, 19).isCancelled).toBe(true);
     expect(dayOf(cal, 21).report!.status).toBe('CANCELLED');
+    expect(dayOf(cal, 21).report!.cancelReason).toBe('EARLY_RETURN');
+  });
+
+  it('lấy sớm 07/12 khi kỳ 1 (06–08/12) đang mở: còn IN_CARE → OPEN; vườn đã đi trả → CANCELLED · EARLY_RETURN', () => {
+    const early = {
+      serviceEndAt: vn('2026-12-07T10:00:00'),
+      now: vn('2026-12-07T11:00:00'),
+    };
+    expect(dayOf(build(early), 7).report!.status).toBe('OPEN');
+    const returning = build({ ...early, orderStatus: 'RETURN_IN_PROGRESS' });
+    expect(dayOf(returning, 7).report).toMatchObject({
+      status: 'CANCELLED',
+      cancelReason: 'EARLY_RETURN',
+    });
+    // Ngày 07 không sau ngày lấy sớm → ô ngày không gạch; hai cờ độc lập.
+    expect(dayOf(returning, 7).isCancelled).toBe(false);
   });
 
   it('đơn chưa nhận cây → không có ngày thật, báo cáo UPCOMING', () => {

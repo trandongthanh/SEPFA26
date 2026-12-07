@@ -843,6 +843,7 @@ export class ProvidersService {
     };
     const error = checkCarePlan({
       durationDays: dto.durationDays,
+      reportFrequencyDays: dto.reportFrequencyDays,
       careSchedule,
       careEnvironment,
     });

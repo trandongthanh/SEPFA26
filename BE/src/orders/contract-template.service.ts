@@ -537,7 +537,7 @@ function renderCarePlanAppendix(plan: PackageCarePlan): string {
   <!-- PHỤ LỤC – LỘ TRÌNH CHĂM SÓC -->
   <h2 style="${H2}">PHỤ LỤC – LỘ TRÌNH CHĂM SÓC</h2>
   <p style="${P}font-style:italic;color:#555;">${esc(CARE_CALENDAR_NOTE)}</p>
-  <h3 style="${H3}">1. Lộ trình (ngày 1 = ngày nhận cây)</h3>
+  <h3 style="${H3}">1. Lộ trình (ngày 1 = ngày nhận cây; nhận cây từ 12:00 trở đi thì ngày 1 là ngày kế tiếp)</h3>
   <table style="${TABLE}">
     <tr style="background:#f9f9f9;"><th style="${TH_HEAD}">Việc</th><th style="${TH_HEAD}">Lặp lại</th><th style="${TH_HEAD}">Chi tiết</th></tr>
     ${taskRows}

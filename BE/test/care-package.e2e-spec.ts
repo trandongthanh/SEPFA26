@@ -227,6 +227,7 @@ describe('Gói chăm sóc chi tiết (e2e)', () => {
   });
 
   it.each([
+    ['gói 366 ngày (tối đa 365)', { durationDays: 366 }],
     ['thiếu lộ trình', { careSchedule: undefined }],
     ['lộ trình rỗng', { careSchedule: [] }],
     ['thiếu "gồm"', { inclusions: undefined }],
@@ -317,6 +318,11 @@ describe('Gói chăm sóc chi tiết (e2e)', () => {
         },
       },
       'CARE_ENVIRONMENT_RANGE_INVALID',
+    ],
+    [
+      'báo cáo 31 ngày/lần với gói 30 ngày',
+      { reportFrequencyDays: 31 },
+      'REPORT_FREQUENCY_OUT_OF_RANGE',
     ],
     [
       'mã loại lan không có',

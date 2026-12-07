@@ -11,6 +11,8 @@ import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { createHash } from 'crypto';
 import { DataSource, EntityManager, In, Repository } from 'typeorm';
+import { CareReport } from '../care-reports/entities/care-report.entity';
+import type { ReportPeriodView } from '../care-reports/report-windows';
 import { CustomerProfile } from '../customers/entities/customer-profile.entity';
 import { formatVnd } from '../notifications/notification.constants';
 import { NotificationsService } from '../notifications/notifications.service';
@@ -52,6 +54,11 @@ import { Plant } from './entities/plant.entity';
 import { PlantAssessment } from './entities/plant-assessment.entity';
 import { ServiceAgreement } from './entities/service-agreement.entity';
 import { ServiceOrder } from './entities/service-order.entity';
+import {
+  finalReportPending,
+  notifyMissedReports,
+  recordClosedMisses,
+} from './report-misses';
 import { generateSecurityDepositCode } from './order-code';
 import { OrderCancelService } from './order-cancel.service';
 import { OrderStateService } from './order-state.service';
@@ -736,6 +743,8 @@ export class HandoverService {
    * Còn add-on khách đã đồng ý và đang trong hạn trả tiền thì cũng chờ (ADDON_AWAITING_PAYMENT).
    * Sau khi khoá đơn: khách vắng 1 lần mà chưa chọn lại giờ giao → 409 AWAITING_REDELIVERY_TIME; vắng 2 lần
    * (chờ Admin xét "khách bỏ cây") → 409 AWAITING_ADMIN_REVIEW. Khách đã chọn giờ thì mở lúc nào cũng được.
+   * Đơn có bản chụp gói: hết hạn chăm mà kỳ báo cáo cuối còn mở, chưa nộp → 409 FINAL_REPORT_REQUIRED; các kỳ
+   * đã đóng chưa nộp được ghi bỏ lỡ ngay trong transaction này (report-misses.ts).
    */
   async startReturn(accountId: string, orderId: string) {
     const order = await this.getOrderAsProvider(accountId, orderId);
@@ -751,6 +760,7 @@ export class HandoverService {
       throw new ConflictException('CARE_NOT_DUE');
     }
 
+    let missedReports: ReportPeriodView[] = [];
     const result = await this.dataSource.transaction(async (manager) => {
       const locked = await this.orderState.transition(
         manager,
@@ -766,6 +776,25 @@ export class HandoverService {
         throw new ConflictException('AWAITING_REDELIVERY_TIME');
       }
       const now = new Date();
+      // Báo cáo kỳ (đơn có bản chụp gói, chốt 07/12): hết hạn chăm mà kỳ cuối còn mở, chưa nộp → 409
+      // (rollback, đơn vẫn IN_CARE) — vườn nộp rồi mới trả. Rồi ghi NGAY các kỳ bỏ lỡ còn thiếu: đơn sắp rời
+      // IN_CARE nên bộ quét không quét nữa (chặn né bằng cách bấm trả chen trước bộ quét lúc 00:00).
+      if (locked.packageSnapshot) {
+        const submitted = await manager.find(CareReport, {
+          where: { serviceOrderId: locked.id },
+          select: { periodIndex: true },
+        });
+        if (
+          finalReportPending(
+            locked,
+            submitted.map((report) => report.periodIndex),
+            now,
+          )
+        ) {
+          throw new ConflictException('FINAL_REPORT_REQUIRED');
+        }
+        missedReports = await recordClosedMisses(manager, locked, now);
+      }
       if (locked.serviceEndAt != null) {
         // Đơn lấy sớm: add-on KEEP chưa xong lúc mở phiên trả → tự hoàn (khoá ĐỀ XUẤT sau khi đã khoá ĐƠN).
         const paidOpen = await manager.find(AddonProposal, {
@@ -795,6 +824,7 @@ export class HandoverService {
       return { handoverId: handover.id, status: locked.status };
     });
 
+    await notifyMissedReports(this.notifications, order, missedReports);
     await this.notifications?.notifyOrderCustomerSafe(order, {
       type: 'RETURN_STARTED',
       title: 'Nhà vườn bắt đầu trả cây',

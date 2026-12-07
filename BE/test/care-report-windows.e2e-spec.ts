@@ -101,8 +101,12 @@ describe('Báo cáo kỳ theo cửa sổ ±1 ngày (e2e)', () => {
   };
 
   // Giả lập hôm nay là ngày chăm thứ `day`: lùi mốc nhận cây (day − 1) ngày tính từ bây giờ.
+  // Nhận cây lúc 00:00 giờ VN (trước 12:00 → ngày 1 = hôm đó) → hôm nay đúng là ngày `day`, giờ chạy test nào cũng vậy.
   const setCareDay = (orderId: string, day: number) => {
-    const startedAt = new Date(Date.now() - (day - 1) * DAY_MS);
+    const VN_OFFSET_MS = 7 * 60 * 60 * 1000;
+    const vnMidnightToday =
+      Math.floor((Date.now() + VN_OFFSET_MS) / DAY_MS) * DAY_MS - VN_OFFSET_MS;
+    const startedAt = new Date(vnMidnightToday - (day - 1) * DAY_MS);
     return sql(
       `UPDATE service_orders SET care_started_at = $2, care_due_at = $3 WHERE id = $1`,
       [orderId, startedAt, new Date(startedAt.getTime() + 30 * DAY_MS)],
@@ -235,7 +239,7 @@ describe('Báo cáo kỳ theo cửa sổ ±1 ngày (e2e)', () => {
     expect(detail.body.careReportSchedule).toMatchObject({
       submittedCount: 1,
       missedCount: 1,
-      isReportOverdue: false,
+      isReportOverdue: true,
     });
   });
 
@@ -257,5 +261,136 @@ describe('Báo cáo kỳ theo cửa sổ ±1 ngày (e2e)', () => {
       'SELECT count(*)::int AS n FROM care_report_misses',
     );
     expect(n).toBe(0);
+  });
+
+  // ---- Lỗi 4 (sửa 07/12): ghi bỏ lỡ lúc đơn rời IN_CARE, lấy sớm không phạt oan, phải nộp kỳ cuối mới trả ----
+  const calendarStatus = async (c: Ctx, day: number) => {
+    const cal = await request(http)
+      .get(`${API}/orders/${c.order.orderId}/care-calendar`)
+      .set(c.customer.auth)
+      .expect(200);
+    const found = (
+      cal.body.days as Array<{
+        day: number;
+        report: { status: string; cancelReason: string | null } | null;
+      }>
+    ).find((d) => d.day === day);
+    return found!.report;
+  };
+  const scheduleOf = async (c: Ctx) =>
+    (
+      await request(http)
+        .get(`${API}/orders/${c.order.orderId}`)
+        .set(c.provider.auth)
+        .expect(200)
+    ).body.careReportSchedule as Record<string, unknown>;
+  const missedPeriods = async (c: Ctx) =>
+    (
+      await sql(
+        'SELECT period_index FROM care_report_misses WHERE service_order_id = $1 ORDER BY period_index',
+        [c.order.orderId],
+      )
+    ).map((m) => m.period_index as number);
+  const providerMissed = async (c: Ctx) =>
+    (
+      await sql(
+        'SELECT missed_report_count FROM provider_profiles WHERE id = $1',
+        [c.provider.profileId],
+      )
+    )[0].missed_report_count as number;
+
+  it('nhận cây sau 12:00, hôm nay ngày 30 đã hết hạn chăm, kỳ 5 chưa nộp → bắt đầu trả 409 FINAL_REPORT_REQUIRED; nộp kỳ 5 → trả được, kỳ 1–4 bỏ lỡ được ghi ngay', async () => {
+    const c = await toInCare();
+    const id = c.order.orderId;
+    // Nhận 12:30 giờ VN cách đây 30 ngày lịch → ngày 1 = hôm sau → hôm nay là ngày 30 (kỳ 5 chỉ nộp hôm nay).
+    await sql(
+      `UPDATE service_orders
+          SET care_started_at = (date_trunc('day', now() AT TIME ZONE 'Asia/Ho_Chi_Minh') - interval '30 days' + interval '12 hours 30 minutes') AT TIME ZONE 'Asia/Ho_Chi_Minh',
+              care_due_at = now() - interval '1 minute'
+        WHERE id = $1`,
+      [id],
+    );
+    expect(await scheduleOf(c)).toMatchObject({ finalReportRequired: true });
+    const blocked = await postOrder(
+      `${id}/return/start`,
+      c.provider.auth,
+    ).expect(409);
+    expect(blocked.body.message).toBe('FINAL_REPORT_REQUIRED');
+    const [still] = await sql(
+      'SELECT status FROM service_orders WHERE id = $1',
+      [id],
+    );
+    expect(still.status).toBe('IN_CARE');
+    expect(await missedPeriods(c)).toEqual([]);
+
+    await submit(c, reportBody(c)).expect(201);
+    expect(await scheduleOf(c)).toMatchObject({ finalReportRequired: false });
+    await postOrder(`${id}/return/start`, c.provider.auth).expect(200);
+    // Kỳ 1–4 đã đóng mà chưa nộp → ghi ngay trong lúc bắt đầu trả (bộ quét không quét đơn đã rời IN_CARE).
+    expect(await missedPeriods(c)).toEqual([1, 2, 3, 4]);
+    expect(await providerMissed(c)).toBe(4);
+    expect(await calendarStatus(c, 30)).toMatchObject({ status: 'SUBMITTED' });
+  });
+
+  it('lấy sớm ngày 7 khi kỳ 1 (6–8) đang mở → còn IN_CARE thì OPEN; vườn đi trả → CANCELLED · EARLY_RETURN, không ghi bỏ lỡ; khách vắng về IN_CARE, qua ngày 9 bộ quét cũng không ghi', async () => {
+    const c = await toInCare();
+    const id = c.order.orderId;
+    await setCareDay(id, 7);
+    await postOrder(`${id}/early-return`, c.customer.auth).expect(200);
+    expect(await calendarStatus(c, 7)).toMatchObject({ status: 'OPEN' });
+
+    await postOrder(`${id}/return/start`, c.provider.auth).expect(200);
+    expect(await calendarStatus(c, 7)).toMatchObject({
+      status: 'CANCELLED',
+      cancelReason: 'EARLY_RETURN',
+    });
+    expect(await scheduleOf(c)).toMatchObject({
+      submittedCount: 0,
+      expectedCount: 0,
+      totalPeriods: 0,
+      missedCount: 0,
+    });
+
+    // Khách vắng → đơn về IN_CARE; tua sang ngày 10 (cửa sổ kỳ 1 đã đóng).
+    await sql(`UPDATE service_orders SET status = 'IN_CARE' WHERE id = $1`, [
+      id,
+    ]);
+    await sql(
+      `UPDATE service_orders SET care_started_at = care_started_at - interval '3 days', service_end_at = service_end_at - interval '3 days' WHERE id = $1`,
+      [id],
+    );
+    expect(await ctx.app.get(OrderDeadlinesService).recordMissedReports()).toBe(
+      0,
+    );
+    expect(await missedPeriods(c)).toEqual([]);
+    expect(await providerMissed(c)).toBe(0);
+    expect(await calendarStatus(c, 7)).toMatchObject({ status: 'CANCELLED' });
+  });
+
+  it('kỳ 1 đã đóng (ngày 9), bộ quét chưa chạy, vườn bấm bắt đầu trả → ghi bỏ lỡ kỳ 1 ngay, vườn +1, lịch MISSED; bộ quét sau đó không ghi trùng', async () => {
+    const c = await toInCare();
+    const id = c.order.orderId;
+    await setCareDay(id, 9);
+    await sql(
+      `UPDATE service_orders SET care_due_at = now() - interval '1 minute' WHERE id = $1`,
+      [id],
+    );
+    await postOrder(`${id}/return/start`, c.provider.auth).expect(200);
+    expect(await missedPeriods(c)).toEqual([1]);
+    expect(await providerMissed(c)).toBe(1);
+    expect(await calendarStatus(c, 7)).toMatchObject({ status: 'MISSED' });
+    const notes = await sql(
+      `SELECT title FROM notifications WHERE account_id = $1 AND metadata->>'event' = 'REPORT_MISSED'`,
+      [c.customer.accountId],
+    );
+    expect(notes).toHaveLength(1);
+
+    await sql(`UPDATE service_orders SET status = 'IN_CARE' WHERE id = $1`, [
+      id,
+    ]);
+    expect(await ctx.app.get(OrderDeadlinesService).recordMissedReports()).toBe(
+      0,
+    );
+    expect(await providerMissed(c)).toBe(1);
   });
 });

@@ -1,5 +1,6 @@
 // Lịch chăm của ĐƠN theo ngày thật (mốc 2) — hàm thuần, tính lúc đọc, không lưu DB.
-// Ngày 1 = ngày (giờ VN) của care_started_at (anh chốt 07/12): nhận cây 22:00 01/12 → ngày 1 = 01/12.
+// Ngày 1 = ngày (giờ VN) của care_started_at; nhận từ 12:00 → ngày 1 là hôm sau (anh chốt 07/12):
+// nhận cây 09:00 01/12 → ngày 1 = 01/12; 22:00 01/12 → ngày 1 = 02/12.
 // Lộ trình lấy từ BẢN CHỤP trong đơn (package_snapshot), không đọc gói hiện tại.
 // Ngày báo cáo kỳ n = min(n × tần suất, số ngày gói).
 // Đơn có bản chụp (mốc 3): cửa sổ nộp = report-windows.ts (luật thật: quá cửa sổ = MISSED, đã khoá).
@@ -13,18 +14,20 @@ import {
 } from '../providers/care-plan';
 import {
   addDaysToKey,
+  careDay1Key,
   careDayOf,
+  reportPeriodStates,
   reportWindows,
-  vnDateKey,
+  type ReportCancelReason,
 } from '../care-reports/report-windows';
 
 export type CalendarReportStatus =
   | 'SUBMITTED' // đã nộp báo cáo kỳ này
   | 'OPEN' // hôm nay nằm trong [ngày báo cáo − 1, ngày báo cáo + 1]
-  | 'MISSED' // đơn có bản chụp: cửa sổ đã đóng mà chưa nộp → khoá, vườn bị ghi bỏ lỡ
+  | 'MISSED' // đơn có bản chụp: cửa sổ (bắt buộc) đã đóng mà chưa nộp → khoá, vườn bị ghi bỏ lỡ
   | 'OVERDUE' // đơn cũ: đã qua ngày báo cáo + 1 mà chưa nộp
   | 'UPCOMING' // chưa tới cửa sổ (hoặc đơn chưa nhận cây)
-  | 'CANCELLED'; // ngày sau mốc khách lấy cây về sớm
+  | 'CANCELLED'; // không bắt nộp: xem report.cancelReason
 
 export interface OrderCareCalendarInput {
   carePlan: PackageCarePlan | null;
@@ -33,6 +36,8 @@ export interface OrderCareCalendarInput {
   careStartedAt: Date | null;
   // Khách bấm lấy cây về sớm; null = chăm đủ hạn.
   serviceEndAt: Date | null;
+  // Trạng thái đơn: rời IN_CARE thì kỳ chưa đóng không còn "đang mở" (sửa 07/12).
+  orderStatus: string;
   reports: Array<{
     id: string;
     periodIndex: number;
@@ -55,6 +60,9 @@ export interface OrderCareCalendarDay {
     // Cửa sổ nộp (giờ VN, hai đầu đều tính); null khi chưa nhận cây.
     openDate: string | null;
     closeDate: string | null;
+    // Chỉ khi CANCELLED: EARLY_RETURN = khách lấy sớm (FE: "Chưa nộp – không tính do khách lấy sớm"),
+    // ORDER_ENDED = đơn đã kết thúc khi cửa sổ chưa đóng. Độc lập với days[].isCancelled (ngày sau mốc lấy sớm).
+    cancelReason: ReportCancelReason | null;
     reportId: string | null;
     submittedAt: Date | null;
     isLate: boolean | null;
@@ -90,7 +98,9 @@ export function buildOrderCareCalendar(
         tasks: [],
       }));
 
-  const startDate = input.careStartedAt ? vnDateKey(input.careStartedAt) : null;
+  const startDate = input.careStartedAt
+    ? careDay1Key(input.careStartedAt)
+    : null;
   // Ngày chăm của hôm nay (có thể < 1 hoặc > số ngày); null khi chưa nhận cây.
   const todayDay = input.careStartedAt
     ? careDayOf(input.careStartedAt, now)
@@ -121,6 +131,19 @@ export function buildOrderCareCalendar(
         ]),
   );
   const reportByPeriod = new Map(input.reports.map((r) => [r.periodIndex, r]));
+  const periodByIndex = new Map(
+    enforced
+      ? reportPeriodStates({
+          durationDays,
+          reportFrequencyDays,
+          careStartedAt: input.careStartedAt,
+          serviceEndAt: input.serviceEndAt,
+          orderStatus: input.orderStatus,
+          submittedPeriods: reportByPeriod.keys(),
+          now,
+        }).map((p) => [p.periodIndex, p])
+      : [],
+  );
 
   const days = planDays.map((entry): OrderCareCalendarDay => {
     const isCancelled = serviceEndDay !== null && entry.day > serviceEndDay;
@@ -130,7 +153,13 @@ export function buildOrderCareCalendar(
       const periodIndex = window.periodIndex;
       const submitted = reportByPeriod.get(periodIndex);
       let status: CalendarReportStatus;
-      if (submitted) {
+      let cancelReason: ReportCancelReason | null = null;
+      const period = enforced ? periodByIndex.get(periodIndex) : undefined;
+      if (period) {
+        // Đơn có bản chụp: cùng hàm với tiến độ, bộ quét bỏ lỡ, chặn trả cây.
+        status = period.state;
+        cancelReason = period.cancelReason;
+      } else if (submitted) {
         status = 'SUBMITTED';
       } else if (isCancelled) {
         status = 'CANCELLED';
@@ -139,13 +168,14 @@ export function buildOrderCareCalendar(
       } else if (todayDay <= window.closeDay) {
         status = 'OPEN';
       } else {
-        status = enforced ? 'MISSED' : 'OVERDUE';
+        status = 'OVERDUE';
       }
       report = {
         periodIndex,
         status,
         openDate: dateOf(window.openDay),
         closeDate: dateOf(window.closeDay),
+        cancelReason,
         reportId: submitted?.id ?? null,
         submittedAt: submitted?.submittedAt ?? null,
         isLate: submitted ? submitted.isLate : null,

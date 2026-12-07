@@ -22,6 +22,7 @@ import {
   CARE_LIST_ITEM_MAX,
   CARE_LIST_MAX_ITEMS,
   CARE_SCHEDULE_MAX_TASKS,
+  PACKAGE_DURATION_MAX_DAYS,
   COMMITTED_METRICS,
   CUSTOM_SPECIES_MAX,
   CUSTOM_SPECIES_NAME_MAX,
@@ -61,14 +62,17 @@ export class UpsertPackageDto {
   @MaxLength(2000)
   description!: string;
 
-  @ApiProperty({ example: 30, minimum: 1 })
+  @ApiProperty({ example: 30, minimum: 1, maximum: PACKAGE_DURATION_MAX_DAYS })
   @IsInt()
   @Min(1)
+  @Max(PACKAGE_DURATION_MAX_DAYS)
   durationDays!: number;
 
-  @ApiProperty({ example: 7, minimum: 1 })
+  // ≤ số ngày gói: kiểm chéo ở checkCarePlan (REPORT_FREQUENCY_OUT_OF_RANGE).
+  @ApiProperty({ example: 7, minimum: 1, maximum: PACKAGE_DURATION_MAX_DAYS })
   @IsInt()
   @Min(1)
+  @Max(PACKAGE_DURATION_MAX_DAYS)
   reportFrequencyDays!: number;
 
   @ApiProperty({ example: 10, minimum: 1 })

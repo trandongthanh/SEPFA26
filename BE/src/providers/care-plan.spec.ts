@@ -33,6 +33,7 @@ describe('checkCarePlan', () => {
     expect(
       checkCarePlan({
         durationDays: 30,
+        reportFrequencyDays: 7,
         careSchedule: [WATER, REPOT],
         careEnvironment: ENV,
       }),
@@ -43,6 +44,7 @@ describe('checkCarePlan', () => {
     const at = (startDay: number) =>
       checkCarePlan({
         durationDays: 30,
+        reportFrequencyDays: 7,
         careSchedule: [{ ...REPOT, startDay }],
         careEnvironment: ENV,
       });
@@ -54,6 +56,7 @@ describe('checkCarePlan', () => {
     const every = (everyDays: number) =>
       checkCarePlan({
         durationDays: 30,
+        reportFrequencyDays: 7,
         careSchedule: [{ ...WATER, everyDays }],
         careEnvironment: ENV,
       });
@@ -69,10 +72,23 @@ describe('checkCarePlan', () => {
     expect(
       checkCarePlan({
         durationDays: 30,
+        reportFrequencyDays: 7,
         careSchedule: [WATER],
         careEnvironment: { ...ENV, ...patch },
       }),
     ).toBe('CARE_ENVIRONMENT_RANGE_INVALID');
+  });
+
+  it('tần suất báo cáo bằng số ngày gói hợp lệ; lớn hơn → REPORT_FREQUENCY_OUT_OF_RANGE', () => {
+    const freq = (reportFrequencyDays: number) =>
+      checkCarePlan({
+        durationDays: 7,
+        reportFrequencyDays,
+        careSchedule: [{ ...WATER, startDay: 1, everyDays: 2 }],
+        careEnvironment: ENV,
+      });
+    expect(freq(7)).toBeNull();
+    expect(freq(8)).toBe('REPORT_FREQUENCY_OUT_OF_RANGE');
   });
 });
 

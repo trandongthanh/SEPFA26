@@ -246,10 +246,12 @@ describe('Gói chi tiết trong đơn (e2e)', () => {
     await postOrder(`${id}/handover/complete`, provider.auth).expect(200);
     await postOrder(`${id}/handover/confirm`, customer.auth).expect(200);
     await seed.paySecurityDeposit(id);
+    // Nhận cây 00:00 giờ VN của 6 ngày trước (trước 12:00 → ngày 1 = hôm đó) → hôm nay là ngày 7,
+    // không phụ thuộc giờ chạy test (nhận từ 12:00 thì ngày 1 lùi sang hôm sau).
     await sql(
       `UPDATE service_orders
-          SET care_started_at = care_started_at - interval '6 days',
-              care_due_at = care_due_at - interval '6 days'
+          SET care_started_at = (date_trunc('day', now() AT TIME ZONE 'Asia/Ho_Chi_Minh') AT TIME ZONE 'Asia/Ho_Chi_Minh') - interval '6 days',
+              care_due_at = (date_trunc('day', now() AT TIME ZONE 'Asia/Ho_Chi_Minh') AT TIME ZONE 'Asia/Ho_Chi_Minh') + interval '24 days'
         WHERE id = $1`,
       [id],
     );

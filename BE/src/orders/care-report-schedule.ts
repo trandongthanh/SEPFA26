@@ -6,16 +6,12 @@ import {
   countEndedPeriods,
   countTotalPeriods,
 } from '../care-reports/care-period';
-import {
-  careDayOf,
-  reportWindows,
-  vnDayStart,
-} from '../care-reports/report-windows';
+import { reportPeriodStates, vnDayStart } from '../care-reports/report-windows';
 
 export interface CareReportSchedule {
   /** Hạn kỳ báo cáo kế tiếp; null khi đơn không còn IN_CARE hoặc đã nộp đủ kỳ. */
   nextReportDueAt: Date | null;
-  /** Đơn IN_CARE mà số báo cáo đã gửi ít hơn số kỳ đã kết thúc. */
+  /** Đơn cũ: IN_CARE mà số báo cáo đã gửi ít hơn số kỳ đã kết thúc. Đơn có gói chi tiết: đã bỏ lỡ ≥ 1 kỳ. */
   isReportOverdue: boolean;
   submittedCount: number;
   /** Số kỳ đã kết thúc tính tới min(bây giờ, care_due_at), đã cắt theo service_end_at nếu lấy sớm. */
@@ -30,6 +26,12 @@ export interface CareReportSchedule {
    * Đơn cũ (luật nộp bù) = null.
    */
   missedCount: number | null;
+  /**
+   * (Sửa 07/12) Hết hạn chăm mà kỳ báo cáo cuối còn mở, vườn chưa nộp → vườn chưa bắt đầu trả cây được
+   * (POST return/start → 409 FINAL_REPORT_REQUIRED). FE hiện "Vườn cần nộp báo cáo cuối trước khi trả cây".
+   * Đơn cũ luôn false.
+   */
+  finalReportRequired: boolean;
 }
 
 export function computeCareReportSchedule(input: {
@@ -71,17 +73,23 @@ export function computeCareReportSchedule(input: {
     // chỉ còn 1 kỳ) → không cho tổng nhỏ hơn số đã nộp, tránh FE hiện "2/1".
     totalPeriods: Math.max(countTotalPeriods(window), submittedCount),
     missedCount: null,
+    finalReportRequired: false,
   };
 }
 
 /**
- * (Mốc 3) Tiến độ báo cáo của đơn có bản chụp gói — theo cửa sổ nộp ±1 ngày giờ VN (report-windows.ts).
- * Kỳ quá cửa sổ là bỏ lỡ (khoá) chứ không "quá hạn nộp bù" → isReportOverdue luôn false, xem missedCount.
+ * (Mốc 3, sửa 07/12) Tiến độ báo cáo của đơn có bản chụp gói — đếm từ reportPeriodStates (hàm chung với lịch đơn,
+ * bộ quét bỏ lỡ, chặn trả cây) nên luôn khớp với bảng care_report_misses.
+ * - missedCount = số kỳ MISSED; expectedCount = SUBMITTED + MISSED; totalPeriods = số kỳ không CANCELLED.
+ * - Kỳ quá cửa sổ là bỏ lỡ (khoá, không nộp bù). isReportOverdue = đã bỏ lỡ ≥ 1 kỳ (anh chốt 07/12: Mobile chỉ đọc cờ này
+ *   để tô đỏ "Trễ hạn kỳ"; kỳ bỏ lỡ không xoá được nên cờ giữ tới hết đơn).
  * Vd nhận cây 01/12, 7 ngày/lần, hôm nay 16/12, đã nộp kỳ 1: hạn kế tiếp = hết 22/12 (kỳ 3), bỏ lỡ 1 (kỳ 2).
+ * Lấy sớm 07/12 khi kỳ 1 đang mở, trả cây xong không nộp → 0/0 (kỳ 1 CANCELLED), không phải "0/1".
  */
 export function computeWindowReportSchedule(input: {
   status: string;
   careStartedAt: Date | null;
+  careDueAt: Date | null;
   serviceEndAt: Date | null;
   durationDays: number;
   reportFrequencyDays: number;
@@ -93,26 +101,35 @@ export function computeWindowReportSchedule(input: {
     return null;
   }
   const now = input.now ?? new Date();
-  const today = careDayOf(careStartedAt, now);
-  const submitted = new Set(input.submittedPeriods);
-  const windows = reportWindows(
-    input.durationDays,
-    input.reportFrequencyDays,
-    input.serviceEndAt ? careDayOf(careStartedAt, input.serviceEndAt) : null,
-  );
-  const closed = windows.filter((w) => today > w.closeDay);
-  const next = windows.find(
-    (w) => today <= w.closeDay && !submitted.has(w.periodIndex),
+  const periods = reportPeriodStates({
+    durationDays: input.durationDays,
+    reportFrequencyDays: input.reportFrequencyDays,
+    careStartedAt,
+    serviceEndAt: input.serviceEndAt,
+    orderStatus: input.status,
+    submittedPeriods: input.submittedPeriods,
+    now,
+  });
+  const count = (state: string) =>
+    periods.filter((p) => p.state === state).length;
+  const submittedCount = count('SUBMITTED');
+  const missedCount = count('MISSED');
+  const next = periods.find(
+    (p) => p.state === 'OPEN' || p.state === 'UPCOMING',
   );
   return {
-    nextReportDueAt:
-      input.status === 'IN_CARE' && next
-        ? vnDayStart(careStartedAt, next.closeDay + 1)
-        : null,
-    isReportOverdue: false,
-    submittedCount: submitted.size,
-    expectedCount: closed.length,
-    totalPeriods: Math.max(windows.length, submitted.size),
-    missedCount: closed.filter((w) => !submitted.has(w.periodIndex)).length,
+    nextReportDueAt: next ? vnDayStart(careStartedAt, next.closeDay + 1) : null,
+    isReportOverdue: missedCount > 0,
+    submittedCount,
+    expectedCount: submittedCount + missedCount,
+    totalPeriods: periods.length - count('CANCELLED'),
+    missedCount,
+    // Cùng điều kiện với finalReportPending (report-misses.ts) — chặn trả cây.
+    finalReportRequired:
+      input.status === 'IN_CARE' &&
+      input.serviceEndAt === null &&
+      input.careDueAt !== null &&
+      now >= input.careDueAt &&
+      periods.some((p) => p.state === 'OPEN'),
   };
 }

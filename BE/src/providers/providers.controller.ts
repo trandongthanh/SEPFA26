@@ -78,11 +78,11 @@ export class ProvidersController {
   })
   @ApiResponse({ status: 404, description: 'PROFILE_NOT_FOUND' })
   @ApiResponse({ status: 403, description: 'PROFILE_NOT_APPROVED' })
-  @ApiResponse({ status: 400, description: 'DECLARED_VALUE_RANGE_INVALID' })
+  // Swagger chỉ giữ 1 mô tả cho mỗi mã HTTP → gộp mọi lỗi 400 vào một dòng.
   @ApiResponse({
     status: 400,
     description:
-      'CARE_TASK_DAY_OUT_OF_RANGE | CARE_TASK_INTERVAL_OUT_OF_RANGE | CARE_ENVIRONMENT_RANGE_INVALID | ORCHID_SPECIES_NOT_FOUND',
+      'DECLARED_VALUE_RANGE_INVALID | CARE_TASK_DAY_OUT_OF_RANGE | CARE_TASK_INTERVAL_OUT_OF_RANGE | CARE_ENVIRONMENT_RANGE_INVALID | REPORT_FREQUENCY_OUT_OF_RANGE (tần suất báo cáo > số ngày gói) | ORCHID_SPECIES_NOT_FOUND',
   })
   createPackage(
     @CurrentUser() user: CurrentUserData,
@@ -118,7 +118,7 @@ export class ProvidersController {
   @ApiResponse({
     status: 400,
     description:
-      'CARE_TASK_DAY_OUT_OF_RANGE | CARE_TASK_INTERVAL_OUT_OF_RANGE | CARE_ENVIRONMENT_RANGE_INVALID | ORCHID_SPECIES_NOT_FOUND',
+      'DECLARED_VALUE_RANGE_INVALID | CARE_TASK_DAY_OUT_OF_RANGE | CARE_TASK_INTERVAL_OUT_OF_RANGE | CARE_ENVIRONMENT_RANGE_INVALID | REPORT_FREQUENCY_OUT_OF_RANGE (tần suất báo cáo > số ngày gói) | ORCHID_SPECIES_NOT_FOUND',
   })
   updatePackage(
     @CurrentUser() user: CurrentUserData,

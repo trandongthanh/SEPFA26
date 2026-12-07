@@ -130,13 +130,14 @@ describe('computeWindowReportSchedule (đơn có bản chụp gói)', () => {
   const vn = (iso: string) => new Date(`${iso}+07:00`);
   const base = {
     status: 'IN_CARE',
-    careStartedAt: vn('2026-12-01T14:00:00'),
+    careStartedAt: vn('2026-12-01T09:00:00'),
+    careDueAt: vn('2026-12-31T09:00:00'),
     serviceEndAt: null,
     durationDays: 30,
     reportFrequencyDays: 7,
   };
 
-  it('hôm nay 16/12, đã nộp kỳ 1 → bỏ lỡ 1 (kỳ 2), hạn kế tiếp = hết 22/12 (kỳ 3), không "quá hạn"', () => {
+  it('hôm nay 16/12, đã nộp kỳ 1 → bỏ lỡ 1 (kỳ 2), hạn kế tiếp = hết 22/12 (kỳ 3), cờ trễ kỳ bật', () => {
     expect(
       computeWindowReportSchedule({
         ...base,
@@ -145,12 +146,50 @@ describe('computeWindowReportSchedule (đơn có bản chụp gói)', () => {
       }),
     ).toEqual({
       nextReportDueAt: vn('2026-12-23T00:00:00'),
-      isReportOverdue: false,
+      isReportOverdue: true,
       submittedCount: 1,
       expectedCount: 2,
       totalPeriods: 5,
       missedCount: 1,
+      finalReportRequired: false,
     });
+  });
+
+  it('lấy sớm 07/12 khi kỳ 1 đang mở, trả xong không nộp → 0/0 (kỳ 1 huỷ), không phải "0/1", không bỏ lỡ', () => {
+    expect(
+      computeWindowReportSchedule({
+        ...base,
+        status: 'COMPLETED',
+        serviceEndAt: vn('2026-12-07T10:00:00'),
+        submittedPeriods: [],
+        now: vn('2026-12-09T09:00:00'),
+      }),
+    ).toMatchObject({
+      submittedCount: 0,
+      expectedCount: 0,
+      totalPeriods: 0,
+      missedCount: 0,
+      nextReportDueAt: null,
+    });
+  });
+
+  it('nhận 14:00 01/12: 14:00 31/12 (hết hạn chăm) kỳ 5 chưa nộp → finalReportRequired; nộp rồi → false', () => {
+    const late = {
+      ...base,
+      careStartedAt: vn('2026-12-01T14:00:00'),
+      careDueAt: vn('2026-12-31T14:00:00'),
+      now: vn('2026-12-31T14:00:00'),
+    };
+    expect(
+      computeWindowReportSchedule({ ...late, submittedPeriods: [1, 2, 3, 4] })!
+        .finalReportRequired,
+    ).toBe(true);
+    expect(
+      computeWindowReportSchedule({
+        ...late,
+        submittedPeriods: [1, 2, 3, 4, 5],
+      })!.finalReportRequired,
+    ).toBe(false);
   });
 
   it('đang trong cửa sổ kỳ 2 (14/12) chưa nộp → hạn = hết 15/12, chưa bỏ lỡ', () => {

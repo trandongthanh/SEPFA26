@@ -28,6 +28,8 @@ export const COMMITTED_METRICS = [
 ] as const;
 export type CommittedMetric = (typeof COMMITTED_METRICS)[number];
 
+// Gói tối đa 1 năm: lịch chăm trải từng ngày lúc đọc (07/12: gói 1.000.000 ngày tốn ~509 MB RAM).
+export const PACKAGE_DURATION_MAX_DAYS = 365;
 export const CARE_SCHEDULE_MAX_TASKS = 15;
 export const CARE_TASK_DETAIL_MAX = 300;
 export const CARE_LIST_MAX_ITEMS = 10;
@@ -65,6 +67,7 @@ export interface SuitableSpecies {
 
 export interface CarePlanCheckInput {
   durationDays: number;
+  reportFrequencyDays: number;
   careSchedule: CareTask[];
   careEnvironment: CareEnvironment;
 }
@@ -74,9 +77,13 @@ export interface CarePlanCheckInput {
  * - startDay > số ngày gói → CARE_TASK_DAY_OUT_OF_RANGE (việc không bao giờ diễn ra).
  * - everyDays > số ngày gói → CARE_TASK_INTERVAL_OUT_OF_RANGE (lặp mà chỉ làm được 1 lần → phải chọn "chỉ 1 lần").
  * - min ≥ max ở bất kỳ cặp môi trường nào → CARE_ENVIRONMENT_RANGE_INVALID.
+ * - Tần suất báo cáo > số ngày gói (vd gói 7 ngày, 30 ngày/lần) → REPORT_FREQUENCY_OUT_OF_RANGE.
  */
 export function checkCarePlan(input: CarePlanCheckInput): string | null {
   const { durationDays, careSchedule, careEnvironment: env } = input;
+  if (input.reportFrequencyDays > durationDays) {
+    return 'REPORT_FREQUENCY_OUT_OF_RANGE';
+  }
   for (const task of careSchedule) {
     if (task.startDay > durationDays) {
       return 'CARE_TASK_DAY_OUT_OF_RANGE';

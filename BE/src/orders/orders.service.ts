@@ -1032,6 +1032,7 @@ export class OrdersService {
         ? computeWindowReportSchedule({
             status: order.status,
             careStartedAt: order.careStartedAt,
+            careDueAt: order.careDueAt,
             serviceEndAt: order.serviceEndAt,
             durationDays: order.durationDaysSnapshot,
             reportFrequencyDays: order.reportFrequencySnapshot,
@@ -1719,6 +1720,7 @@ export class OrdersService {
       reportFrequencyDays: order.reportFrequencySnapshot,
       careStartedAt: order.careStartedAt,
       serviceEndAt: order.serviceEndAt,
+      orderStatus: order.status,
       reports,
       now: new Date(),
     });
