@@ -15,6 +15,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
 import { LocationPickerModal } from '../components/LocationPickerModal';
+import { OrchidSpeciesPicker } from '../components/OrchidSpeciesPicker';
 import { orderService } from '../services/orderService';
 import { customerService } from '../services/customerService';
 import { uploadService } from '../services/uploadService';
@@ -70,7 +71,7 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
     {
       id: 'plant-1',
       name: 'Chậu Lan Hồ Điệp 1',
-      speciesName: 'Hồ Điệp Tím',
+      speciesName: '',
       isValueDeclared: false,
       declaredValue: '',
       imageUri: null,
@@ -588,12 +589,10 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
               </View>
 
               <View style={styles.inputGroup}>
-                <Text style={styles.inputLabel}>Giống lan / Tình trạng</Text>
-                <TextInput
-                  style={styles.textInput}
-                  placeholder="VD: Phalaenopsis / đang vươn chồi"
+                <Text style={styles.inputLabel}>Loại lan</Text>
+                <OrchidSpeciesPicker
                   value={plant.speciesName}
-                  onChangeText={(val) => handleUpdatePlant(plant.id, 'speciesName', val)}
+                  onChange={(val) => handleUpdatePlant(plant.id, 'speciesName', val)}
                 />
               </View>
 

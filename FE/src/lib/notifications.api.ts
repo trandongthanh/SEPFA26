@@ -36,6 +36,7 @@ export type NotificationType =
   | 'PACKAGE_VERIFIED'
   | 'PROFILE_SUBMITTED_FOR_REVIEW'
   | 'VIDEO_CALL_MISSED'
+  | 'EXPERT_CHAT_MESSAGE'
   | 'SYSTEM_ANNOUNCEMENT';
 
 export type NotificationRefEntity =
@@ -48,6 +49,7 @@ export type NotificationRefEntity =
   | 'CUSTOMER_PROFILE'
   | 'SERVICE_PACKAGE'
   | 'VIDEO_CALL'
+  | 'EXPERT_CHAT'
   | 'SYSTEM';
 
 export interface NotificationItem {

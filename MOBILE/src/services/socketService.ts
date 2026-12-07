@@ -9,6 +9,20 @@ import {
 import { NotificationItem, getNotificationOrderId } from './notificationService';
 import { emitOrderChanged } from './orderEvents';
 import { storage } from '../utils/storage';
+import type {
+  ExpertChatConversationUpdatedPayload,
+  ExpertChatMessageNewPayload,
+  ExpertChatReadPayload,
+  ExpertChatTypingPayload,
+} from './expertChatService';
+
+const EXPERT_CHAT_EVENTS = [
+  'expert_chat.message_new',
+  'expert_chat.read',
+  'expert_chat.conversation_updated',
+  'expert_chat.typing',
+] as const;
+type ExpertChatEvent = (typeof EXPERT_CHAT_EVENTS)[number];
 
 export interface NotificationNewPayload {
   notification: NotificationItem;
@@ -38,6 +52,7 @@ class SocketService {
   private notificationNewListeners: Set<NotificationNewListener> = new Set();
   private notificationReadListeners: Set<NotificationReadListener> = new Set();
   private hasAttemptedRefreshForToken: boolean = false;
+  private expertChatListeners: Map<ExpertChatEvent, Set<(data: any) => void>> = new Map();
 
   /**
    * Kết nối WebSocket tới BE namespace /ws
@@ -209,6 +224,19 @@ class SocketService {
       });
     });
 
+    // 9. Hỗ trợ chuyên gia: tin mới, đã xem, đổi trạng thái, đang soạn tin (BE expert-chat.constants.ts)
+    for (const event of EXPERT_CHAT_EVENTS) {
+      s.on(event, (data: any) => {
+        this.expertChatListeners.get(event)?.forEach((listener) => {
+          try {
+            listener(data);
+          } catch (e) {
+            console.error(e);
+          }
+        });
+      });
+    }
+
     s.on('disconnect', (reason: any) => {
       console.log('[SocketService] Disconnected:', reason);
       // Server chủ động ngắt (BE khởi động lại / deploy) thì socket.io KHÔNG tự nối lại → nối lại thủ công.
@@ -256,6 +284,41 @@ class SocketService {
   onNotificationRead(listener: NotificationReadListener): () => void {
     this.notificationReadListeners.add(listener);
     return () => this.notificationReadListeners.delete(listener);
+  }
+
+  onExpertChatMessageNew(listener: (data: ExpertChatMessageNewPayload) => void): () => void {
+    return this.addExpertChatListener('expert_chat.message_new', listener);
+  }
+
+  onExpertChatRead(listener: (data: ExpertChatReadPayload) => void): () => void {
+    return this.addExpertChatListener('expert_chat.read', listener);
+  }
+
+  onExpertChatConversationUpdated(listener: (data: ExpertChatConversationUpdatedPayload) => void): () => void {
+    return this.addExpertChatListener('expert_chat.conversation_updated', listener);
+  }
+
+  onExpertChatTyping(listener: (data: ExpertChatTypingPayload) => void): () => void {
+    return this.addExpertChatListener('expert_chat.typing', listener);
+  }
+
+  /** Báo bên kia mình đang soạn tin (BE chuyển tiếp, không ghi DB). Mất kết nối thì bỏ qua. */
+  emitExpertChatTyping(conversationId: string, isTyping: boolean) {
+    if (this.socket?.connected) {
+      this.socket.emit('expert_chat.typing', { conversationId, isTyping });
+    }
+  }
+
+  private addExpertChatListener(event: ExpertChatEvent, listener: (data: any) => void): () => void {
+    let set = this.expertChatListeners.get(event);
+    if (!set) {
+      set = new Set();
+      this.expertChatListeners.set(event, set);
+    }
+    set.add(listener);
+    return () => {
+      set?.delete(listener);
+    };
   }
 }
 

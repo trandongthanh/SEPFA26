@@ -135,6 +135,9 @@ export function useNotifications() {
       const changedOrderId = n.metadata?.orderId ?? (n.refEntity === 'ORDER' ? n.refId : null);
       if (changedOrderId) emitOrderChanged(String(changedOrderId));
 
+      // Đang ở trang hộp thư thì tin nhắn đã hiện ngay trong trang → không bật toast trùng.
+      if (n.type === 'EXPERT_CHAT_MESSAGE' && window.location.pathname.startsWith('/provider/messages')) return;
+
       // Hiển thị toast thông báo góc màn hình
       antdNotification.info({
         message: payload.notification.title,
