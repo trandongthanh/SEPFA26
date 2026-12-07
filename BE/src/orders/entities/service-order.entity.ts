@@ -13,6 +13,7 @@ import { BaseEntity } from '../../common/entities/base.entity';
 import { CustomerProfile } from '../../customers/entities/customer-profile.entity';
 import { ProviderProfile } from '../../providers/entities/provider-profile.entity';
 import { ServicePackage } from '../../providers/entities/service-package.entity';
+import type { PackageCarePlan } from '../../providers/care-plan';
 import type { CancelCode, CancelledBy } from '../cancel-rules';
 import { OrderStatus } from '../order-status';
 import { Plant } from './plant.entity';
@@ -86,6 +87,11 @@ export class ServiceOrder extends BaseEntity {
 
   @Column({ type: 'integer', name: 'report_frequency_snapshot' })
   reportFrequencySnapshot!: number;
+
+  // Bản chụp gói chi tiết lúc tạo đơn (lộ trình, gồm / không gồm, điều kiện nhận, môi trường, chỉ số, loại lan):
+  // vườn sửa gói sau đó thì đơn vẫn giữ đúng lộ trình khách đã thấy. Gói cũ chưa khai / đơn trước 07/12/2026 = null.
+  @Column({ type: 'jsonb', name: 'package_snapshot', nullable: true })
+  packageSnapshot!: PackageCarePlan | null;
 
   // Giá dịch vụ TẠM = basePrice × plantCount (KHÔNG gồm ship — ship là payment component riêng).
   @Column({ type: 'bigint', name: 'provisional_total' })

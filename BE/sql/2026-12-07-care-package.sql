@@ -9,6 +9,8 @@
 --     care_environment       khoảng môi trường cam kết {tempMinC, tempMaxC, humidityMinPct, humidityMaxPct, lightMinLux, lightMaxLux}
 --     committed_metrics      số đo sinh trưởng cam kết đo mỗi báo cáo kỳ [string]
 --     suitable_species       loại lan phù hợp [{code|null, name}] (code = orchid_species.code)
+--   service_orders   = thêm package_snapshot jsonb (mốc 2): bản chụp 7 trường trên lúc TẠO ĐƠN;
+--                      vườn sửa gói sau đó đơn vẫn giữ lộ trình cũ. Đơn cũ / gói chưa khai = NULL.
 -- Kiểm hình dạng dữ liệu nằm ở BE (DTO + care-plan.ts), DB không có CHECK.
 --
 -- Chạy (thư mục BE):  psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f sql/2026-12-07-care-package.sql
@@ -21,6 +23,8 @@
 -- Kiểm sau khi chạy:
 --   SELECT column_name, data_type FROM information_schema.columns
 --   WHERE table_name = 'service_packages' AND data_type = 'jsonb' ORDER BY column_name;  -- 7 dòng
+--   SELECT data_type FROM information_schema.columns
+--   WHERE table_name = 'service_orders' AND column_name = 'package_snapshot';            -- jsonb
 -- =====================================================================================
 
 BEGIN;
@@ -33,5 +37,8 @@ ALTER TABLE "service_packages"
   ADD COLUMN IF NOT EXISTS "care_environment" jsonb,
   ADD COLUMN IF NOT EXISTS "committed_metrics" jsonb,
   ADD COLUMN IF NOT EXISTS "suitable_species" jsonb;
+
+ALTER TABLE "service_orders"
+  ADD COLUMN IF NOT EXISTS "package_snapshot" jsonb;
 
 COMMIT;

@@ -14,6 +14,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { createHash } from 'crypto';
 import { Brackets, DataSource, In, Not, Repository } from 'typeorm';
 import { CareReport } from '../care-reports/entities/care-report.entity';
+import { snapshotCarePlan } from '../providers/care-plan';
 import { hasBankInfo } from '../common/bank-info';
 import { parseIsoWithTz } from '../common/iso-datetime';
 import { likePattern, unaccentSql } from '../common/search';
@@ -81,6 +82,10 @@ import {
 } from './cancel-rules';
 import { OrderCancelService } from './order-cancel.service';
 import { OrderStateService } from './order-state.service';
+import {
+  buildOrderCareCalendar,
+  type OrderCareCalendar,
+} from './order-care-calendar';
 import { assertTransition, type OrderStatus } from './order-status';
 import {
   buildEarlyReturnPreview,
@@ -354,6 +359,8 @@ export class OrdersService {
             pickupFeeSnapshot: String(pickupFee),
             durationDaysSnapshot: pkg.durationDays,
             reportFrequencySnapshot: pkg.reportFrequencyDays,
+            // Gói chi tiết (lộ trình, gồm / không gồm, điều kiện…) chụp tại đây: vườn sửa gói sau không đổi đơn.
+            packageSnapshot: snapshotCarePlan(pkg),
             provisionalTotal: provisionalTotal.toString(),
             scheduledPickupAt,
             pickupAddress: dto.pickupAddress?.trim() || null,
@@ -905,6 +912,8 @@ export class OrdersService {
       ...(role === 'PROVIDER' ? { providerDisbursements } : {}),
       // Tiền bảo đảm khai giá khách nộp cùng tiền đơn (từng cây ở plants[].declaredDeposit).
       declaredDepositTotal: this.sumDeclaredDeposit(order.plants),
+      // Bản chụp gói chi tiết lúc tạo đơn (lộ trình, gồm / không gồm, điều kiện nhận…); đơn cũ = null.
+      packageSnapshot: order.packageSnapshot,
       openAddonCount,
       dispute: dispute
         ? {
@@ -1660,7 +1669,11 @@ export class OrdersService {
           }
         : null,
       parties,
-      clauses: this.contractClauses(),
+      // Đơn có bản chụp gói chi tiết → hợp đồng có Phụ lục lộ trình + Điều 1 trỏ sang phụ lục.
+      carePlan: order.packageSnapshot ?? null,
+      clauses: this.contractTemplate.generateClauses({
+        withCarePlan: order.packageSnapshot !== null,
+      }),
     };
   }
 
@@ -1675,6 +1688,28 @@ export class OrdersService {
   }
 
   // Load đơn với tư cách 1 TRONG 2 BÊN của đơn (theo role JWT) — người ngoài → 404.
+  // Lịch chăm của đơn theo ngày thật (ngày 1 = ngày nhận cây, giờ VN) — chỉ khách / vườn của đơn.
+  async getCareCalendar(
+    accountId: string,
+    role: string,
+    orderId: string,
+  ): Promise<OrderCareCalendar> {
+    const order = await this.getOrderAsParty(accountId, role, orderId);
+    const reports = await this.dataSource.getRepository(CareReport).find({
+      where: { serviceOrderId: order.id },
+      select: { id: true, periodIndex: true, submittedAt: true, isLate: true },
+    });
+    return buildOrderCareCalendar({
+      carePlan: order.packageSnapshot,
+      durationDays: order.durationDaysSnapshot,
+      reportFrequencyDays: order.reportFrequencySnapshot,
+      careStartedAt: order.careStartedAt,
+      serviceEndAt: order.serviceEndAt,
+      reports,
+      now: new Date(),
+    });
+  }
+
   private async getOrderAsParty(
     accountId: string,
     role: string,

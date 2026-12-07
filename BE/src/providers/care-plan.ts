@@ -173,3 +173,59 @@ export function expandCareCalendar(pkg: {
   const days = [...byDay.values()].sort((a, b) => a.day - b.day);
   return { configured: true, ...base, days };
 }
+
+// ── Bản chụp gói vào đơn (mốc 2): đơn giữ đúng lộ trình khách thấy lúc đặt, vườn sửa gói sau không ảnh hưởng.
+export interface PackageCarePlan {
+  careSchedule: CareTask[];
+  inclusions: string[];
+  exclusions: string[] | null;
+  acceptanceConditions: string[];
+  careEnvironment: CareEnvironment;
+  committedMetrics: CommittedMetric[];
+  suitableSpecies: SuitableSpecies[] | null;
+}
+
+/** Chụp phần gói chi tiết; gói cũ chưa khai lộ trình → null (đơn hiện "vườn chưa khai lộ trình"). */
+export function snapshotCarePlan(pkg: {
+  careSchedule: CareTask[] | null;
+  inclusions: string[] | null;
+  exclusions: string[] | null;
+  acceptanceConditions: string[] | null;
+  careEnvironment: CareEnvironment | null;
+  committedMetrics: CommittedMetric[] | null;
+  suitableSpecies: SuitableSpecies[] | null;
+}): PackageCarePlan | null {
+  if (!pkg.careSchedule || pkg.careSchedule.length === 0) {
+    return null;
+  }
+  return {
+    careSchedule: pkg.careSchedule,
+    inclusions: pkg.inclusions ?? [],
+    exclusions: pkg.exclusions,
+    acceptanceConditions: pkg.acceptanceConditions ?? [],
+    careEnvironment: pkg.careEnvironment!,
+    committedMetrics: pkg.committedMetrics ?? [],
+    suitableSpecies: pkg.suitableSpecies,
+  };
+}
+
+// Nhãn tiếng Việt cho hợp đồng / tài liệu.
+export const CARE_TASK_CATEGORY_LABELS: Record<CareTaskCategory, string> = {
+  WATERING: 'Tưới',
+  FERTILIZING: 'Bón phân',
+  SPRAYING: 'Phun thuốc',
+  INSPECTION: 'Kiểm tra',
+  REPOTTING: 'Thay giá thể',
+  PRUNING: 'Cắt tỉa',
+  OTHER: 'Khác',
+};
+
+export const COMMITTED_METRIC_LABELS: Record<CommittedMetric, string> = {
+  leafLengthCm: 'Chiều dài lá (cm)',
+  leafCount: 'Số lá',
+  newRootLengthCm: 'Chiều dài rễ mới (cm)',
+  newShootCount: 'Số chồi mới',
+  flowerSpikeCount: 'Số vòi hoa',
+  budCount: 'Số nụ',
+  flowerCount: 'Số hoa',
+};

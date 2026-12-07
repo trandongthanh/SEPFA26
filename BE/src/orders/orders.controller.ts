@@ -538,6 +538,28 @@ export class OrdersController {
     );
   }
 
+  @Roles('CUSTOMER', 'PROVIDER')
+  @Get(':orderId/care-calendar')
+  @ApiOperation({
+    summary:
+      'Lịch chăm của đơn theo ngày thật: việc từng ngày (từ bản chụp gói) + ngày báo cáo và trạng thái',
+    description:
+      'Ngày 1 = ngày nhận cây (giờ VN). { configured, durationDays, reportFrequencyDays, note, startDate, today, serviceEndDay, ' +
+      'days: [{ day, date, isToday, isPast, isCancelled, tasks: [{ category, detail }], ' +
+      'report: { periodIndex, status: SUBMITTED|OPEN|OVERDUE|UPCOMING|CANCELLED, reportId, submittedAt, isLate } | null }] }',
+  })
+  @ApiResponse({ status: 404, description: 'ORDER_NOT_FOUND' })
+  getCareCalendar(
+    @CurrentUser() user: CurrentUserData,
+    @Param('orderId', ParseUUIDPipe) orderId: string,
+  ) {
+    return this.ordersService.getCareCalendar(
+      user.accountId,
+      user.role,
+      orderId,
+    );
+  }
+
   // PHẢI đứng trước @Get(':orderId') — không thì 'pickup-fee-quote' bị hiểu là orderId (400 UUID).
   @Roles('CUSTOMER')
   @Get('pickup-fee-quote')

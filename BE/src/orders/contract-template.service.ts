@@ -1,4 +1,10 @@
 import { Injectable } from '@nestjs/common';
+import {
+  CARE_CALENDAR_NOTE,
+  CARE_TASK_CATEGORY_LABELS,
+  COMMITTED_METRIC_LABELS,
+  type PackageCarePlan,
+} from '../providers/care-plan';
 
 /** Hệ số bồi thường: 120% giá trị định giá cây. */
 export const COMPENSATION_RATE = 1.2;
@@ -69,6 +75,8 @@ export interface ContractData {
     pickupAddress: string | null;
   };
   plants: ContractPlant[];
+  /** Gói chi tiết chụp lúc tạo đơn (Phụ lục – Lộ trình chăm sóc); hợp đồng cũ / gói chưa khai = null. */
+  carePlan: PackageCarePlan | null;
   pricing: ContractPricing;
   clauses: string[];
   compensationPolicy: ContractCompensationPolicy;
@@ -88,11 +96,20 @@ export class ContractTemplateService {
    * 9 điều khoản hợp đồng chăm sóc cây — bao gồm bồi thường 120%.
    * Được snapshot vào `termsSnapshot.clauses` khi provider ACCEPT đơn.
    */
-  generateClauses(): string[] {
+  generateClauses(options: { withCarePlan?: boolean } = {}): string[] {
+    // (07/12, Thạnh — gói chi tiết) Đơn có bản chụp gói chi tiết: Điều 1 trỏ sang Phụ lục thay vì ghi cứng
+    // "bao gồm tưới, bón phân, phòng trừ sâu bệnh" (mâu thuẫn với mục "không gồm" của gói). Đơn cũ giữ nguyên.
+    const scopeClause = options.withCarePlan
+      ? 'Điều 1 – Phạm vi dịch vụ: ' +
+        'Bên B (Nhà vườn) cam kết chăm sóc cây theo lộ trình, phạm vi (gồm / không gồm), điều kiện nhận cây ' +
+        'và môi trường cam kết tại Phụ lục – Lộ trình chăm sóc của hợp đồng này. ' +
+        'Lộ trình là dự kiến: Bên B được dời mỗi việc ±1 ngày theo thời tiết hoặc tình trạng cây; ' +
+        'lệch nhiều hơn phải ghi trong báo cáo kỳ kế tiếp.'
+      : 'Điều 1 – Phạm vi dịch vụ: ' +
+        'Bên B (Nhà vườn) cam kết thực hiện dịch vụ chăm sóc cây xanh theo đúng gói dịch vụ đã chọn, ' +
+        'bao gồm tưới nước, bón phân, phòng trừ sâu bệnh và các hoạt động chăm sóc chuyên biệt phù hợp với từng loài cây.';
     return [
-      'Điều 1 – Phạm vi dịch vụ: '
-        + 'Bên B (Nhà vườn) cam kết thực hiện dịch vụ chăm sóc cây xanh theo đúng gói dịch vụ đã chọn, '
-        + 'bao gồm tưới nước, bón phân, phòng trừ sâu bệnh và các hoạt động chăm sóc chuyên biệt phù hợp với từng loài cây.',
+      scopeClause,
 
       'Điều 2 – Xác nhận tiếp nhận cây tại địa điểm bàn giao: '
         + 'Bên B (Nhà vườn) xác nhận cây do Bên A (Khách hàng) giao nhận tại địa chỉ đã hẹn đúng với thực tế hình ảnh chụp ban đầu '
@@ -273,6 +290,8 @@ export class ContractTemplateService {
         grandTotal,
       },
       clauses,
+      carePlan:
+        (agreement.termsSnapshot.carePlan as PackageCarePlan | null) ?? null,
       compensationPolicy: this.generateCompensationPolicy(),
       signatures: contractSignatures,
       contractHtml: '', // placeholder — gán bên dưới
@@ -313,6 +332,10 @@ export class ContractTemplateService {
     const clauseItems = data.clauses
       .map((c) => `<li style="margin-bottom:8px;line-height:1.6;">${esc(c)}</li>`)
       .join('');
+
+    const carePlanHtml = data.carePlan
+      ? renderCarePlanAppendix(data.carePlan)
+      : '';
 
     const sigCustomer = data.signatures.find(s => s.role === 'CUSTOMER');
     const sigProvider = data.signatures.find(s => s.role === 'PROVIDER');
@@ -459,6 +482,7 @@ export class ContractTemplateService {
     </div>
   </div>
 
+${carePlanHtml}
   <!-- FOOTER -->
   <div style="text-align:center;border-top:1px solid #ddd;padding-top:16px;margin-top:32px;">
     <p style="margin:0;font-size:12px;color:#999;">Hợp đồng điện tử được tạo và quản lý bởi nền tảng <strong>LanCare Hub</strong></p>
@@ -481,6 +505,61 @@ const TABLE = 'width:100%;border-collapse:collapse;margin-bottom:20px;';
 const TH = 'border:1px solid #ddd;padding:8px 12px;background:#f9f9f9;text-align:left;font-size:13px;';
 const TH_HEAD = 'padding:10px 12px;text-align:left;font-size:13px;';
 const TD = 'border:1px solid #ddd;padding:8px 12px;font-size:13px;';
+
+/**
+ * (07/12, Thạnh — gói chi tiết) Phụ lục – Lộ trình chăm sóc: đặt sau mục chữ ký, không đánh số lại I–VII
+ * để hợp đồng cũ không đổi. Mọi chữ do vườn nhập đều qua esc().
+ */
+function renderCarePlanAppendix(plan: PackageCarePlan): string {
+  const list = (items: string[] | null) =>
+    items && items.length > 0
+      ? `<ul style="margin:0 0 12px;padding-left:20px;">${items
+          .map((i) => `<li style="margin-bottom:4px;">${esc(i)}</li>`)
+          .join('')}</ul>`
+      : '<p style="margin:0 0 12px;font-size:13px;color:#777;"><em>Không có</em></p>';
+  const taskRows = plan.careSchedule
+    .map(
+      (t) => `
+        <tr>
+          <td style="${TD}">${esc(CARE_TASK_CATEGORY_LABELS[t.category] ?? t.category)}</td>
+          <td style="${TD}">${t.everyDays === null ? `1 lần – ngày ${t.startDay}` : `Mỗi ${t.everyDays} ngày, từ ngày ${t.startDay}`}</td>
+          <td style="${TD}">${esc(t.detail)}</td>
+        </tr>`,
+    )
+    .join('');
+  const env = plan.careEnvironment;
+  const metrics = plan.committedMetrics.map(
+    (m) => COMMITTED_METRIC_LABELS[m] ?? m,
+  );
+  const species = (plan.suitableSpecies ?? []).map((s) => s.name);
+  const H3 = 'margin:16px 0 6px;font-size:14px;color:#2c3e50;';
+  return `
+  <!-- PHỤ LỤC – LỘ TRÌNH CHĂM SÓC -->
+  <h2 style="${H2}">PHỤ LỤC – LỘ TRÌNH CHĂM SÓC</h2>
+  <p style="${P}font-style:italic;color:#555;">${esc(CARE_CALENDAR_NOTE)}</p>
+  <h3 style="${H3}">1. Lộ trình (ngày 1 = ngày nhận cây)</h3>
+  <table style="${TABLE}">
+    <tr style="background:#f9f9f9;"><th style="${TH_HEAD}">Việc</th><th style="${TH_HEAD}">Lặp lại</th><th style="${TH_HEAD}">Chi tiết</th></tr>
+    ${taskRows}
+  </table>
+  <h3 style="${H3}">2. Gói gồm</h3>
+  ${list(plan.inclusions)}
+  <h3 style="${H3}">3. Không gồm</h3>
+  ${list(plan.exclusions)}
+  <h3 style="${H3}">4. Điều kiện nhận cây</h3>
+  ${list(plan.acceptanceConditions)}
+  <h3 style="${H3}">5. Môi trường cam kết</h3>
+  <table style="${TABLE}">
+    <tr><td style="${TH}">Nhiệt độ</td><td style="${TD}">${env.tempMinC} – ${env.tempMaxC} °C</td></tr>
+    <tr><td style="${TH}">Độ ẩm</td><td style="${TD}">${env.humidityMinPct} – ${env.humidityMaxPct} %</td></tr>
+    <tr><td style="${TH}">Ánh sáng</td><td style="${TD}">${env.lightMinLux} – ${env.lightMaxLux} lux</td></tr>
+  </table>
+  <h3 style="${H3}">6. Chỉ số sinh trưởng đo trong mỗi báo cáo kỳ</h3>
+  ${list(metrics)}
+  <h3 style="${H3}">7. Loại lan phù hợp (tham khảo)</h3>
+  ${list(species)}
+`;
+}
 
 /** Escape HTML entities. */
 function esc(s: string): string {
