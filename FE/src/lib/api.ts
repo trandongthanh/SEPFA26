@@ -179,6 +179,11 @@ const FE_ERROR_CODE_MAP: Record<string, string> = {
   SERVICE_ORDER_NOT_FOUND: 'Không tìm thấy thông tin đơn hàng.',
   ORDER_NOT_IN_CARE: 'Chỉ có thể gửi báo cáo cho đơn hàng đang trong giai đoạn chăm sóc.',
   CARE_NOT_DUE: 'Gói chăm sóc chưa đến hạn trả cây.',
+  // Báo cáo kỳ theo cửa sổ (PR #108)
+  FINAL_REPORT_REQUIRED: 'Cần nộp báo cáo kỳ cuối trước khi trả cây.',
+  REPORT_WINDOW_NOT_OPEN: 'Hôm nay không nằm trong cửa sổ nộp báo cáo của kỳ nào.',
+  PERIOD_ALREADY_SUBMITTED: 'Kỳ này đã nộp báo cáo rồi.',
+  REPORT_METRIC_REQUIRED: 'Mỗi cây phải có đủ các chỉ số gói đã cam kết đo.',
   // Add-on chặn bắt đầu trả cây / vườn trả lại add-on
   ADDON_OPEN: 'Còn dịch vụ thêm khách đã thanh toán. Hãy báo hoàn tất hoặc trả lại tiền dịch vụ đó trước khi trả cây.',
   ADDON_AWAITING_PAYMENT: 'Còn dịch vụ thêm khách đã đồng ý và đang trong 24 giờ thanh toán. Chờ khách thanh toán hoặc hết hạn rồi mới trả cây.',

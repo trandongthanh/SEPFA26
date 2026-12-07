@@ -1,3 +1,4 @@
+import type { EnvironmentCheck } from '../types/carePlan';
 import { apiClient } from '../config/api';
 
 export type SubstrateMoisture = 'LOW' | 'MEDIUM' | 'HIGH';
@@ -37,6 +38,8 @@ export interface CareReportPlantItem {
 }
 
 export interface CareReportItem {
+  // So số đo với khoảng môi trường gói cam kết (PR #108); đơn không có bản chụp gói = null.
+  environmentCheck?: EnvironmentCheck | null;
   id: string;
   serviceOrderId: string;
   periodIndex: number;

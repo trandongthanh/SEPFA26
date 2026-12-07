@@ -53,6 +53,7 @@ import ReturnSchedulePanel, {
 } from '../../components/ReturnSchedulePanel';
 import EarlyReturnInfo from '../../components/EarlyReturnInfo';
 import ContractDocument from '../../components/ContractDocument';
+import OrderCarePlan from '../../components/OrderCarePlan';
 import AbandonedOrderInfo from '../../components/AbandonedOrderInfo';
 import { getApiErrorCode } from '@/lib/api';
 
@@ -1291,18 +1292,30 @@ export default function ProviderOrderDetailPage() {
                   <span className="font-bold text-[#1E1B2E]">
                     Báo cáo định kỳ ({order.reportFrequencySnapshot || order.servicePackage?.reportFrequencyDays || '--'} ngày/lần):
                   </span>
+                  {/* Mẫu số = totalPeriods: BE đã bỏ các kỳ huỷ do khách lấy sớm */}
                   <span className="font-semibold text-[#6027D2]">
-                    {order.careReportSchedule ? `${order.careReportSchedule.submittedCount || 0} / ${order.careReportSchedule.expectedCount || '--'} kỳ đã nộp` : 'Theo dõi qua app'}
+                    {order.careReportSchedule ? `Đã nộp ${order.careReportSchedule.submittedCount} / ${order.careReportSchedule.totalPeriods} kỳ` : 'Theo dõi qua app'}
                   </span>
+                  {(order.careReportSchedule?.missedCount ?? 0) > 0 && (
+                    <span className="px-2 py-0.5 rounded-full bg-rose-50 border border-rose-200 text-rose-700 font-semibold whitespace-nowrap">
+                      Bỏ lỡ {order.careReportSchedule.missedCount} kỳ
+                    </span>
+                  )}
                 </div>
-                {order.careReportSchedule?.nextDueAt && (
+                {order.careReportSchedule?.finalReportRequired ? (
+                  <p className="text-[11.5px] text-rose-600 font-semibold">Đã hết hạn chăm: nộp báo cáo kỳ cuối trước khi trả cây.</p>
+                ) : order.careReportSchedule?.nextReportDueAt ? (
                   <p className="text-[11.5px] text-[#6E6A8A]">
-                    Hạn nộp kỳ tiếp theo: <strong className={order.careReportSchedule.isNextOverdue ? 'text-red-600 font-bold' : 'text-[#1E1B2E]'}>
-                      {new Date(order.careReportSchedule.nextDueAt).toLocaleDateString('vi-VN')}
+                    Hạn nộp kỳ tiếp theo:{' '}
+                    <strong className="text-[#1E1B2E]">
+                      {/* Đơn có gói chi tiết: BE trả mốc 00:00 hôm sau ngày cuối cửa sổ → lùi 1 phút cho ra đúng ngày cuối */}
+                      {(order.packageSnapshot
+                        ? dayjs(order.careReportSchedule.nextReportDueAt).subtract(1, 'minute')
+                        : dayjs(order.careReportSchedule.nextReportDueAt)
+                      ).format('HH:mm DD/MM/YYYY')}
                     </strong>
-                    {order.careReportSchedule.isNextOverdue && ' (Đã đến hạn nộp)'}
                   </p>
-                )}
+                ) : null}
               </div>
 
               {order.status === 'IN_CARE' && (
@@ -1316,6 +1329,11 @@ export default function ProviderOrderDetailPage() {
                 </Button>
               )}
             </div>
+
+            {/* Lịch chăm của đơn (GET /orders/:id/care-calendar) — chỉ khi đơn đã nhận cây */}
+            {['IN_CARE', 'RETURN_IN_PROGRESS', 'RETURN_AWAITING_CONFIRM', 'COMPLETED', 'DISPUTED'].includes(order.status) && (
+              <OrderCarePlan orderId={order.id} refreshKey={order.updatedAt} />
+            )}
           </div>
 
           {/* 3. Financial Breakdown Card */}
