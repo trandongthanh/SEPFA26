@@ -11,9 +11,11 @@ import { normalizePhone, sha256Hex } from '../common/identity';
 import { CryptoService } from '../crypto/crypto.service';
 import type { PasswordService } from '../crypto/password.service';
 import type { NotificationsService } from '../notifications/notifications.service';
+import type { OrchidSpecies } from '../orchid-species/entities/orchid-species.entity';
 import { ProviderProfile } from './entities/provider-profile.entity';
 import type { ServicePackage } from './entities/service-package.entity';
 import { ProvidersService } from './providers.service';
+import type { UpsertPackageDto } from './dto/upsert-package.dto';
 import type { UpsertProfileDto } from './dto/upsert-profile.dto';
 import type { VerifyPackageDto } from './dto/verify-package.dto';
 
@@ -51,6 +53,7 @@ describe('ProvidersService — thông tin định danh hợp lệ (không lưu C
   let profileRepo: { findOne: jest.Mock; find: jest.Mock; save: jest.Mock };
   let accountRepo: { save: jest.Mock };
   let packageRepo: { create: jest.Mock; save: jest.Mock };
+  let speciesRepo: { find: jest.Mock };
   let dataSource: { transaction: jest.Mock };
 
   const makeProfile = (patch: Partial<ProviderProfile> = {}) =>
@@ -147,6 +150,16 @@ describe('ProvidersService — thông tin định danh hợp lệ (không lưu C
       ),
     };
 
+    // Danh mục lan giả: 2 mã đang dùng.
+    speciesRepo = {
+      find: jest.fn(() =>
+        Promise.resolve([
+          { code: 'phalaenopsis-hybrid', vietnameseName: 'Hồ điệp' },
+          { code: 'dendrobium-anosmum', vietnameseName: 'Phi điệp tím' },
+        ]),
+      ),
+    };
+
     service = new ProvidersService(
       profileRepo as unknown as Repository<ProviderProfile>,
       packageRepo as unknown as Repository<ServicePackage>,
@@ -154,6 +167,7 @@ describe('ProvidersService — thông tin định danh hợp lệ (không lưu C
       crypto,
       {} as PasswordService,
       dataSource as unknown as DataSource,
+      speciesRepo as unknown as Repository<OrchidSpecies>,
     );
   });
 
@@ -414,7 +428,7 @@ describe('ProvidersService — thông tin định danh hợp lệ (không lưu C
   // B01: trước đây vườn chưa có hồ sơ → code lấy hồ sơ APPROVED mới nhất của VƯỜN KHÁC để gắn gói.
   describe('POST /providers/me/packages — gói chỉ gắn hồ sơ của chính người gọi', () => {
     const VUON_A_PROFILE_ID = '44444444-4444-4444-8444-444444444444';
-    const packageDto = {
+    const packageDto: UpsertPackageDto = {
       name: 'Gói chăm Hồ Điệp 30 ngày',
       description: 'Tưới, bón, báo cáo 7 ngày/lần',
       durationDays: 30,
@@ -423,6 +437,30 @@ describe('ProvidersService — thông tin định danh hợp lệ (không lưu C
       basePrice: 200000,
       minDeclaredValue: 100000,
       maxDeclaredValue: 5000000,
+      careSchedule: [
+        {
+          category: 'WATERING',
+          everyDays: 2,
+          startDay: 1,
+          detail: 'Tưới đẫm giá thể buổi sáng',
+        },
+        {
+          category: 'REPOTTING',
+          everyDays: null,
+          startDay: 1,
+          detail: 'Thay vỏ thông mới',
+        },
+      ],
+      inclusions: ['Tưới, bón phân theo lộ trình'],
+      acceptanceConditions: ['Cây không thối nhũn'],
+      careEnvironment: {
+        tempMinC: 22,
+        tempMaxC: 32,
+        humidityMinPct: 65,
+        humidityMaxPct: 80,
+        lightMinLux: 10000,
+        lightMaxLux: 20000,
+      },
     };
 
     const dbWith = (callerProfile: ProviderProfile | null) => {
@@ -487,6 +525,74 @@ describe('ProvidersService — thông tin định danh hợp lệ (không lưu C
       );
       expect(packageRepo.save).not.toHaveBeenCalled();
     });
+
+    it('gói chi tiết: lưu lộ trình (1 lần = null), gồm, điều kiện, môi trường; không gồm/chỉ số/loại lan bỏ trống', async () => {
+      dbWith(makeProfile({ verificationStatus: 'APPROVED' }));
+      const pkg = await service.createPackage(ACCOUNT_ID, packageDto);
+      expect(pkg.careSchedule).toEqual(packageDto.careSchedule);
+      expect(pkg.careSchedule![1].everyDays).toBeNull();
+      expect(pkg.inclusions).toEqual(['Tưới, bón phân theo lộ trình']);
+      expect(pkg.acceptanceConditions).toEqual(['Cây không thối nhũn']);
+      expect(pkg.careEnvironment).toEqual(packageDto.careEnvironment);
+      expect(pkg.exclusions).toBeNull();
+      expect(pkg.committedMetrics).toEqual([]);
+      expect(pkg.suitableSpecies).toBeNull();
+      expect(speciesRepo.find).not.toHaveBeenCalled();
+    });
+
+    it('loại lan: mã danh mục lấy tên từ danh mục, tên tự nhập lưu code null', async () => {
+      dbWith(makeProfile({ verificationStatus: 'APPROVED' }));
+      const pkg = await service.createPackage(ACCOUNT_ID, {
+        ...packageDto,
+        suitableSpeciesCodes: ['dendrobium-anosmum', 'phalaenopsis-hybrid'],
+        customSpeciesNames: ['Lan kiếm đột biến'],
+      });
+      expect(pkg.suitableSpecies).toEqual([
+        { code: 'dendrobium-anosmum', name: 'Phi điệp tím' },
+        { code: 'phalaenopsis-hybrid', name: 'Hồ điệp' },
+        { code: null, name: 'Lan kiếm đột biến' },
+      ]);
+    });
+
+    it('mã loại lan không có trong danh mục (hoặc đã tắt) → 400 ORCHID_SPECIES_NOT_FOUND', async () => {
+      dbWith(makeProfile({ verificationStatus: 'APPROVED' }));
+      await expect(
+        service.createPackage(ACCOUNT_ID, {
+          ...packageDto,
+          suitableSpeciesCodes: ['phalaenopsis-hybrid', 'khong-co'],
+        }),
+      ).rejects.toThrow(new BadRequestException('ORCHID_SPECIES_NOT_FOUND'));
+      expect(packageRepo.save).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      [
+        'ngày bắt đầu 31 với gói 30 ngày',
+        { careSchedule: [{ ...packageDto.careSchedule[0], startDay: 31 }] },
+        'CARE_TASK_DAY_OUT_OF_RANGE',
+      ],
+      [
+        'lặp mỗi 31 ngày với gói 30 ngày',
+        { careSchedule: [{ ...packageDto.careSchedule[0], everyDays: 31 }] },
+        'CARE_TASK_INTERVAL_OUT_OF_RANGE',
+      ],
+      [
+        'nhiệt min = max',
+        {
+          careEnvironment: {
+            ...packageDto.careEnvironment,
+            tempMinC: 32,
+          },
+        },
+        'CARE_ENVIRONMENT_RANGE_INVALID',
+      ],
+    ])('%s → 400 đúng mã lỗi, không lưu', async (_name, patch, code) => {
+      dbWith(makeProfile({ verificationStatus: 'APPROVED' }));
+      await expect(
+        service.createPackage(ACCOUNT_ID, { ...packageDto, ...patch }),
+      ).rejects.toThrow(new BadRequestException(code));
+      expect(packageRepo.save).not.toHaveBeenCalled();
+    });
   });
 
   // BR-37: admin duyệt → gói mở bán; từ chối → bắt buộc lý do. Quyết định phải tường minh.
@@ -523,6 +629,7 @@ describe('ProvidersService — thông tin định danh hợp lệ (không lưu C
         crypto,
         {} as PasswordService,
         dataSource as unknown as DataSource,
+        speciesRepo as unknown as Repository<OrchidSpecies>,
         notifications as unknown as NotificationsService,
       );
     });

@@ -1,19 +1,48 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { Transform, Type, type TransformFnParams } from 'class-transformer';
 import {
+  ArrayMaxSize,
+  ArrayMinSize,
+  ArrayUnique,
+  IsArray,
   IsBoolean,
+  IsDefined,
+  IsIn,
   IsInt,
+  IsObject,
   IsOptional,
   IsString,
   Max,
   Min,
   MaxLength,
   MinLength,
+  ValidateNested,
 } from 'class-validator';
+import {
+  CARE_LIST_ITEM_MAX,
+  CARE_LIST_MAX_ITEMS,
+  CARE_SCHEDULE_MAX_TASKS,
+  COMMITTED_METRICS,
+  CUSTOM_SPECIES_MAX,
+  CUSTOM_SPECIES_NAME_MAX,
+  SUITABLE_SPECIES_CODES_MAX,
+  type CommittedMetric,
+} from '../care-plan';
+import { CareEnvironmentDto } from './care-environment.dto';
+import { CareTaskDto } from './care-task.dto';
 
 // Giá/phí đơn vị đồng, số nguyên không âm — dùng chung cho basePrice/declaredValue.
 // C11: trần 1_000_000_000_000 (1 nghìn tỷ đồng) — chặn tràn bigint gây lỗi 500.
 const MONEY_MAX = Number.MAX_SAFE_INTEGER;
 const BASE_PRICE_MIN = 10_000;
+
+// Bỏ khoảng trắng 2 đầu từng dòng chữ trong mảng (gồm / không gồm / điều kiện / tên lan tự nhập).
+const toTrimmedList = ({ value }: TransformFnParams): unknown =>
+  Array.isArray(value)
+    ? (value as unknown[]).map((item) =>
+        typeof item === 'string' ? item.trim() : item,
+      )
+    : value;
 
 export class UpsertPackageDto {
   @ApiProperty({
@@ -71,4 +100,154 @@ export class UpsertPackageDto {
   @IsOptional()
   @IsBoolean()
   isActive?: boolean;
+
+  // ── Gói chi tiết (mentor 07/12). Gói tạo mới / sửa đều PHẢI khai lộ trình, gồm, điều kiện nhận, môi trường.
+
+  @ApiProperty({
+    type: [CareTaskDto],
+    minItems: 1,
+    maxItems: CARE_SCHEDULE_MAX_TASKS,
+    description: 'Lộ trình chăm dạng lịch lặp (1–15 việc)',
+    example: [
+      {
+        category: 'WATERING',
+        everyDays: 2,
+        startDay: 1,
+        detail: 'Sáng sớm, tưới đẫm giá thể, không để đọng nước ở nách lá',
+      },
+      {
+        category: 'FERTILIZING',
+        everyDays: 7,
+        startDay: 3,
+        detail: 'NPK 20-20-20, 1 g pha 1 lít nước, phun lá',
+      },
+      {
+        category: 'SPRAYING',
+        everyDays: 14,
+        startDay: 7,
+        detail: 'Phun thuốc nấm phòng thối nhũn',
+      },
+      {
+        category: 'REPOTTING',
+        everyDays: null,
+        startDay: 1,
+        detail: 'Thay vỏ thông mới nếu giá thể cũ mục',
+      },
+    ],
+  })
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(CARE_SCHEDULE_MAX_TASKS)
+  @ValidateNested({ each: true })
+  @Type(() => CareTaskDto)
+  careSchedule!: CareTaskDto[];
+
+  @ApiProperty({
+    type: [String],
+    minItems: 1,
+    maxItems: CARE_LIST_MAX_ITEMS,
+    example: [
+      'Tưới, bón phân, phun thuốc theo lộ trình',
+      'Báo cáo ảnh và chỉ số theo kỳ',
+    ],
+    description: 'Gói gồm (1–10 dòng, mỗi dòng ≤150 ký tự)',
+  })
+  @Transform(toTrimmedList)
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(CARE_LIST_MAX_ITEMS)
+  @IsString({ each: true })
+  @MinLength(1, { each: true })
+  @MaxLength(CARE_LIST_ITEM_MAX, { each: true })
+  inclusions!: string[];
+
+  @ApiPropertyOptional({
+    type: [String],
+    maxItems: CARE_LIST_MAX_ITEMS,
+    example: ['Chữa bệnh nặng phát sinh (thuộc dịch vụ thêm)'],
+    description: 'Không gồm (tuỳ chọn, ≤10 dòng, mỗi dòng ≤150 ký tự)',
+  })
+  @IsOptional()
+  @Transform(toTrimmedList)
+  @IsArray()
+  @ArrayMaxSize(CARE_LIST_MAX_ITEMS)
+  @IsString({ each: true })
+  @MinLength(1, { each: true })
+  @MaxLength(CARE_LIST_ITEM_MAX, { each: true })
+  exclusions?: string[];
+
+  @ApiProperty({
+    type: [String],
+    minItems: 1,
+    maxItems: CARE_LIST_MAX_ITEMS,
+    example: [
+      'Cây không thối nhũn, không có rệp sáp lan khắp cây',
+      'Chậu có lỗ thoát nước',
+    ],
+    description: 'Điều kiện nhận cây (1–10 dòng, mỗi dòng ≤150 ký tự)',
+  })
+  @Transform(toTrimmedList)
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(CARE_LIST_MAX_ITEMS)
+  @IsString({ each: true })
+  @MinLength(1, { each: true })
+  @MaxLength(CARE_LIST_ITEM_MAX, { each: true })
+  acceptanceConditions!: string[];
+
+  @ApiProperty({
+    type: CareEnvironmentDto,
+    description: 'Khoảng môi trường cam kết; báo cáo đo ngoài khoảng sẽ gắn cờ',
+  })
+  // ValidateNested bỏ qua giá trị undefined → phải chặn thiếu trường riêng (không thì service đọc undefined → 500).
+  @IsDefined()
+  @IsObject()
+  @ValidateNested()
+  @Type(() => CareEnvironmentDto)
+  careEnvironment!: CareEnvironmentDto;
+
+  @ApiPropertyOptional({
+    enum: COMMITTED_METRICS,
+    isArray: true,
+    example: ['newRootLengthCm', 'newShootCount'],
+    description:
+      'Số đo sinh trưởng cam kết đo mỗi báo cáo kỳ (0–7 mục, không trùng)',
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayUnique()
+  @IsIn(COMMITTED_METRICS, { each: true })
+  committedMetrics?: CommittedMetric[];
+
+  @ApiPropertyOptional({
+    type: [String],
+    maxItems: SUITABLE_SPECIES_CODES_MAX,
+    example: ['phalaenopsis-hybrid', 'dendrobium-anosmum'],
+    description:
+      'Mã loại lan phù hợp lấy từ GET /orchid-species (trường code). Chỉ tham khảo, không chặn khách đặt',
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayUnique()
+  @ArrayMaxSize(SUITABLE_SPECIES_CODES_MAX)
+  @IsString({ each: true })
+  @MaxLength(64, { each: true })
+  suitableSpeciesCodes?: string[];
+
+  @ApiPropertyOptional({
+    type: [String],
+    maxItems: CUSTOM_SPECIES_MAX,
+    example: ['Lan kiếm đột biến'],
+    description:
+      'Loại lan danh mục chưa có, vườn tự nhập (≤10 tên, mỗi tên ≤100 ký tự)',
+  })
+  @IsOptional()
+  @Transform(toTrimmedList)
+  @IsArray()
+  @ArrayUnique()
+  @ArrayMaxSize(CUSTOM_SPECIES_MAX)
+  @IsString({ each: true })
+  @MinLength(2, { each: true })
+  @MaxLength(CUSTOM_SPECIES_NAME_MAX, { each: true })
+  customSpeciesNames?: string[];
 }
