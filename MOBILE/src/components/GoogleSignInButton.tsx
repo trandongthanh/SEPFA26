@@ -105,7 +105,7 @@ export const GoogleSignInButton: React.FC<GoogleSignInButtonProps> = ({
             'Tài khoản chưa đăng ký',
             `Email ${regErr.email || ''} chưa có trong hệ thống LanCare Hub. Bạn có muốn tạo tài khoản Khách hàng mới không?`,
             [
-              { text: 'Hủy', style: 'cancel' },
+              { text: 'Huỷ', style: 'cancel' },
               {
                 text: 'Đăng ký ngay',
                 onPress: async () => {

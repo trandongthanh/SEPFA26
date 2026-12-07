@@ -59,7 +59,7 @@ const STATUS_MAP: Record<string, { label: string; color: string; bg: string }> =
   COMPLETED: { label: 'Hoàn thành', color: '#2F855A', bg: '#C6F6D5' },
   REJECTED: { label: 'Từ chối', color: '#E53E3E', bg: '#FED7D7' },
   EXPIRED: { label: 'Quá hạn', color: '#718096', bg: '#EDF2F7' },
-  CANCELLED: { label: 'Đã hủy', color: '#A0AEC0', bg: '#E2E8F0' },
+  CANCELLED: { label: 'Đã huỷ', color: '#A0AEC0', bg: '#E2E8F0' },
   DISPUTED: { label: 'Tranh chấp', color: '#C53030', bg: '#FED7D7' },
 };
 
