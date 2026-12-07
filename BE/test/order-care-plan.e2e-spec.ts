@@ -208,7 +208,7 @@ describe('Gói chi tiết trong đơn (e2e)', () => {
     expect(oldDoc.body.contractHtml).not.toContain('PHỤ LỤC');
   });
 
-  it('lịch của đơn: nhận cây 15 ngày trước, nộp kỳ 1 → ngày 7 SUBMITTED, ngày 14 OVERDUE, hôm nay = ngày 16; người ngoài 404', async () => {
+  it('lịch của đơn: nhận cây 15 ngày trước, nộp kỳ 1 ngày 7 → ngày 7 SUBMITTED, ngày 14 MISSED (đơn có bản chụp), hôm nay = ngày 16; người ngoài 404', async () => {
     const customer = await seed.customer();
     const provider = await seed.provider();
     const order = await seed.draftOrder(customer, provider);
@@ -248,8 +248,8 @@ describe('Gói chi tiết trong đơn (e2e)', () => {
     await seed.paySecurityDeposit(id);
     await sql(
       `UPDATE service_orders
-          SET care_started_at = care_started_at - interval '15 days',
-              care_due_at = care_due_at - interval '15 days'
+          SET care_started_at = care_started_at - interval '6 days',
+              care_due_at = care_due_at - interval '6 days'
         WHERE id = $1`,
       [id],
     );
@@ -284,6 +284,15 @@ describe('Gói chi tiết trong đơn (e2e)', () => {
       })
       .expect(201);
 
+    // Nộp kỳ 1 trong cửa sổ (ngày 7) rồi tua tiếp tới ngày 16.
+    await sql(
+      `UPDATE service_orders
+          SET care_started_at = care_started_at - interval '9 days',
+              care_due_at = care_due_at - interval '9 days'
+        WHERE id = $1`,
+      [id],
+    );
+
     const res = await request(http)
       .get(`${API}/orders/${id}/care-calendar`)
       .set(provider.auth)
@@ -316,7 +325,7 @@ describe('Gói chi tiết trong đơn (e2e)', () => {
       status: 'SUBMITTED',
     });
     expect(byDay.get(7)!.report!.reportId).toEqual(expect.any(String));
-    expect(byDay.get(14)!.report!.status).toBe('OVERDUE');
+    expect(byDay.get(14)!.report!.status).toBe('MISSED');
     expect(byDay.get(21)!.report!.status).toBe('UPCOMING');
 
     const stranger = await seed.customer();

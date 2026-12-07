@@ -1,4 +1,7 @@
-import { computeCareReportSchedule } from './care-report-schedule';
+import {
+  computeCareReportSchedule,
+  computeWindowReportSchedule,
+} from './care-report-schedule';
 
 const DAY = 24 * 60 * 60 * 1000;
 const start = new Date('2026-11-01T00:00:00Z');
@@ -120,5 +123,53 @@ describe('computeCareReportSchedule', () => {
     expect(s.expectedCount).toBe(1);
     expect(s.isReportOverdue).toBe(false);
     expect(s.nextReportDueAt).toBeNull();
+  });
+});
+
+describe('computeWindowReportSchedule (đơn có bản chụp gói)', () => {
+  const vn = (iso: string) => new Date(`${iso}+07:00`);
+  const base = {
+    status: 'IN_CARE',
+    careStartedAt: vn('2026-12-01T14:00:00'),
+    serviceEndAt: null,
+    durationDays: 30,
+    reportFrequencyDays: 7,
+  };
+
+  it('hôm nay 16/12, đã nộp kỳ 1 → bỏ lỡ 1 (kỳ 2), hạn kế tiếp = hết 22/12 (kỳ 3), không "quá hạn"', () => {
+    expect(
+      computeWindowReportSchedule({
+        ...base,
+        submittedPeriods: [1],
+        now: vn('2026-12-16T09:00:00'),
+      }),
+    ).toEqual({
+      nextReportDueAt: vn('2026-12-23T00:00:00'),
+      isReportOverdue: false,
+      submittedCount: 1,
+      expectedCount: 2,
+      totalPeriods: 5,
+      missedCount: 1,
+    });
+  });
+
+  it('đang trong cửa sổ kỳ 2 (14/12) chưa nộp → hạn = hết 15/12, chưa bỏ lỡ', () => {
+    const schedule = computeWindowReportSchedule({
+      ...base,
+      submittedPeriods: [1],
+      now: vn('2026-12-14T09:00:00'),
+    })!;
+    expect(schedule.nextReportDueAt).toEqual(vn('2026-12-16T00:00:00'));
+    expect(schedule.missedCount).toBe(0);
+  });
+
+  it('chưa nhận cây → null', () => {
+    expect(
+      computeWindowReportSchedule({
+        ...base,
+        careStartedAt: null,
+        submittedPeriods: [],
+      }),
+    ).toBeNull();
   });
 });

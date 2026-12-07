@@ -3,6 +3,15 @@ import { ConfigService } from '@nestjs/config';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, type EntityManager, Repository } from 'typeorm';
+import { CareReportMiss } from '../care-reports/entities/care-report-miss.entity';
+import {
+  addDaysToKey,
+  careDayOf,
+  reportWindows,
+  vnDateKey,
+  vnDayStart,
+  type ReportWindow,
+} from '../care-reports/report-windows';
 import { NotificationsService } from '../notifications/notifications.service';
 import { SecurityDeposit } from '../payments/entities/security-deposit.entity';
 import { disburseHoldMs, settleOrder } from '../payments/settle-order';
@@ -106,6 +115,7 @@ export class OrderDeadlinesService {
     remindedReturns: number;
     lateReturns: number;
     abandonReviews: number;
+    missedReports: number;
   } | null> {
     if (this.running) {
       return null;
@@ -146,6 +156,9 @@ export class OrderDeadlinesService {
         ),
         abandonReviews: await this.runStep('flagAbandonReviews', () =>
           this.flagAbandonReviews(now),
+        ),
+        missedReports: await this.runStep('recordMissedReports', () =>
+          this.recordMissedReports(now),
         ),
       };
     } finally {
@@ -791,6 +804,132 @@ export class OrderDeadlinesService {
     });
   }
 
+  /**
+   * (Mốc 3) Kỳ báo cáo bỏ lỡ — chỉ đơn IN_CARE có bản chụp gói: cửa sổ nộp ±1 ngày (giờ VN) đã đóng
+   * (hôm nay > ngày đóng) mà chưa có báo cáo kỳ đó và chưa ghi → thêm care_report_misses, vườn
+   * missed_report_count + 1 mỗi kỳ, báo khách + vườn. Vd nhận cây 01/12, 7 ngày/lần: 00:00 16/12 chưa có
+   * kỳ 2 (cửa sổ 13–15/12) → ghi bỏ lỡ kỳ 2. Trả số đơn có ghi mới.
+   */
+  async recordMissedReports(now: Date = new Date()): Promise<number> {
+    const candidates = await this.orderRepo
+      .createQueryBuilder('o')
+      .select([
+        'o.id',
+        'o.careStartedAt',
+        'o.serviceEndAt',
+        'o.durationDaysSnapshot',
+        'o.reportFrequencySnapshot',
+      ])
+      .where('o.status = :status', { status: 'IN_CARE' })
+      .andWhere('o.packageSnapshot IS NOT NULL')
+      .andWhere('o.careStartedAt IS NOT NULL')
+      .getMany();
+    if (candidates.length === 0) {
+      return 0;
+    }
+    // Lọc trước ngoài transaction (chỉ là danh sách ứng viên): đơn còn kỳ đóng mà chưa có báo cáo / chưa ghi.
+    const ids = candidates.map((order) => order.id);
+    const handled = await this.handledPeriods(this.dataSource.manager, ids);
+    const due = candidates
+      .filter(
+        (order) =>
+          closedUnhandledWindows(order, now, handled.get(order.id)).length > 0,
+      )
+      .slice(0, SWEEP_BATCH_SIZE);
+
+    return this.processEach(
+      'Ghi kỳ báo cáo bỏ lỡ',
+      due.map((order) => ({ id: order.id, orderId: order.id })),
+      async (manager, { orderId }) => {
+        const order = await this.orderState.lock(manager, orderId);
+        if (
+          !order ||
+          order.status !== 'IN_CARE' ||
+          !order.packageSnapshot ||
+          !order.careStartedAt
+        ) {
+          return false;
+        }
+        const missed = closedUnhandledWindows(
+          order,
+          now,
+          (await this.handledPeriods(manager, [order.id])).get(order.id),
+        );
+        if (missed.length === 0) {
+          return false;
+        }
+        const careStartedAt = order.careStartedAt;
+        await manager.getRepository(CareReportMiss).insert(
+          missed.map((window) => ({
+            serviceOrderId: order.id,
+            periodIndex: window.periodIndex,
+            windowClosedAt: vnDayStart(careStartedAt, window.closeDay + 1),
+          })),
+        );
+        await manager.increment(
+          ProviderProfile,
+          { id: order.providerId },
+          'missedReportCount',
+          missed.length,
+        );
+        return async () => {
+          for (const window of missed) {
+            const reportDate = formatDayMonth(
+              addDaysToKey(vnDateKey(careStartedAt), window.reportDay - 1),
+            );
+            const metadata = {
+              event: 'REPORT_MISSED',
+              orderId: order.id,
+              orderCode: order.orderCode,
+              periodIndex: window.periodIndex,
+              reportDate,
+            };
+            await this.notifications?.notifyOrderPartiesSafe(order, {
+              customer: {
+                type: 'SYSTEM_ANNOUNCEMENT',
+                title: `Vườn bỏ lỡ báo cáo kỳ ${window.periodIndex} – đơn ${order.orderCode}`,
+                body: `Nhà vườn chưa gửi báo cáo chăm sóc kỳ ${window.periodIndex} (ngày ${reportDate}) của đơn ${order.orderCode} trong hạn. Kỳ này đã được ghi nhận bỏ lỡ.`,
+                refEntity: 'ORDER',
+                refId: order.id,
+                metadata,
+              },
+              provider: {
+                type: 'SYSTEM_ANNOUNCEMENT',
+                title: `Bỏ lỡ báo cáo kỳ ${window.periodIndex} – đơn ${order.orderCode}`,
+                body: `Đơn ${order.orderCode} đã quá hạn nộp báo cáo kỳ ${window.periodIndex} (ngày ${reportDate}). Kỳ này bị khoá và ghi một lần bỏ lỡ vào hồ sơ vườn.`,
+                refEntity: 'ORDER',
+                refId: order.id,
+                metadata,
+              },
+            });
+          }
+        };
+      },
+    );
+  }
+
+  // Kỳ đã có báo cáo hoặc đã ghi bỏ lỡ, theo đơn.
+  private async handledPeriods(
+    manager: EntityManager,
+    orderIds: string[],
+  ): Promise<Map<string, Set<number>>> {
+    const rows = await manager.query<
+      Array<{ service_order_id: string; period_index: number }>
+    >(
+      `SELECT service_order_id, period_index FROM care_reports WHERE service_order_id = ANY($1)
+       UNION
+       SELECT service_order_id, period_index FROM care_report_misses WHERE service_order_id = ANY($1)`,
+      [orderIds],
+    );
+    const map = new Map<string, Set<number>>();
+    for (const row of rows) {
+      const set = map.get(row.service_order_id) ?? new Set<number>();
+      set.add(row.period_index);
+      map.set(row.service_order_id, set);
+    }
+    return map;
+  }
+
   private async processEach(
     label: string,
     rows: { id: string; orderId: string }[],
@@ -826,4 +965,38 @@ export class OrderDeadlinesService {
     }
     return done;
   }
+}
+
+// Cửa sổ nộp đã đóng (hôm nay > ngày đóng, giờ VN) mà chưa có báo cáo / chưa ghi bỏ lỡ.
+function closedUnhandledWindows(
+  order: Pick<
+    ServiceOrder,
+    | 'careStartedAt'
+    | 'serviceEndAt'
+    | 'durationDaysSnapshot'
+    | 'reportFrequencySnapshot'
+  >,
+  now: Date,
+  handled: Set<number> | undefined,
+): ReportWindow[] {
+  if (!order.careStartedAt) {
+    return [];
+  }
+  const today = careDayOf(order.careStartedAt, now);
+  const serviceEndDay = order.serviceEndAt
+    ? careDayOf(order.careStartedAt, order.serviceEndAt)
+    : null;
+  return reportWindows(
+    order.durationDaysSnapshot,
+    order.reportFrequencySnapshot,
+    serviceEndDay,
+  ).filter(
+    (window) => today > window.closeDay && !handled?.has(window.periodIndex),
+  );
+}
+
+// "2026-12-14" → "14/12".
+function formatDayMonth(key: string): string {
+  const [, month, day] = key.split('-');
+  return `${day}/${month}`;
 }

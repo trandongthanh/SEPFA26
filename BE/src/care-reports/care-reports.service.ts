@@ -16,6 +16,7 @@ import {
   Repository,
 } from 'typeorm';
 import { likePattern, unaccentSql } from '../common/search';
+import type { CareEnvironment } from '../providers/care-plan';
 import { ProviderProfile } from '../providers/entities/provider-profile.entity';
 import { ServiceOrder } from '../orders/entities/service-order.entity';
 import { Plant } from '../orders/entities/plant.entity';
@@ -27,7 +28,15 @@ import { CreateCareReportDto } from './dto/create-care-report.dto';
 import { QueryCareReportDto } from './dto/query-care-report.dto';
 import { computeCarePeriod, countTotalPeriods } from './care-period';
 import {
+  careDayOf,
+  checkEnvironment,
+  reportWindows,
+  vnDayStart,
+  windowOfDay,
+} from './report-windows';
+import {
   checkCareActivity,
+  checkCommittedMetrics,
   checkPlantPhotos,
   checkReportPlants,
 } from './care-report.rules';
@@ -101,17 +110,59 @@ export class CareReportsService {
           reportFrequencyDays: order.reportFrequencySnapshot,
           serviceEndAt: order.serviceEndAt,
         };
-        const submitted = await manager
-          .getRepository(CareReport)
-          .count({ where: { serviceOrderId: order.id } });
-        const periodIndex = submitted + 1;
-        if (periodIndex > countTotalPeriods(window)) {
-          throw new ConflictException('ALL_PERIODS_SUBMITTED');
-        }
-        const period = computeCarePeriod(window, periodIndex)!;
         const now = new Date();
-        if (now.getTime() < period.start.getTime()) {
-          throw new ConflictException('REPORT_PERIOD_NOT_STARTED');
+        let periodIndex: number;
+        let period: { start: Date; end: Date };
+        if (order.packageSnapshot) {
+          // Đơn có bản chụp gói (mốc 3): kỳ = cửa sổ ±1 ngày (giờ VN) chứa hôm nay, không theo số đã nộp.
+          const careStartedAt = order.careStartedAt;
+          const serviceEndDay = order.serviceEndAt
+            ? careDayOf(careStartedAt, order.serviceEndAt)
+            : null;
+          const current = windowOfDay(
+            reportWindows(
+              order.durationDaysSnapshot,
+              order.reportFrequencySnapshot,
+              serviceEndDay,
+            ),
+            careDayOf(careStartedAt, now),
+          );
+          if (!current) {
+            throw new ConflictException('REPORT_WINDOW_NOT_OPEN');
+          }
+          const already = await manager.getRepository(CareReport).exists({
+            where: {
+              serviceOrderId: order.id,
+              periodIndex: current.periodIndex,
+            },
+          });
+          if (already) {
+            throw new ConflictException('PERIOD_ALREADY_SUBMITTED');
+          }
+          const metricError = checkCommittedMetrics(
+            dto.plants,
+            order.packageSnapshot.committedMetrics,
+          );
+          if (metricError) {
+            throw new BadRequestException(metricError);
+          }
+          periodIndex = current.periodIndex;
+          period = {
+            start: vnDayStart(careStartedAt, current.openDay),
+            end: vnDayStart(careStartedAt, current.closeDay + 1),
+          };
+        } else {
+          const submitted = await manager
+            .getRepository(CareReport)
+            .count({ where: { serviceOrderId: order.id } });
+          periodIndex = submitted + 1;
+          if (periodIndex > countTotalPeriods(window)) {
+            throw new ConflictException('ALL_PERIODS_SUBMITTED');
+          }
+          period = computeCarePeriod(window, periodIndex)!;
+          if (now.getTime() < period.start.getTime()) {
+            throw new ConflictException('REPORT_PERIOD_NOT_STARTED');
+          }
         }
 
         const inCarePlants = await manager.getRepository(Plant).find({
@@ -222,15 +273,32 @@ export class CareReportsService {
       throw new NotFoundException('CARE_REPORT_NOT_FOUND');
     }
 
-    if (role === 'ADMIN') {
-      return toCareReportView(report);
+    if (role !== 'ADMIN') {
+      const allowedOrderIds = await this.visibleOrderIds(accountId, role);
+      if (!allowedOrderIds.includes(report.serviceOrderId)) {
+        throw new NotFoundException('CARE_REPORT_NOT_FOUND');
+      }
     }
+    const envByOrder = await this.environmentsOf([report.serviceOrderId]);
+    return toCareReportView(report, envByOrder.get(report.serviceOrderId));
+  }
 
-    const allowedOrderIds = await this.visibleOrderIds(accountId, role);
-    if (!allowedOrderIds.includes(report.serviceOrderId)) {
-      throw new NotFoundException('CARE_REPORT_NOT_FOUND');
+  // Khoảng môi trường gói cam kết (bản chụp trong đơn) của các đơn — để gắn cờ số đo ngoài khoảng lúc đọc.
+  private async environmentsOf(
+    orderIds: string[],
+  ): Promise<Map<string, CareEnvironment>> {
+    if (orderIds.length === 0) {
+      return new Map();
     }
-    return toCareReportView(report);
+    const orders = await this.orderRepo.find({
+      where: { id: In([...new Set(orderIds)]) },
+      select: { id: true, packageSnapshot: true },
+    });
+    return new Map(
+      orders
+        .filter((order) => order.packageSnapshot)
+        .map((order) => [order.id, order.packageSnapshot!.careEnvironment]),
+    );
   }
 
   /**
@@ -319,10 +387,15 @@ export class CareReportsService {
           })
         : [];
     const byId = new Map(reports.map((report) => [report.id, report]));
+    const envByOrder = await this.environmentsOf(
+      reports.map((report) => report.serviceOrderId),
+    );
     const data = ids
       .map((id) => byId.get(id))
       .filter((report): report is CareReport => report !== undefined)
-      .map(toCareReportView);
+      .map((report) =>
+        toCareReportView(report, envByOrder.get(report.serviceOrderId)),
+      );
 
     return { data, total, page, limit };
   }
@@ -369,7 +442,10 @@ export class CareReportsService {
 }
 
 /** Dạng trả về: không spread entity Plant (chỉ id, tên, loài); cây xếp theo tên. */
-export function toCareReportView(report: CareReport) {
+export function toCareReportView(
+  report: CareReport,
+  environment?: CareEnvironment,
+) {
   return {
     id: report.id,
     serviceOrderId: report.serviceOrderId,
@@ -381,6 +457,10 @@ export function toCareReportView(report: CareReport) {
     airTemperature: report.airTemperature,
     airHumidity: report.airHumidity,
     lightIntensity: report.lightIntensity,
+    // (Mốc 3) So số đo với khoảng gói cam kết; đơn không có bản chụp gói → null.
+    environmentCheck: environment
+      ? checkEnvironment(report, environment)
+      : null,
     watered: report.watered,
     waterAmountMl: report.waterAmountMl,
     fertilized: report.fertilized,

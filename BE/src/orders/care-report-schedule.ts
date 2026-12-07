@@ -6,6 +6,11 @@ import {
   countEndedPeriods,
   countTotalPeriods,
 } from '../care-reports/care-period';
+import {
+  careDayOf,
+  reportWindows,
+  vnDayStart,
+} from '../care-reports/report-windows';
 
 export interface CareReportSchedule {
   /** Hạn kỳ báo cáo kế tiếp; null khi đơn không còn IN_CARE hoặc đã nộp đủ kỳ. */
@@ -20,6 +25,11 @@ export interface CareReportSchedule {
    * số báo cáo đã nộp) — FE hiện "kỳ 2/5".
    */
   totalPeriods: number;
+  /**
+   * (Mốc 3) Đơn có bản chụp gói: số kỳ đã bỏ lỡ (cửa sổ ±1 ngày đã đóng mà chưa nộp, đã khoá).
+   * Đơn cũ (luật nộp bù) = null.
+   */
+  missedCount: number | null;
 }
 
 export function computeCareReportSchedule(input: {
@@ -60,5 +70,49 @@ export function computeCareReportSchedule(input: {
     // Lấy sớm cắt bớt kỳ: vườn có thể đã nộp kỳ đang dở trước lúc khách bấm (nộp kỳ 2 ngày 09/12, bấm 10/12 →
     // chỉ còn 1 kỳ) → không cho tổng nhỏ hơn số đã nộp, tránh FE hiện "2/1".
     totalPeriods: Math.max(countTotalPeriods(window), submittedCount),
+    missedCount: null,
+  };
+}
+
+/**
+ * (Mốc 3) Tiến độ báo cáo của đơn có bản chụp gói — theo cửa sổ nộp ±1 ngày giờ VN (report-windows.ts).
+ * Kỳ quá cửa sổ là bỏ lỡ (khoá) chứ không "quá hạn nộp bù" → isReportOverdue luôn false, xem missedCount.
+ * Vd nhận cây 01/12, 7 ngày/lần, hôm nay 16/12, đã nộp kỳ 1: hạn kế tiếp = hết 22/12 (kỳ 3), bỏ lỡ 1 (kỳ 2).
+ */
+export function computeWindowReportSchedule(input: {
+  status: string;
+  careStartedAt: Date | null;
+  serviceEndAt: Date | null;
+  durationDays: number;
+  reportFrequencyDays: number;
+  submittedPeriods: number[];
+  now?: Date;
+}): CareReportSchedule | null {
+  const { careStartedAt } = input;
+  if (!careStartedAt || input.reportFrequencyDays <= 0) {
+    return null;
+  }
+  const now = input.now ?? new Date();
+  const today = careDayOf(careStartedAt, now);
+  const submitted = new Set(input.submittedPeriods);
+  const windows = reportWindows(
+    input.durationDays,
+    input.reportFrequencyDays,
+    input.serviceEndAt ? careDayOf(careStartedAt, input.serviceEndAt) : null,
+  );
+  const closed = windows.filter((w) => today > w.closeDay);
+  const next = windows.find(
+    (w) => today <= w.closeDay && !submitted.has(w.periodIndex),
+  );
+  return {
+    nextReportDueAt:
+      input.status === 'IN_CARE' && next
+        ? vnDayStart(careStartedAt, next.closeDay + 1)
+        : null,
+    isReportOverdue: false,
+    submittedCount: submitted.size,
+    expectedCount: closed.length,
+    totalPeriods: Math.max(windows.length, submitted.size),
+    missedCount: closed.filter((w) => !submitted.has(w.periodIndex)).length,
   };
 }

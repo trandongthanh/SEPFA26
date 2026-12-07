@@ -523,6 +523,7 @@ describe('OrderDeadlinesService', () => {
         remindedReturns: 0,
         lateReturns: 0,
         abandonReviews: 0,
+        missedReports: 0,
       });
       expect(order).toEqual(['deposits', 'returns', 'disputes']);
       expect(deposits).toHaveBeenCalledWith(NOW);
@@ -556,6 +557,7 @@ describe('OrderDeadlinesService', () => {
         remindedReturns: 0,
         lateReturns: 0,
         abandonReviews: 0,
+        missedReports: 0,
       });
       await expect(t.service.sweep(NOW)).resolves.not.toBeNull();
       expect(first).toHaveBeenCalledTimes(2);
@@ -585,6 +587,7 @@ describe('OrderDeadlinesService', () => {
         remindedReturns: 0,
         lateReturns: 0,
         abandonReviews: 0,
+        missedReports: 0,
       });
       expect(returns).toHaveBeenCalledTimes(1);
       expect(disputes).toHaveBeenCalledTimes(1);

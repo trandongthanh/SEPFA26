@@ -1,8 +1,9 @@
 // Lịch chăm của ĐƠN theo ngày thật (mốc 2) — hàm thuần, tính lúc đọc, không lưu DB.
 // Ngày 1 = ngày (giờ VN) của care_started_at (anh chốt 07/12): nhận cây 22:00 01/12 → ngày 1 = 01/12.
 // Lộ trình lấy từ BẢN CHỤP trong đơn (package_snapshot), không đọc gói hiện tại.
-// Ngày báo cáo kỳ n = min(n × tần suất, số ngày gói). Trạng thái báo cáo ở đây CHỈ để hiển thị;
-// chặn nộp ngoài cửa sổ ±1 ngày / khoá kỳ bỏ lỡ làm ở mốc 3.
+// Ngày báo cáo kỳ n = min(n × tần suất, số ngày gói).
+// Đơn có bản chụp (mốc 3): cửa sổ nộp = report-windows.ts (luật thật: quá cửa sổ = MISSED, đã khoá).
+// Đơn cũ: cửa sổ ±1 ngày chỉ để hiển thị, quá thì OVERDUE (vẫn nộp bù được theo luật cũ).
 import {
   CARE_CALENDAR_NOTE,
   expandCareCalendar,
@@ -10,38 +11,18 @@ import {
   type CareTaskCategory,
   type PackageCarePlan,
 } from '../providers/care-plan';
-
-const VN_TZ = 'Asia/Ho_Chi_Minh';
-const DAY_MS = 24 * 60 * 60 * 1000;
-
-/** Ngày theo giờ VN dạng "YYYY-MM-DD" (không phụ thuộc múi giờ máy chủ). */
-export function vnDateKey(at: Date): string {
-  return new Intl.DateTimeFormat('en-CA', {
-    timeZone: VN_TZ,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).format(at);
-}
-
-function keyToUtcMs(key: string): number {
-  const [y, m, d] = key.split('-').map(Number);
-  return Date.UTC(y, m - 1, d);
-}
-
-function addDays(key: string, days: number): string {
-  return new Date(keyToUtcMs(key) + days * DAY_MS).toISOString().slice(0, 10);
-}
-
-/** Số ngày lịch từ `from` tới `to` (cùng là "YYYY-MM-DD"). */
-function diffDays(to: string, from: string): number {
-  return Math.round((keyToUtcMs(to) - keyToUtcMs(from)) / DAY_MS);
-}
+import {
+  addDaysToKey,
+  careDayOf,
+  reportWindows,
+  vnDateKey,
+} from '../care-reports/report-windows';
 
 export type CalendarReportStatus =
   | 'SUBMITTED' // đã nộp báo cáo kỳ này
   | 'OPEN' // hôm nay nằm trong [ngày báo cáo − 1, ngày báo cáo + 1]
-  | 'OVERDUE' // đã qua ngày báo cáo + 1 mà chưa nộp
+  | 'MISSED' // đơn có bản chụp: cửa sổ đã đóng mà chưa nộp → khoá, vườn bị ghi bỏ lỡ
+  | 'OVERDUE' // đơn cũ: đã qua ngày báo cáo + 1 mà chưa nộp
   | 'UPCOMING' // chưa tới cửa sổ (hoặc đơn chưa nhận cây)
   | 'CANCELLED'; // ngày sau mốc khách lấy cây về sớm
 
@@ -71,6 +52,9 @@ export interface OrderCareCalendarDay {
   report: {
     periodIndex: number;
     status: CalendarReportStatus;
+    // Cửa sổ nộp (giờ VN, hai đầu đều tính); null khi chưa nhận cây.
+    openDate: string | null;
+    closeDate: string | null;
     reportId: string | null;
     submittedAt: Date | null;
     isLate: boolean | null;
@@ -108,41 +92,60 @@ export function buildOrderCareCalendar(
 
   const startDate = input.careStartedAt ? vnDateKey(input.careStartedAt) : null;
   // Ngày chăm của hôm nay (có thể < 1 hoặc > số ngày); null khi chưa nhận cây.
-  const todayDay =
-    startDate !== null ? diffDays(vnDateKey(now), startDate) + 1 : null;
+  const todayDay = input.careStartedAt
+    ? careDayOf(input.careStartedAt, now)
+    : null;
   const serviceEndDay =
-    startDate !== null && input.serviceEndAt
-      ? diffDays(vnDateKey(input.serviceEndAt), startDate) + 1
+    input.careStartedAt && input.serviceEndAt
+      ? careDayOf(input.careStartedAt, input.serviceEndAt)
       : null;
+  const dateOf = (day: number) =>
+    startDate !== null ? addDaysToKey(startDate, day - 1) : null;
 
-  const periodByDay = new Map(
-    reportDays(durationDays, reportFrequencyDays).map((day, i) => [day, i + 1]),
+  // Cửa sổ nộp theo ngày báo cáo: đơn có bản chụp = luật thật; đơn cũ = ±1 ngày chỉ để hiển thị.
+  const enforced = carePlan !== null;
+  const windowByDay = new Map(
+    enforced
+      ? reportWindows(durationDays, reportFrequencyDays).map((w) => [
+          w.reportDay,
+          w,
+        ])
+      : reportDays(durationDays, reportFrequencyDays).map((day, i) => [
+          day,
+          {
+            periodIndex: i + 1,
+            reportDay: day,
+            openDay: day - 1,
+            closeDay: day + 1,
+          },
+        ]),
   );
   const reportByPeriod = new Map(input.reports.map((r) => [r.periodIndex, r]));
 
   const days = planDays.map((entry): OrderCareCalendarDay => {
     const isCancelled = serviceEndDay !== null && entry.day > serviceEndDay;
-    const periodIndex = entry.isReportDay
-      ? (periodByDay.get(entry.day) ?? null)
-      : null;
+    const window = entry.isReportDay ? windowByDay.get(entry.day) : undefined;
     let report: OrderCareCalendarDay['report'] = null;
-    if (periodIndex !== null) {
+    if (window) {
+      const periodIndex = window.periodIndex;
       const submitted = reportByPeriod.get(periodIndex);
       let status: CalendarReportStatus;
       if (submitted) {
         status = 'SUBMITTED';
       } else if (isCancelled) {
         status = 'CANCELLED';
-      } else if (todayDay === null || todayDay < entry.day - 1) {
+      } else if (todayDay === null || todayDay < window.openDay) {
         status = 'UPCOMING';
-      } else if (todayDay <= entry.day + 1) {
+      } else if (todayDay <= window.closeDay) {
         status = 'OPEN';
       } else {
-        status = 'OVERDUE';
+        status = enforced ? 'MISSED' : 'OVERDUE';
       }
       report = {
         periodIndex,
         status,
+        openDate: dateOf(window.openDay),
+        closeDate: dateOf(window.closeDay),
         reportId: submitted?.id ?? null,
         submittedAt: submitted?.submittedAt ?? null,
         isLate: submitted ? submitted.isLate : null,
@@ -150,7 +153,7 @@ export function buildOrderCareCalendar(
     }
     return {
       day: entry.day,
-      date: startDate !== null ? addDays(startDate, entry.day - 1) : null,
+      date: dateOf(entry.day),
       isToday: todayDay === entry.day,
       isPast: todayDay !== null && entry.day < todayDay,
       isCancelled,
@@ -170,7 +173,7 @@ export function buildOrderCareCalendar(
       todayDay !== null &&
       todayDay >= 1 &&
       todayDay <= durationDays
-        ? { day: todayDay, date: addDays(startDate, todayDay - 1) }
+        ? { day: todayDay, date: addDaysToKey(startDate, todayDay - 1) }
         : null,
     serviceEndDay,
     days,

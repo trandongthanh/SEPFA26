@@ -51,7 +51,10 @@ import { QueryOrderDto } from './dto/query-order.dto';
 import { QueryPickupFeeQuoteDto } from './dto/query-pickup-fee-quote.dto';
 import { RespondNegotiationDto } from './dto/respond-negotiation.dto';
 import { ShippingRateInputDto } from './dto/replace-shipping-rates.dto';
-import { computeCareReportSchedule } from './care-report-schedule';
+import {
+  computeCareReportSchedule,
+  computeWindowReportSchedule,
+} from './care-report-schedule';
 import { AddonProposal } from './entities/addon-proposal.entity';
 import { AgreementSignature } from './entities/agreement-signature.entity';
 import { AssessmentPhoto } from './entities/assessment-photo.entity';
@@ -828,10 +831,11 @@ export class OrdersService {
         order: { createdAt: 'DESC' },
       }),
       order.careStartedAt
-        ? this.dataSource
-            .getRepository(CareReport)
-            .count({ where: { serviceOrderId: order.id } })
-        : Promise.resolve(0),
+        ? this.dataSource.getRepository(CareReport).find({
+            where: { serviceOrderId: order.id },
+            select: { periodIndex: true },
+          })
+        : Promise.resolve([]),
     ]);
     const assessmentsByHandover = await this.loadAssessments(
       [handover?.id, returnHandover?.id].filter((id): id is string => !!id),
@@ -1023,14 +1027,24 @@ export class OrdersService {
         order.serviceEndAt === null &&
         !!order.careDueAt &&
         now.getTime() > order.careDueAt.getTime(),
-      careReportSchedule: computeCareReportSchedule({
-        status: order.status,
-        careStartedAt: order.careStartedAt,
-        careDueAt: order.careDueAt,
-        serviceEndAt: order.serviceEndAt,
-        reportFrequencyDays: order.reportFrequencySnapshot,
-        submittedCount: submittedReports,
-      }),
+      // Đơn có bản chụp gói → cửa sổ nộp ±1 ngày (mốc 3, có missedCount); đơn cũ → luật nộp bù cũ.
+      careReportSchedule: order.packageSnapshot
+        ? computeWindowReportSchedule({
+            status: order.status,
+            careStartedAt: order.careStartedAt,
+            serviceEndAt: order.serviceEndAt,
+            durationDays: order.durationDaysSnapshot,
+            reportFrequencyDays: order.reportFrequencySnapshot,
+            submittedPeriods: submittedReports.map((r) => r.periodIndex),
+          })
+        : computeCareReportSchedule({
+            status: order.status,
+            careStartedAt: order.careStartedAt,
+            careDueAt: order.careDueAt,
+            serviceEndAt: order.serviceEndAt,
+            reportFrequencyDays: order.reportFrequencySnapshot,
+            submittedCount: submittedReports.length,
+          }),
       // Chặng trả cây (khách lấy sớm / khách vắng / khách bỏ cây) — contract FE: api-lay-cay-som-fe.html mục 2.
       // Bốn khối luôn có trong response, không áp dụng thì null.
       // Xem trước "lấy cây về sớm bây giờ thì nhận lại bao nhiêu" — chỉ khách, chỉ khi bấm được (khác → null).

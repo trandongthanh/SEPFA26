@@ -79,6 +79,11 @@ export class ProviderProfile extends BaseEntity {
   @Column({ type: 'integer', name: 'late_return_count', default: 0 })
   lateReturnCount!: number;
 
+  // Số kỳ báo cáo vườn bỏ lỡ (cửa sổ ±1 ngày đã đóng mà chưa nộp; bộ quét cộng 1 lần/kỳ, xem care_report_misses).
+  // Ghi chú nội bộ cho admin, ẩn với người thường như late_return_count.
+  @Column({ type: 'integer', name: 'missed_report_count', default: 0 })
+  missedReportCount!: number;
+
   // Địa chỉ chữ CHỈ để hiển thị; tính phí ship luôn dùng GPS do provider tự ghim trên bản đồ.
   @Column({ type: 'varchar', length: 255, nullable: true })
   address!: string | null;

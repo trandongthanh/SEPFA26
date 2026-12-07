@@ -1,7 +1,7 @@
 import type { PackageCarePlan } from '../providers/care-plan';
+import { vnDateKey } from '../care-reports/report-windows';
 import {
   buildOrderCareCalendar,
-  vnDateKey,
   type OrderCareCalendarInput,
 } from './order-care-calendar';
 
@@ -89,6 +89,8 @@ describe('buildOrderCareCalendar', () => {
     expect(dayOf(cal, 7).report).toEqual({
       periodIndex: 1,
       status: 'SUBMITTED',
+      openDate: '2026-12-06',
+      closeDate: '2026-12-08',
       reportId: 'r1',
       submittedAt,
       isLate: false,
@@ -96,15 +98,32 @@ describe('buildOrderCareCalendar', () => {
     // Ngày 14: hôm nay 15 = ngày báo cáo + 1 → vẫn trong cửa sổ.
     expect(dayOf(cal, 14).report!.status).toBe('OPEN');
     expect(dayOf(cal, 21).report!.status).toBe('UPCOMING');
-    // Sang 16/12 (ngày 14 + 2) chưa nộp → quá hạn.
+    // Sang 16/12 (ngày 14 + 2) chưa nộp → đơn có bản chụp: bỏ lỡ (khoá); đơn cũ: quá hạn.
     const later = build({ now: vn('2026-12-16T00:05:00') });
-    expect(dayOf(later, 14).report!.status).toBe('OVERDUE');
+    expect(dayOf(later, 14).report!.status).toBe('MISSED');
+    expect(
+      dayOf(build({ carePlan: null, now: vn('2026-12-16T00:05:00') }), 14)
+        .report!.status,
+    ).toBe('OVERDUE');
     // 12/12 = ngày 12 < 14 − 1 → chưa mở; 13/12 = ngày 13 → mở.
     expect(
       dayOf(build({ now: vn('2026-12-12T23:59:00') }), 14).report!.status,
     ).toBe('UPCOMING');
     expect(
       dayOf(build({ now: vn('2026-12-13T00:00:00') }), 14).report!.status,
+    ).toBe('OPEN');
+  });
+
+  it('kỳ cuối chỉ nộp đúng ngày 30 (ngày 29 thuộc kỳ 4): 29/12 kỳ 5 chưa mở, 30/12 mở', () => {
+    const at29 = build({ now: vn('2026-12-29T10:00:00') });
+    expect(dayOf(at29, 28).report!.status).toBe('OPEN');
+    expect(dayOf(at29, 30).report).toMatchObject({
+      status: 'UPCOMING',
+      openDate: '2026-12-30',
+      closeDate: '2026-12-30',
+    });
+    expect(
+      dayOf(build({ now: vn('2026-12-30T10:00:00') }), 30).report!.status,
     ).toBe('OPEN');
   });
 

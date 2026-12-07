@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { CareReport } from './entities/care-report.entity';
+import { CareReportMiss } from './entities/care-report-miss.entity';
 import { CareReportPlant } from './entities/care-report-plant.entity';
 import { CareReportEvidence } from './entities/care-report-evidence.entity';
 import { CareReportsController } from './care-reports.controller';
@@ -16,6 +17,7 @@ import { CustomerProfile } from '../customers/entities/customer-profile.entity';
       CareReport,
       CareReportPlant,
       CareReportEvidence,
+      CareReportMiss,
       ServiceOrder,
       Plant,
       ProviderProfile,

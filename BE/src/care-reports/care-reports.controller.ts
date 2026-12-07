@@ -32,6 +32,10 @@ export class CareReportsController {
   @HttpCode(201)
   @ApiOperation({
     summary: 'Nhà vườn nộp báo cáo chăm sóc kỳ kế tiếp (server tự tính kỳ)',
+    description:
+      'Đơn có bản chụp gói (tạo từ 07/12/2026): chỉ nộp trong cửa sổ ngày báo cáo ±1 ngày (giờ VN; ngày trùng thuộc kỳ trước, ' +
+      'không vượt ngày cuối gói; tần suất 1–2 ngày → đúng ngày), kỳ = cửa sổ chứa hôm nay; quá cửa sổ là bỏ lỡ (khoá); ' +
+      'mỗi cây phải có đủ chỉ số gói cam kết. Đơn cũ: kỳ = số đã nộp + 1 như trước.',
   })
   @ApiResponse({
     status: 201,
@@ -41,14 +45,14 @@ export class CareReportsController {
   @ApiResponse({
     status: 400,
     description:
-      'ORDER_NOT_IN_CARE | REPORT_PLANTS_MISMATCH | PLANT_PHOTO_REQUIRED | CARE_ACTIVITY_INVALID',
+      'ORDER_NOT_IN_CARE | REPORT_PLANTS_MISMATCH | PLANT_PHOTO_REQUIRED | CARE_ACTIVITY_INVALID | REPORT_METRIC_REQUIRED',
   })
   @ApiResponse({ status: 403, description: 'PROVIDER_NOT_ALLOWED' })
   @ApiResponse({ status: 404, description: 'SERVICE_ORDER_NOT_FOUND' })
   @ApiResponse({
     status: 409,
     description:
-      'REPORT_PERIOD_NOT_STARTED | ALL_PERIODS_SUBMITTED | CARE_REPORT_DUPLICATE',
+      'REPORT_PERIOD_NOT_STARTED | ALL_PERIODS_SUBMITTED | CARE_REPORT_DUPLICATE | REPORT_WINDOW_NOT_OPEN | PERIOD_ALREADY_SUBMITTED',
   })
   createCareReport(
     @CurrentUser() user: CurrentUserData,
