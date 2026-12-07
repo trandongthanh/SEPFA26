@@ -41,6 +41,8 @@ export const NOTIFICATION_TYPES = [
   'PROFILE_SUBMITTED_FOR_REVIEW',
   // Cuộc gọi video
   'VIDEO_CALL_MISSED',
+  // Chat hỗ trợ chuyên gia
+  'EXPERT_CHAT_MESSAGE',
   // Thông báo hệ thống / Admin phát
   'SYSTEM_ANNOUNCEMENT',
 ] as const;
@@ -57,6 +59,7 @@ export const NOTIFICATION_REF_ENTITIES = [
   'CUSTOMER_PROFILE',
   'SERVICE_PACKAGE',
   'VIDEO_CALL',
+  'EXPERT_CHAT',
   'SYSTEM',
 ] as const;
 

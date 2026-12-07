@@ -22,6 +22,7 @@ import { EkycModule } from './ekyc/ekyc.module';
 import { NotificationsModule } from './notifications/notifications.module';
 import { BanksModule } from './banks/banks.module';
 import { LegalDocumentsModule } from './legal-documents/legal-documents.module';
+import { ExpertChatsModule } from './expert-chats/expert-chats.module';
 @Module({
   imports: [
     ConfigModule.forRoot({
@@ -59,6 +60,7 @@ import { LegalDocumentsModule } from './legal-documents/legal-documents.module';
     EkycModule,
     BanksModule,
     LegalDocumentsModule,
+    ExpertChatsModule,
   ],
   providers: [
     // Thứ tự guard = thứ tự khai báo: rate limit chạy TRƯỚC xác thực.
