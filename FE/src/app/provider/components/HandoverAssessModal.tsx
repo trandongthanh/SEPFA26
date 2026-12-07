@@ -1,16 +1,8 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
-import { App, Button, Empty, Image, Input, Modal, Radio, Spin, Tag } from 'antd';
-import {
-  AuditOutlined,
-  CheckCircleOutlined,
-  ClockCircleOutlined,
-  CloseCircleOutlined,
-  SafetyCertificateOutlined,
-  UploadOutlined,
-  WarningOutlined,
-} from '@ant-design/icons';
+import { App, Button, Empty, Image, Input, Modal, Segmented, Spin, Tag } from 'antd';
+import { CheckCircleOutlined, UploadOutlined } from '@ant-design/icons';
 import { providerApi } from '@/lib/provider.api';
 import { getApiErrorCode } from '@/lib/api';
 
@@ -19,6 +11,8 @@ import { getApiErrorCode } from '@/lib/api';
  *   POST /orders/:id/handover/plants/:plantId/assess  lưu thẩm định từng cây (bắt buộc 1 ảnh vườn tự chụp);
  *   POST /orders/:id/handover/complete                 chốt biên bản → HANDOVER_AWAITING_CONFIRM (chờ khách 2 giờ).
  * `orderId` khác null là mở hộp và tải chi tiết đơn.
+ * Bố cục 2 cột: trái là danh sách cây (đã lưu / chưa lưu), phải là phần thẩm định của cây đang chọn.
+ * Màn hẹp (< md) danh sách cây thành hàng cuộn ngang phía trên.
  */
 type Decision = 'ACCEPT' | 'ACCEPT_HIGH_RISK' | 'ADJUST' | 'REJECT';
 
@@ -38,6 +32,18 @@ interface Props {
   onChanged: () => void;
 }
 
+const DECISION_OPTIONS: Array<{ value: Decision; label: string }> = [
+  { value: 'ACCEPT', label: 'Nhận' },
+  { value: 'ACCEPT_HIGH_RISK', label: 'Nhận, rủi ro cao' },
+  { value: 'REJECT', label: 'Từ chối' },
+];
+const DECISION_LABEL: Record<string, string> = {
+  ACCEPT: 'Nhận',
+  ACCEPT_HIGH_RISK: 'Nhận, rủi ro cao',
+  ADJUST: 'Nhận',
+  REJECT: 'Từ chối',
+};
+
 export default function HandoverAssessModal({ orderId, onClose, onChanged }: Props) {
   const { message } = App.useApp();
   const [loading, setLoading] = useState(false);
@@ -47,6 +53,8 @@ export default function HandoverAssessModal({ orderId, onClose, onChanged }: Pro
   const [savingPlantId, setSavingPlantId] = useState<string | null>(null);
   const [uploadingPlantId, setUploadingPlantId] = useState<string | null>(null);
   const [completing, setCompleting] = useState(false);
+  // Cây đang mở ở cột phải.
+  const [selectedId, setSelectedId] = useState<string | null>(null);
 
   const load = useCallback(
     async (id: string) => {
@@ -72,6 +80,9 @@ export default function HandoverAssessModal({ orderId, onClose, onChanged }: Pro
           };
         });
         setPlantForms(forms);
+        // Mở sẵn cây đầu tiên chưa lưu (hết thì cây đầu).
+        const plants: any[] = (detail as any).plants ?? [];
+        setSelectedId((plants.find((p) => !forms[p.id]?.saved) ?? plants[0])?.id ?? null);
       } catch (err: any) {
         const errMsg = err?.response?.data?.message || err?.message || 'Không thể tải chi tiết đơn hàng để thẩm định.';
         const msgStr = Array.isArray(errMsg) ? errMsg.join(', ') : String(errMsg);
@@ -125,8 +136,12 @@ export default function HandoverAssessModal({ orderId, onClose, onChanged }: Pro
         note: form.note || undefined,
         photos: [{ photoUrl: form.photoUrl.trim(), caption: form.caption || 'Ảnh thẩm định hiện trạng tại vườn' }],
       });
-      message.success('Đã lưu kết quả thẩm định chậu cây này!');
+      message.success('Đã lưu thẩm định cây này.');
       patchForm(plantId, { saved: true });
+      // Chuyển sang cây kế tiếp chưa lưu (nếu còn).
+      const plants: any[] = order.plants ?? [];
+      const next = plants.find((p) => p.id !== plantId && !plantForms[p.id]?.saved);
+      if (next) setSelectedId(next.id);
     } catch (err: any) {
       const msg = err?.response?.data?.message || err?.message || 'Không thể lưu thẩm định cây.';
       message.error(Array.isArray(msg) ? msg.join(', ') : msg);
@@ -161,26 +176,47 @@ export default function HandoverAssessModal({ orderId, onClose, onChanged }: Pro
     }
   };
 
+  const plants: any[] = order?.plants ?? [];
+  const savedCount = plants.filter((p) => plantForms[p.id]?.saved).length;
+  const allSaved = plants.length > 0 && savedCount === plants.length;
+  const plant = plants.find((p) => p.id === selectedId) ?? plants[0];
+  const form: PlantForm | undefined = plant ? plantForms[plant.id] : undefined;
+  const plantIdx = plant ? plants.indexOf(plant) : -1;
+  const customerPhotos: any[] = plant?.initialPhotos ?? [];
+
   return (
     <Modal
       title={
-        <div className="flex items-center gap-2 text-base font-bold text-[#1E1B2E]">
-          <AuditOutlined className="text-[#2563EB]" />
-          <span>
-            Thẩm định hiện trạng & Bàn giao nhận cây {order?.orderCode ? `- ${order.orderCode}` : ''}
-          </span>
+        <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 pr-6">
+          <span className="text-base font-bold text-[#1E1B2E]">Thẩm định nhận cây</span>
+          {order?.orderCode ? (
+            <span className="font-mono text-xs font-medium text-[#6E6A8A]">{order.orderCode}</span>
+          ) : null}
         </div>
       }
       open={!!orderId}
       onCancel={onClose}
-      width={820}
+      width={860}
       centered
+      styles={{ body: { padding: 0 } }}
       footer={
-        <div className="flex items-center justify-between pt-3 border-t border-[#ECE7FA]">
-          <span className="text-xs text-[#6E6A8A]">
-            * Bấm <strong>"Lưu thẩm định chậu này"</strong> cho từng cây trước khi hoàn tất.
-          </span>
-          <div className="flex items-center gap-2">
+        <div className="flex flex-col-reverse sm:flex-row sm:items-center justify-between gap-3 pt-3 border-t border-[#ECE7FA]">
+          {plants.length > 0 ? (
+            <div className="flex items-center gap-3 sm:max-w-[260px] flex-1">
+              <span className="text-xs text-[#6E6A8A] whitespace-nowrap">
+                Đã lưu {savedCount}/{plants.length} cây
+              </span>
+              <div className="h-1.5 flex-1 rounded-full bg-[#ECE7FA] overflow-hidden">
+                <div
+                  className="h-full rounded-full bg-[#6027D2] transition-all"
+                  style={{ width: `${(savedCount / plants.length) * 100}%` }}
+                />
+              </div>
+            </div>
+          ) : (
+            <span />
+          )}
+          <div className="flex items-center justify-end gap-2">
             <Button onClick={onClose} className="!rounded-xl">
               Đóng
             </Button>
@@ -188,10 +224,10 @@ export default function HandoverAssessModal({ orderId, onClose, onChanged }: Pro
               type="primary"
               onClick={handleComplete}
               loading={completing}
-              disabled={!order || !order.plants?.length}
-              className="!rounded-xl !bg-[#2563EB] hover:!bg-[#1D4ED8] !font-bold disabled:!opacity-50"
+              disabled={!order || !allSaved}
+              className="!rounded-xl !font-bold"
             >
-              Hoàn tất thẩm định & Chốt bàn giao
+              Hoàn tất & gửi biên bản
             </Button>
           </div>
         </div>
@@ -208,210 +244,186 @@ export default function HandoverAssessModal({ orderId, onClose, onChanged }: Pro
             description={
               <div className="space-y-1">
                 <p className="text-sm font-semibold text-[#1E1B2E]">
-                  {error || 'Không thể tải chi tiết chậu cây của đơn hàng.'}
+                  {error || 'Không thể tải danh sách cây của đơn hàng.'}
                 </p>
                 <p className="text-xs text-[#6E6A8A]">Vui lòng kiểm tra lại kết nối mạng hoặc thử tải lại.</p>
               </div>
             }
           />
           {orderId && (
-            <Button type="primary" onClick={() => load(orderId)} className="!rounded-xl !bg-[#2563EB]">
+            <Button type="primary" onClick={() => load(orderId)} className="!rounded-xl">
               Thử tải lại
             </Button>
           )}
         </div>
       ) : (
-        <div className="space-y-5 max-h-[72vh] overflow-y-auto pr-1">
-          {/* Guide Banner */}
-          <div className="bg-[#EFF6FF] border border-[#BFDBFE] rounded-2xl p-4">
-            <div className="flex items-start gap-3">
-              <SafetyCertificateOutlined className="text-[#2563EB] text-lg mt-0.5" />
-              <div>
-                <h4 className="font-bold text-[#1E3A8A] text-sm">Quy trình thẩm định tiếp nhận tại vườn</h4>
-                <p className="text-xs text-[#3B82F6] mt-0.5 leading-relaxed">
-                  Nhà vườn đối chiếu hiện trạng thực tế của từng chậu cây lúc nhận từ shipper/khách hàng. Mỗi chậu cây{' '}
-                  <strong>bắt buộc có ít nhất 1 ảnh chụp thẩm định</strong> làm bằng chứng pháp lý khi trách nhiệm chuyển
-                  giao sang nhà vườn.
-                </p>
-              </div>
-            </div>
-          </div>
-
-          {/* Plants Assessment List */}
-          <div className="space-y-4">
-            {order.plants?.map((plant: any, idx: number) => {
-              const form: PlantForm = plantForms[plant.id] || {
-                decision: 'ACCEPT',
-                isHighRisk: false,
-                note: '',
-                photoUrl: '',
-                caption: '',
-              };
-
+        <div className="grid grid-cols-1 md:grid-cols-[200px_minmax(0,1fr)] border-t border-[#ECE7FA] md:min-h-[380px]">
+          {/* Danh sách cây */}
+          <div className="flex md:flex-col gap-2 overflow-x-auto md:overflow-y-auto md:max-h-[64vh] p-3 bg-[#FAF9FD] border-b md:border-b-0 md:border-r border-[#ECE7FA]">
+            {plants.map((p) => {
+              const f = plantForms[p.id];
+              const active = p.id === plant?.id;
               return (
-                <div
-                  key={plant.id}
-                  className={`p-4 rounded-2xl border transition-all ${
-                    form.saved ? 'bg-[#F0FDF4] border-[#BBF7D0]' : 'bg-white border-[#ECE7FA]'
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => setSelectedId(p.id)}
+                  className={`shrink-0 min-w-[150px] md:min-w-0 text-left rounded-xl px-3 py-2 border transition-colors focus-visible:outline-2 focus-visible:outline-[#6027D2] ${
+                    active ? 'bg-white border-[#DCCFF8] shadow-sm' : 'border-transparent hover:bg-white'
                   }`}
                 >
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3 pb-3 border-b border-[#F1F5F9]">
-                    <div className="flex items-center gap-2">
-                      <span className="w-6 h-6 rounded-full bg-[#2563EB] text-white flex items-center justify-center text-xs font-bold">
-                        {idx + 1}
-                      </span>
-                      <h5 className="font-bold text-sm text-[#1E1B2E]">
-                        {plant.name} {plant.speciesName ? `(${plant.speciesName})` : ''}
-                      </h5>
-                      {plant.isValueDeclared && plant.declaredValue && (
-                        <Tag color="gold" className="!rounded-md text-[11px]">
-                          Giá trị khai báo: {Number(plant.declaredValue).toLocaleString('vi-VN')} VNĐ
-                        </Tag>
-                      )}
-                    </div>
-
-                    {form.saved ? (
-                      <Tag color="success" icon={<CheckCircleOutlined />} className="!rounded-md">
-                        Đã lưu thẩm định
-                      </Tag>
-                    ) : (
-                      <Tag color="warning" icon={<ClockCircleOutlined />} className="!rounded-md">
-                        Chưa lưu thẩm định
-                      </Tag>
-                    )}
-                  </div>
-
-                  <div className="space-y-3">
-                    {/* Decision Radio Group */}
-                    <div>
-                      <label className="block text-xs font-bold text-[#4B4764] mb-1.5">
-                        Quyết định thẩm định tiếp nhận:
-                      </label>
-                      <Radio.Group
-                        value={form.decision}
-                        onChange={(e) => patchForm(plant.id, { decision: e.target.value, saved: false })}
-                        size="small"
-                        className="flex flex-wrap gap-2"
-                      >
-                        <Radio.Button value="ACCEPT" className="!rounded-lg">
-                          <span className="inline-flex items-center gap-1.5">
-                            <CheckCircleOutlined className="text-emerald-600" />
-                            <span>Đồng ý nhận (Bình thường)</span>
-                          </span>
-                        </Radio.Button>
-                        <Radio.Button value="ACCEPT_HIGH_RISK" className="!rounded-lg">
-                          <span className="inline-flex items-center gap-1.5">
-                            <WarningOutlined className="text-amber-500" />
-                            <span>Nhận (Rủi ro cao)</span>
-                          </span>
-                        </Radio.Button>
-                        <Radio.Button value="REJECT" className="!rounded-lg">
-                          <span className="inline-flex items-center gap-1.5">
-                            <CloseCircleOutlined className="text-rose-500" />
-                            <span>Từ chối chậu này</span>
-                          </span>
-                        </Radio.Button>
-                      </Radio.Group>
-                    </div>
-
-                    {/* Ảnh khách chụp lúc gửi — chỉ để đối chiếu, không dùng làm ảnh thẩm định của vườn */}
-                    {(plant.initialPhotos?.length ?? 0) > 0 && (
-                      <div>
-                        <label className="block text-xs font-bold text-[#4B4764] mb-1.5">
-                          Ảnh khách chụp lúc gửi (để đối chiếu):
-                        </label>
-                        <Image.PreviewGroup>
-                          <div className="flex flex-wrap gap-2">
-                            {plant.initialPhotos.map((ph: any, i: number) => (
-                              <Image
-                                key={ph.id || i}
-                                src={ph.photoUrl}
-                                alt="Ảnh khách chụp"
-                                width={64}
-                                height={64}
-                                className="rounded-lg object-cover border border-[#ECE7FA]"
-                              />
-                            ))}
-                          </div>
-                        </Image.PreviewGroup>
-                      </div>
-                    )}
-
-                    {/* Ảnh chụp thẩm định hiện trạng (chỉ upload & xem trước, không hiện URL thô) */}
-                    <div>
-                      <label className="block text-xs font-bold text-[#4B4764] mb-1.5">
-                        Ảnh nhà vườn chụp khi nhận cây (bắt buộc, chụp mới):
-                      </label>
-                      {form.photoUrl ? (
-                        <div className="flex items-center gap-3 flex-wrap">
-                          <Image
-                            src={form.photoUrl}
-                            alt="Ảnh thẩm định"
-                            width={84}
-                            height={84}
-                            className="rounded-xl object-cover border border-[#ECE7FA]"
-                            fallback="https://placehold.co/84x84?text=Ảnh+lỗi"
-                          />
-                          <div className="flex items-center gap-2">
-                            <label className="cursor-pointer inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-[#DDD6FE] text-xs font-semibold text-[#6027D2] hover:bg-[#EDE9FE]">
-                              {uploadingPlantId === plant.id ? <Spin size="small" /> : <UploadOutlined />}
-                              <span>Đổi ảnh khác</span>
-                              <input
-                                type="file"
-                                accept="image/jpeg,image/png,image/webp"
-                                style={{ display: 'none' }}
-                                onChange={(e) => handleUploadPhoto(plant.id, e.target.files?.[0])}
-                              />
-                            </label>
-                            <Button size="small" danger onClick={() => patchForm(plant.id, { photoUrl: '', saved: false })}>
-                              Xóa ảnh
-                            </Button>
-                          </div>
-                        </div>
-                      ) : (
-                        <label className="cursor-pointer inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white border border-dashed border-[#C4B5FD] text-xs font-semibold text-[#6027D2] hover:bg-[#F5F3FF]">
-                          {uploadingPlantId === plant.id ? <Spin size="small" /> : <UploadOutlined />}
-                          <span>Chọn & tải ảnh hiện trạng lên</span>
-                          <input
-                            type="file"
-                            accept="image/jpeg,image/png,image/webp"
-                            style={{ display: "none" }}
-                            onChange={(e) => handleUploadPhoto(plant.id, e.target.files?.[0])}
-                          />
-                        </label>
-                      )}
-                    </div>
-
-                    {/* Note */}
-                    <div>
-                      <label className="block text-xs font-bold text-[#4B4764] mb-1">
-                        Ghi chú thẩm định hiện trạng cây (lá, ngọn, rễ, giá thể):
-                      </label>
-                      <Input.TextArea
-                        rows={2}
-                        value={form.note}
-                        onChange={(e) => patchForm(plant.id, { note: e.target.value, saved: false })}
-                        placeholder="Ví dụ: Rễ khỏe, lá dưới hơi vàng đã xử lý, giá thể ẩm tốt..."
-                        className="!rounded-xl text-xs"
-                      />
-                    </div>
-
-                    <div className="flex justify-end pt-1">
-                      <Button
-                        type="primary"
-                        size="small"
-                        onClick={() => handleSavePlant(plant.id)}
-                        loading={savingPlantId === plant.id}
-                        className="!rounded-xl !bg-[#6027D2] !font-semibold text-xs"
-                      >
-                        Lưu thẩm định chậu #{idx + 1}
-                      </Button>
-                    </div>
-                  </div>
-                </div>
+                  <span className="block text-[13px] font-semibold text-[#1E1B2E] truncate">{p.name}</span>
+                  {f?.saved ? (
+                    <span className="flex items-center gap-1 text-[11.5px] text-[#15803D] whitespace-nowrap">
+                      <CheckCircleOutlined /> Đã lưu · {DECISION_LABEL[f.decision] ?? 'Nhận'}
+                    </span>
+                  ) : (
+                    <span className="block text-[11.5px] text-[#6E6A8A]">Chưa lưu</span>
+                  )}
+                </button>
               );
             })}
           </div>
+
+          {/* Thẩm định cây đang chọn */}
+          {plant && form ? (
+            <div className="p-4 sm:p-5 space-y-4 min-w-0 md:max-h-[64vh] md:overflow-y-auto">
+              <div className="flex flex-wrap items-center gap-2">
+                <h5 className="m-0 text-sm font-bold text-[#1E1B2E]">
+                  {plant.name}
+                  {plant.speciesName ? <span className="font-normal text-[#6E6A8A]"> ({plant.speciesName})</span> : null}
+                </h5>
+                {plant.isValueDeclared && plant.declaredValue && (
+                  <Tag color="gold" className="!rounded-md !text-[11px] !m-0">
+                    Khai giá {Number(plant.declaredValue).toLocaleString('vi-VN')}đ
+                  </Tag>
+                )}
+              </div>
+
+              <div>
+                <div className="text-xs font-semibold text-[#4B4764] mb-1.5">Quyết định</div>
+                <Segmented
+                  block
+                  value={form.decision === 'ADJUST' ? 'ACCEPT' : form.decision}
+                  onChange={(v) => patchForm(plant.id, { decision: v as Decision, saved: false })}
+                  options={DECISION_OPTIONS}
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {/* Ảnh khách chụp lúc gửi — chỉ để đối chiếu, không dùng làm ảnh thẩm định của vườn */}
+                <div className="min-w-0">
+                  <div className="text-xs font-semibold text-[#4B4764] mb-1.5 h-4 truncate">Ảnh khách chụp lúc gửi</div>
+                  {customerPhotos.length > 0 ? (
+                    <Image.PreviewGroup>
+                      <div className="aspect-[4/3] w-full rounded-xl overflow-hidden border border-[#ECE7FA] bg-[#F5F3FF] [&_.ant-image]:!w-full [&_.ant-image]:!h-full">
+                        <Image
+                          src={customerPhotos[0].photoUrl}
+                          alt="Ảnh khách chụp"
+                          width="100%"
+                          height="100%"
+                          className="!w-full !h-full object-cover"
+                        />
+                      </div>
+                      {customerPhotos.length > 1 && (
+                        <div className="flex flex-wrap gap-1.5 mt-1.5">
+                          {customerPhotos.slice(1).map((ph: any, i: number) => (
+                            <Image
+                              key={ph.id || i}
+                              src={ph.photoUrl}
+                              alt="Ảnh khách chụp"
+                              width={44}
+                              height={44}
+                              className="rounded-lg object-cover border border-[#ECE7FA]"
+                            />
+                          ))}
+                        </div>
+                      )}
+                    </Image.PreviewGroup>
+                  ) : (
+                    <div className="aspect-[4/3] w-full rounded-xl border border-[#ECE7FA] bg-[#FAF9FD] grid place-items-center text-xs text-[#6E6A8A]">
+                      Khách không gửi ảnh
+                    </div>
+                  )}
+                </div>
+
+                {/* Ảnh vườn chụp khi nhận (bắt buộc) — chỉ upload & xem trước, không hiện URL thô */}
+                <div className="min-w-0">
+                  <div className="text-xs font-semibold text-[#4B4764] mb-1.5 h-4 truncate">
+                    Ảnh vườn chụp khi nhận <span className="text-[#C2410C]" title="Bắt buộc">*</span>
+                  </div>
+                  {form.photoUrl ? (
+                    <>
+                      <div className="aspect-[4/3] w-full rounded-xl overflow-hidden border border-[#ECE7FA] bg-[#F5F3FF] [&_.ant-image]:!w-full [&_.ant-image]:!h-full">
+                        <Image
+                          src={form.photoUrl}
+                          alt="Ảnh thẩm định"
+                          width="100%"
+                          height="100%"
+                          className="!w-full !h-full object-cover"
+                          fallback="https://placehold.co/320x240?text=Ảnh+lỗi"
+                        />
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2 mt-1.5">
+                        <label className="cursor-pointer inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-white border border-[#DDD6FE] text-xs font-semibold text-[#6027D2] hover:bg-[#EDE9FE]">
+                          {uploadingPlantId === plant.id ? <Spin size="small" /> : <UploadOutlined />}
+                          <span>Đổi ảnh</span>
+                          <input
+                            type="file"
+                            accept="image/jpeg,image/png,image/webp"
+                            className="hidden"
+                            onChange={(e) => handleUploadPhoto(plant.id, e.target.files?.[0])}
+                          />
+                        </label>
+                        <Button size="small" danger type="text" onClick={() => patchForm(plant.id, { photoUrl: '', saved: false })}>
+                          Xoá ảnh
+                        </Button>
+                      </div>
+                    </>
+                  ) : (
+                    <label className="cursor-pointer aspect-[4/3] w-full rounded-xl border-[1.5px] border-dashed border-[#C4B5FD] bg-[#FBF9FF] hover:bg-[#F5F3FF] grid place-items-center text-xs font-semibold text-[#6027D2]">
+                      <span className="inline-flex items-center gap-2">
+                        {uploadingPlantId === plant.id ? <Spin size="small" /> : <UploadOutlined />}
+                        Chụp hoặc tải ảnh
+                      </span>
+                      <input
+                        type="file"
+                        accept="image/jpeg,image/png,image/webp"
+                        className="hidden"
+                        onChange={(e) => handleUploadPhoto(plant.id, e.target.files?.[0])}
+                      />
+                    </label>
+                  )}
+                </div>
+              </div>
+
+              <div>
+                <div className="text-xs font-semibold text-[#4B4764] mb-1.5">Ghi chú hiện trạng (lá, ngọn, rễ, giá thể)</div>
+                <Input.TextArea
+                  rows={2}
+                  value={form.note}
+                  onChange={(e) => patchForm(plant.id, { note: e.target.value, saved: false })}
+                  placeholder="Ví dụ: Rễ khoẻ, lá dưới hơi vàng đã xử lý, giá thể ẩm tốt..."
+                  className="!rounded-xl text-xs"
+                />
+              </div>
+
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs text-[#6E6A8A]">
+                  Cây {plantIdx + 1}/{plants.length}
+                </span>
+                <Button
+                  onClick={() => handleSavePlant(plant.id)}
+                  loading={savingPlantId === plant.id}
+                  disabled={form.saved}
+                  icon={form.saved ? <CheckCircleOutlined /> : undefined}
+                  className="!rounded-xl !font-semibold !border-[#DCCFF8] !text-[#6027D2] disabled:!text-[#15803D] disabled:!bg-[#F0FDF4] disabled:!border-[#BBF7D0]"
+                >
+                  {form.saved ? 'Đã lưu' : 'Lưu cây này'}
+                </Button>
+              </div>
+            </div>
+          ) : null}
         </div>
       )}
     </Modal>
