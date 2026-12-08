@@ -200,7 +200,7 @@ export default function CarePlanFields({ form, initialSpecies }: { form: FormIns
                 </Button>
               </div>
               <Form.ErrorList errors={errors} />
-              {showPreview && <CareCalendarView days={calendar.days} note={calendar.note} />}
+              {showPreview && <CareCalendarView days={calendar.days} durationDays={calendar.durationDays} note={calendar.note} />}
             </div>
           )}
         </Form.List>
@@ -284,7 +284,7 @@ export default function CarePlanFields({ form, initialSpecies }: { form: FormIns
               className="!mb-0"
               rules={[{ validator: async (_, v: string[] = []) => { if (v.some((n) => n.trim().length < 2 || n.length > CUSTOM_SPECIES_NAME_MAX)) throw new Error(`Mỗi tên 2–${CUSTOM_SPECIES_NAME_MAX} ký tự`); } }]}
             >
-              <Select mode="tags" open={false} maxCount={CUSTOM_SPECIES_MAX} placeholder="Gõ tên rồi Enter" className="w-full" />
+              <CustomSpeciesInput />
             </Form.Item>
           </div>
         </div>
@@ -319,4 +319,32 @@ export function carePlanToForm(pkg: {
     suitableSpeciesCodes: (pkg.suitableSpecies ?? []).filter((s) => s.code).map((s) => s.code!),
     customSpeciesNames: (pkg.suitableSpecies ?? []).filter((s) => !s.code).map((s) => s.name),
   };
+}
+
+/** Ô "Loại khác": gõ tên rồi bấm ra ngoài là tự thêm (Enter vẫn thêm được) — không mất chữ đang gõ dở. */
+function CustomSpeciesInput({ value = [], onChange }: { value?: string[]; onChange?: (v: string[]) => void }) {
+  const [text, setText] = useState('');
+  const commit = () => {
+    const name = text.trim();
+    setText('');
+    if (!name || value.includes(name) || value.length >= CUSTOM_SPECIES_MAX) return;
+    onChange?.([...value, name]);
+  };
+  return (
+    <Select
+      mode="tags"
+      open={false}
+      value={value}
+      onChange={(v) => {
+        setText('');
+        onChange?.(v);
+      }}
+      searchValue={text}
+      onSearch={setText}
+      onBlur={commit}
+      maxCount={CUSTOM_SPECIES_MAX}
+      placeholder="Gõ tên"
+      className="w-full"
+    />
+  );
 }
