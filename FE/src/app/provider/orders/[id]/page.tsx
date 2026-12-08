@@ -49,6 +49,7 @@ import ReturnPayoutPreview from '../../components/ReturnPayoutPreview';
 import ProviderPayoutStatus, { ProviderEarlyPayouts } from '../../components/ProviderPayoutStatus';
 import ReturnSchedulePanel, {
   isAddonBlockedByReturn,
+  addonBlockedReason,
   returnStartBlockedReason,
 } from '../../components/ReturnSchedulePanel';
 import EarlyReturnInfo from '../../components/EarlyReturnInfo';
@@ -852,7 +853,7 @@ export default function ProviderOrderDetailPage() {
 
               {order.isOverdue && (
                 <Tag color="error" className="!h-9 !px-3 !rounded-xl flex items-center font-semibold text-xs !m-0">
-                  Đã quá hạn · Hệ thống đang tự xử lý
+                  Đã quá hạn
                 </Tag>
               )}
 
@@ -936,7 +937,7 @@ export default function ProviderOrderDetailPage() {
                 </Button>
               )}
 
-              {!order.isOverdue && order.status === 'HANDOVER_IN_PROGRESS' && (
+              {!order.isOverdue && order.status === 'HANDOVER_IN_PROGRESS' && !isAddonBlocked(order) && (
                 <Button
                   icon={<AppstoreAddOutlined />}
                   onClick={handleOpenAddonModal}
@@ -1392,7 +1393,7 @@ export default function ProviderOrderDetailPage() {
                 </div>
               </div>
 
-              {order.status === 'HANDOVER_IN_PROGRESS' && (
+              {order.status === 'HANDOVER_IN_PROGRESS' && !isAddonBlocked(order) && (
                 <Button
                   icon={<AppstoreAddOutlined />}
                   onClick={handleOpenAddonModal}
@@ -1412,12 +1413,8 @@ export default function ProviderOrderDetailPage() {
                   + Đề xuất dịch vụ thêm
                 </Button>
               )}
-              {order.status === 'IN_CARE' && isAddonBlocked(order) && (
-                <span className="text-xs text-[#6E6A8A] max-w-xs">
-                  {order.serviceEndAt
-                    ? 'Khách đã bấm lấy cây về sớm, không đề xuất thêm dịch vụ được nữa.'
-                    : 'Vườn đã báo khách vắng, không đề xuất thêm dịch vụ được nữa.'}
-                </span>
+              {(order.status === 'IN_CARE' || order.status === 'HANDOVER_IN_PROGRESS') && isAddonBlocked(order) && (
+                <span className="text-xs text-[#6E6A8A] max-w-xs">{addonBlockedReason(order)}</span>
               )}
             </div>
 
@@ -1431,7 +1428,7 @@ export default function ProviderOrderDetailPage() {
                 <p className="text-sm font-semibold text-[#4B4764]">
                   Đơn hàng này chưa có dịch vụ phát sinh ngoài gói nào.
                 </p>
-                {(order.status === 'IN_CARE' || order.status === 'HANDOVER_IN_PROGRESS') && (
+                {(order.status === 'IN_CARE' || order.status === 'HANDOVER_IN_PROGRESS') && !isAddonBlocked(order) && (
                   <p className="text-xs text-[#8B86A4] max-w-lg mx-auto">
                     Trong quá trình khám nhận cây hoặc chăm sóc nếu phát hiện cây bị nấm bệnh, cần thay chậu, phun thuốc đặc trị... nhà vườn hãy bấm nút <strong>"+ Đề xuất dịch vụ thêm"</strong> để gửi báo giá cho khách duyệt.
                     {order.status === 'HANDOVER_IN_PROGRESS' && ' (Khách sẽ xác nhận và thanh toán sau khi cây vào giai đoạn Đang chăm sóc).'}

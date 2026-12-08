@@ -66,8 +66,12 @@ interface PlantFormDraft {
   flowerSpikeCount?: number;
   budCount?: number;
   flowerCount?: number;
-  photos: Record<CareEvidenceType, string>;
+  photos: Record<CareEvidenceType, string[]>;
 }
+
+/** BE CareReportPlantDto.photos: 1–8 ảnh mỗi cây, mỗi loại được nhiều ảnh. */
+const MAX_PHOTOS_PER_PLANT = 8;
+const photoCount = (d: PlantFormDraft) => Object.values(d.photos).reduce((n, list) => n + list.length, 0);
 
 /** Khoảng gói cam kết dưới ô đo; ngoài khoảng tô đỏ (BE gắn cờ environmentCheck khi đọc báo cáo). */
 function EnvHint({ value, min, max, unit }: { value?: number | null; min: number; max: number; unit: string }) {
@@ -93,10 +97,10 @@ function createInitialPlantDraft(plant: OrderPlantSummary): PlantFormDraft {
     overallHealth: 'GOOD',
     note: '',
     photos: {
-      OVERVIEW: '',
-      LEAF: '',
-      STEM: '',
-      ROOT: '',
+      OVERVIEW: [],
+      LEAF: [],
+      STEM: [],
+      ROOT: [],
     },
   };
 }
@@ -197,22 +201,33 @@ function NewReportPageContent() {
     setPlantDrafts((prev) => prev.map((item, idx) => (idx === index ? { ...item, ...patch } : item)));
   };
 
-  const updatePlantPhoto = (index: number, type: CareEvidenceType, url: string) => {
+  const removePlantPhoto = (index: number, type: CareEvidenceType, at: number) => {
     setPlantDrafts((prev) =>
       prev.map((item, idx) =>
-        idx === index ? { ...item, photos: { ...item.photos, [type]: url } } : item
+        idx === index ? { ...item, photos: { ...item.photos, [type]: item.photos[type].filter((_, i) => i !== at) } } : item
       )
     );
   };
 
-  const handleUploadPlantPhoto = async (index: number, type: CareEvidenceType, file?: File) => {
-    if (!file) return;
-    const key = `${index}-${type}`;
-    setUploadingPhotoKey(key);
+  const handleUploadPlantPhotos = async (index: number, type: CareEvidenceType, fileList?: FileList | null) => {
+    const files = Array.from(fileList ?? []);
+    if (files.length === 0) return;
+    const room = MAX_PHOTOS_PER_PLANT - photoCount(plantDrafts[index]);
+    if (room <= 0) return;
+    const picked = files.slice(0, room);
+    if (files.length > room) message.warning(`Mỗi cây tối đa ${MAX_PHOTOS_PER_PLANT} ảnh, chỉ tải ${room} ảnh đầu.`);
+    setUploadingPhotoKey(`${index}-${type}`);
     try {
-      const uploaded = await providerApi.uploadDocument(file);
-      updatePlantPhoto(index, type, uploaded.url);
-      message.success(`Đã tải ${EVIDENCE_LABELS[type].toLowerCase()} thành công`);
+      for (const file of picked) {
+        const uploaded = await providerApi.uploadDocument(file);
+        setPlantDrafts((prev) =>
+          prev.map((item, idx) =>
+            idx === index && photoCount(item) < MAX_PHOTOS_PER_PLANT
+              ? { ...item, photos: { ...item.photos, [type]: [...item.photos[type], uploaded.url] } }
+              : item
+          )
+        );
+      }
     } catch (err: any) {
       const msg = err?.response?.data?.message || err?.message || 'Không thể tải ảnh lên.';
       message.error(msg);
@@ -236,28 +251,25 @@ function NewReportPageContent() {
     }
 
     for (const draft of plantDrafts) {
-      const overviewUrl = draft.photos.OVERVIEW?.trim();
-      if (!overviewUrl || !overviewUrl.startsWith('https://')) {
+      if (draft.photos.OVERVIEW.length === 0) {
         message.error(`Cây "${draft.plantName}" bắt buộc có Ảnh toàn cảnh.`);
         return;
       }
-      if (draft.leafCondition === 'POOR' && !draft.photos.LEAF?.trim()) {
+      if (draft.leafCondition === 'POOR' && draft.photos.LEAF.length === 0) {
         message.error(`Cây "${draft.plantName}" có lá chấm Xấu — bắt buộc tải Ảnh cận lá.`);
         return;
       }
-      if (draft.stemCondition === 'POOR' && !draft.photos.STEM?.trim()) {
+      if (draft.stemCondition === 'POOR' && draft.photos.STEM.length === 0) {
         message.error(`Cây "${draft.plantName}" có thân chấm Xấu — bắt buộc tải Ảnh cận thân.`);
         return;
       }
-      if (draft.rootCondition === 'POOR' && !draft.photos.ROOT?.trim()) {
+      if (draft.rootCondition === 'POOR' && draft.photos.ROOT.length === 0) {
         message.error(`Cây "${draft.plantName}" có rễ chấm Xấu — bắt buộc tải Ảnh cận rễ.`);
         return;
       }
       if (
         draft.hasPestDisease &&
-        !draft.photos.LEAF?.trim() &&
-        !draft.photos.STEM?.trim() &&
-        !draft.photos.ROOT?.trim()
+        draft.photos.LEAF.length + draft.photos.STEM.length + draft.photos.ROOT.length === 0
       ) {
         message.error(`Cây "${draft.plantName}" có sâu bệnh — cần ít nhất 1 ảnh cận (Lá, Thân hoặc Rễ).`);
         return;
@@ -281,13 +293,13 @@ function NewReportPageContent() {
         plants: plantDrafts.map((draft) => {
           const photos: CreateCareReportPhotoPayload[] = (
             ['OVERVIEW', 'LEAF', 'STEM', 'ROOT'] as CareEvidenceType[]
-          )
-            .filter((t) => draft.photos[t]?.trim())
-            .map((t) => ({
+          ).flatMap((t) =>
+            draft.photos[t].map((url, i, list) => ({
               evidenceType: t,
-              photoUrl: draft.photos[t].trim(),
-              caption: `${EVIDENCE_LABELS[t]} - ${draft.plantName}`,
-            }));
+              photoUrl: url,
+              caption: `${EVIDENCE_LABELS[t]}${list.length > 1 ? ` ${i + 1}` : ''} - ${draft.plantName}`,
+            }))
+          );
 
           return {
             plantId: draft.plantId,
@@ -404,19 +416,22 @@ function NewReportPageContent() {
                     const open = periods.find((p) => p.status === 'OPEN');
                     const next = periods.find((p) => p.status === 'UPCOMING');
                     const missed = selectedOrderSchedule.missedCount ?? 0;
+                    // Cửa sổ 1 ngày (tần suất ≤ 2 ngày) ghi "vào ngày", nhiều ngày ghi "từ … đến …".
+                    const when = (p: { openDate: string | null; closeDate: string | null }) =>
+                      p.openDate === p.closeDate ? `vào ngày ${ddmm(p.closeDate)}` : `từ ${ddmm(p.openDate)} đến ${ddmm(p.closeDate)}`;
                     return (
                       <Alert
-                        type={open ? 'info' : 'warning'}
+                        type={open ? 'success' : 'info'}
                         showIcon
                         icon={<ClockCircleOutlined />}
                         message={
                           open
-                            ? `Đang mở nộp Kỳ ${open.periodIndex}: ${open.openDate === open.closeDate ? 'chỉ ngày ' + ddmm(open.closeDate) : ddmm(open.openDate) + ' – ' + ddmm(open.closeDate)}`
+                            ? `Đang nộp được báo cáo kỳ ${open.periodIndex}. Nộp ${when(open)}.`
                             : next
-                              ? `Chưa tới kỳ nộp. Kỳ ${next.periodIndex} mở ${ddmm(next.openDate)} – ${ddmm(next.closeDate)}`
+                              ? `Chưa tới ngày nộp báo cáo kỳ ${next.periodIndex}. Nộp ${when(next)}.`
                               : 'Đã hết các kỳ báo cáo của gói.'
                         }
-                        description={`Đã nộp ${selectedOrderSchedule.submittedCount}/${selectedOrderSchedule.totalPeriods} kỳ${missed > 0 ? ` · Bỏ lỡ ${missed} kỳ (đã khoá, không nộp bù)` : ''}`}
+                        description={`Đã nộp ${selectedOrderSchedule.submittedCount} trên ${selectedOrderSchedule.totalPeriods} báo cáo${missed > 0 ? ` · Bỏ lỡ ${missed} kỳ, không nộp bù được` : ''}`}
                       />
                     );
                   })()}
@@ -699,9 +714,7 @@ function NewReportPageContent() {
                           <div className="p-4 rounded-xl bg-[#F6F4FC] border border-[#ECE7FA] space-y-3">
                             <div className="flex items-center gap-2 text-xs font-bold text-[#6027D2]">
                               <CameraOutlined />
-                              <span>
-                                Ảnh minh chứng (Bắt buộc Ảnh toàn cảnh; thêm ảnh cận nếu chấm Xấu hoặc có sâu bệnh)
-                              </span>
+                              <span>Ảnh minh chứng</span>
                             </div>
 
                             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
@@ -712,51 +725,55 @@ function NewReportPageContent() {
                                   (type === 'STEM' && draft.stemCondition === 'POOR') ||
                                   (type === 'ROOT' && draft.rootCondition === 'POOR');
                                 const uploading = uploadingPhotoKey === `${idx}-${type}`;
-                                const currentUrl = draft.photos[type];
+                                const urls = draft.photos[type];
+                                const full = photoCount(draft) >= MAX_PHOTOS_PER_PLANT;
 
                                 return (
                                   <div
                                     key={type}
-                                    className="bg-white rounded-xl border border-[#ECE7FA] p-3 flex flex-col justify-between gap-2.5"
+                                    className="bg-white rounded-xl border border-[#ECE7FA] p-3 flex flex-col gap-2.5"
                                   >
-                                    <div className="flex items-center justify-between">
-                                      <span className="text-xs font-bold text-[#1E1B2E]">
-                                        {EVIDENCE_LABELS[type]}
-                                        {isRequired ? <span className="text-red-500"> *</span> : null}
-                                      </span>
-                                      {currentUrl && (
-                                        <button
-                                          type="button"
-                                          onClick={() => updatePlantPhoto(idx, type, '')}
-                                          className="text-red-500 hover:text-red-700 text-xs"
-                                          title="Xóa ảnh"
-                                        >
-                                          <DeleteOutlined />
-                                        </button>
-                                      )}
-                                    </div>
+                                    <span className="text-xs font-bold text-[#1E1B2E] whitespace-nowrap">
+                                      {EVIDENCE_LABELS[type]}
+                                      {isRequired ? <span className="text-red-500"> *</span> : null}
+                                    </span>
 
-                                    {currentUrl ? (
-                                      <img
-                                        src={currentUrl}
-                                        alt={EVIDENCE_LABELS[type]}
-                                        className="w-full h-28 rounded-lg object-cover border border-[#ECE7FA]"
-                                      />
+                                    {urls.length > 0 ? (
+                                      <div className="grid grid-cols-2 gap-1.5">
+                                        {urls.map((url, i) => (
+                                          <div key={url + i} className="relative">
+                                            <img src={url} alt={`${EVIDENCE_LABELS[type]} ${i + 1}`} className="w-full h-20 rounded-lg object-cover border border-[#ECE7FA]" />
+                                            <button
+                                              type="button"
+                                              onClick={() => removePlantPhoto(idx, type, i)}
+                                              className="absolute top-1 right-1 w-6 h-6 rounded-full bg-white/90 text-red-500 hover:text-red-700 flex items-center justify-center shadow"
+                                              title="Xóa ảnh"
+                                              aria-label="Xóa ảnh"
+                                            >
+                                              <DeleteOutlined />
+                                            </button>
+                                          </div>
+                                        ))}
+                                      </div>
                                     ) : (
-                                      <div className="w-full h-28 rounded-lg bg-[#F8F6FE] border border-dashed border-[#DDD6FE] flex flex-col items-center justify-center text-[#8B86A4] gap-1">
+                                      <div className="w-full h-20 rounded-lg bg-[#F8F6FE] border border-dashed border-[#DDD6FE] flex items-center justify-center text-[#8B86A4]">
                                         <CameraOutlined className="text-lg" />
-                                        <span className="text-[11px]">Chưa có ảnh</span>
                                       </div>
                                     )}
 
-                                    <label className="w-full cursor-pointer inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#F6F4FC] border border-[#DDD6FE] text-xs font-semibold text-[#6027D2] hover:bg-[#EDE9FE]">
+                                    <label className={`w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-semibold whitespace-nowrap ${full ? 'bg-gray-50 border-gray-200 text-gray-400 cursor-not-allowed' : 'cursor-pointer bg-[#F6F4FC] border-[#DDD6FE] text-[#6027D2] hover:bg-[#EDE9FE]'}`}>
                                       {uploading ? <Spin size="small" /> : <UploadOutlined />}
-                                      <span>{currentUrl ? 'Đổi ảnh' : 'Tải ảnh lên'}</span>
+                                      <span>{full ? 'Đủ 8 ảnh' : 'Thêm ảnh'}</span>
                                       <input
                                         type="file"
+                                        multiple
+                                        disabled={full || uploading}
                                         accept="image/jpeg,image/png,image/webp"
                                         style={{ display: 'none' }}
-                                        onChange={(e) => handleUploadPlantPhoto(idx, type, e.target.files?.[0])}
+                                        onChange={(e) => {
+                                          handleUploadPlantPhotos(idx, type, e.target.files);
+                                          e.target.value = '';
+                                        }}
                                       />
                                     </label>
                                   </div>

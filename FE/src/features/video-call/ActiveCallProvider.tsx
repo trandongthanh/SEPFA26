@@ -295,6 +295,13 @@ export default function ActiveCallProvider({ children }: { children: React.React
           <StreamCall call={call}>
             {/* Tiếng đối phương phát ở đây cho mọi trang (màn gọi không phát riêng nữa → không bị đôi tiếng). */}
             <RemoteAudio />
+            {/* Như Zalo: bên kia đã vào rồi bấm tắt / rời phòng → kết thúc ngay, không ngồi lại phòng trống "Đang chờ…". */}
+            <EndWhenOtherLeaves
+              onAlone={() => {
+                if (!sessionRef.current) return;
+                void leaveCall().then(() => handleEndedByOther('COMPLETED'));
+              }}
+            />
             {!embedded && !isCallPage(pathname) && roomPath && (
               <MinimizedCall
                 session={session}
@@ -314,6 +321,27 @@ function RemoteAudio() {
   const participants = useParticipants();
   const remote = useMemo(() => participants.filter((p) => !p.isLocalParticipant), [participants]);
   return <ParticipantsAudio participants={remote} />;
+}
+
+/** Cuộc gọi 1-1: đối phương đã vào phòng rồi rời đi (bấm tắt, tắt app) → kết thúc ngay, gọi onAlone một lần. */
+function EndWhenOtherLeaves({ onAlone }: { onAlone: () => void }) {
+  const { useParticipants } = useCallStateHooks();
+  const participants = useParticipants();
+  const hasRemote = participants.some((p) => !p.isLocalParticipant);
+  const hadRemote = useRef(false);
+  const fired = useRef(false);
+  const onAloneRef = useRef(onAlone);
+  onAloneRef.current = onAlone;
+  useEffect(() => {
+    if (hasRemote) {
+      hadRemote.current = true;
+      return;
+    }
+    if (!hadRemote.current || fired.current) return;
+    fired.current = true;
+    onAloneRef.current();
+  }, [hasRemote]);
+  return null;
 }
 
 const EmptyUI = () => null;

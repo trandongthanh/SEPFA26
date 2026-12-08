@@ -53,6 +53,19 @@ class SocketService {
   private notificationReadListeners: Set<NotificationReadListener> = new Set();
   private hasAttemptedRefreshForToken: boolean = false;
   private expertChatListeners: Map<ExpertChatEvent, Set<(data: any) => void>> = new Map();
+  private connectListeners: Set<() => void> = new Set();
+
+  isConnected(): boolean {
+    return !!this.socket?.connected;
+  }
+
+  /** Gọi mỗi lần socket (nối lại) thành công — để tải bù các sự kiện bị lỡ lúc rớt mạng / chạy nền. */
+  onConnect(listener: () => void): () => void {
+    this.connectListeners.add(listener);
+    return () => {
+      this.connectListeners.delete(listener);
+    };
+  }
 
   /**
    * Kết nối WebSocket tới BE namespace /ws
@@ -97,6 +110,14 @@ class SocketService {
     s.on('connect', () => {
       this.hasAttemptedRefreshForToken = false;
       console.log('[SocketService] Connected to backend /ws');
+      // BE không gửi lại sự kiện phát lúc socket đang rớt → báo các màn tự tải lại dữ liệu.
+      this.connectListeners.forEach((listener) => {
+        try {
+          listener();
+        } catch (e) {
+          console.error(e);
+        }
+      });
     });
 
     s.on('connect_error', async (err: any) => {

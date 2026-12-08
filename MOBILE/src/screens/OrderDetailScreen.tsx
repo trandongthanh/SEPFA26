@@ -920,6 +920,7 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
             order={order}
             payAmount={isSettlementShown(order) ? null : provisionalGrandTotal}
             onOpenRecord={() => setRecordKind('IN')}
+            onOpenReturnRecord={() => setRecordKind('OUT')}
             onOpenClaim={() => setClaimsView('form')}
             cancelNode={
               order.status === 'PAID' ? (
@@ -960,9 +961,6 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
                 <Text style={[styles.actionBannerTitle, { color: '#C53030' }]}>
                   Đơn hàng đã quá hạn xử lý
                 </Text>
-                <Text style={styles.actionBannerSub}>
-                  Hệ thống đang tự động cập nhật trạng thái đơn này (trong vòng 1 phút). Kéo xuống để làm mới.
-                </Text>
               </View>
             </View>
           </View>
@@ -970,51 +968,7 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
 
         {/* Ký / thanh toán / xác nhận bàn giao: nội dung ở OrderStatusHero, nút ở thanh ghim đáy màn. */}
 
-        {order.status === 'RETURN_AWAITING_CONFIRM' && (
-          <View style={[styles.actionBannerCard, { borderColor: '#10B981', backgroundColor: '#ECFDF5' }]}>
-            <View style={styles.actionBannerHeader}>
-              <View style={[styles.actionIconCircle, { backgroundColor: '#D1FAE5' }]}>
-                <Ionicons name="leaf" size={22} color="#059669" />
-              </View>
-              <View style={{ flex: 1 }}>
-                <Text style={[styles.actionBannerTitle, { color: '#065F46' }]}>
-                  Xác nhận đã nhận lại cây
-                </Text>
-                <Text style={styles.actionBannerSub}>
-                  Nhà vườn đã hoàn tất bàn giao trả cây. Vui lòng kiểm tra cây và bấm xác nhận hoàn tất đơn hàng.
-                </Text>
-                {order.returnHandover?.customerConfirmDueAt && (
-                  <Text style={{ fontSize: 11, color: '#047857', marginTop: 4, fontWeight: '600' }}>
-                    Hạn xác nhận:{' '}
-                    {new Date(order.returnHandover.customerConfirmDueAt).toLocaleString('vi-VN')}
-                  </Text>
-                )}
-              </View>
-            </View>
-
-            {/* Biên bản trả cây: tình trạng lá / rễ / sâu bệnh, ghi chú và ảnh vườn chụp lúc trả từng cây. */}
-            <TouchableOpacity style={styles.recordLinkBtn} onPress={() => setRecordKind('OUT')} activeOpacity={0.85}>
-              <Ionicons name="reader-outline" size={16} color="#6027D2" />
-              <Text style={styles.recordLinkText}>Xem biên bản trả cây</Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={[styles.primaryActionBtn, { backgroundColor: '#059669' }]}
-              onPress={handleConfirmReturn}
-              disabled={confirmingReturn}
-              activeOpacity={0.85}
-            >
-              {confirmingReturn ? (
-                <ActivityIndicator size="small" color="#FFFFFF" />
-              ) : (
-                <>
-                  <Ionicons name="checkmark-circle" size={18} color="#FFFFFF" />
-                  <Text style={styles.primaryActionBtnText}>Xác nhận đã nhận lại cây</Text>
-                </>
-              )}
-            </TouchableOpacity>
-          </View>
-        )}
+        {/* Chờ nghiệm thu cây: nội dung ở OrderStatusHero, nút "Xác nhận đã nhận lại cây" ở thanh ghim đáy. */}
 
         {/* Khách rút / huỷ đơn / không giao cây — tự ẩn ở trạng thái BE không cho huỷ */}
         {/* Ký / thanh toán / chờ xác nhận bàn giao: nút nằm ở thanh ghim đáy; đã thanh toán: nằm trong thẻ trạng thái. */}
@@ -2130,7 +2084,9 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
                   ? { label: 'Xem & ký hợp đồng', icon: 'create-outline' as const, onPress: handleOpenContract, busy: contractLoading }
                   : primaryAction === 'pay'
                     ? { label: 'Thanh toán bằng VietQR', icon: 'qr-code-outline' as const, onPress: handleOpenPayment, busy: paymentLoading }
-                    : { label: 'Xác nhận bàn giao', icon: 'checkmark-done' as const, onPress: handleConfirmHandover, busy: confirmingHandover };
+                    : primaryAction === 'confirmReturn'
+                      ? { label: 'Xác nhận đã nhận lại cây', icon: 'checkmark-done' as const, onPress: handleConfirmReturn, busy: confirmingReturn }
+                      : { label: 'Xác nhận bàn giao', icon: 'checkmark-done' as const, onPress: handleConfirmHandover, busy: confirmingHandover };
               return (
                 <TouchableOpacity
                   style={styles.barPrimary}
@@ -2302,8 +2258,15 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
                 'Điều 8 – Giải quyết tranh chấp: Mọi tranh chấp được ưu tiên đối soát, hòa giải dựa trên hình ảnh ban đầu, video call và biên bản bàn giao lưu giữ trên LanCare Hub.',
                 'Điều 9 – Hiệu lực hợp đồng: Hợp đồng điện tử có hiệu lực kể từ khi cả hai bên hoàn tất ký xác nhận điện tử trên hệ thống và có giá trị pháp lý theo Luật Giao dịch điện tử số 20/2023/QH15.',
               ];
-              const clausesToRender = (contractData.clauses && contractData.clauses.length > 0)
-                ? contractData.clauses
+              // BE vẫn in "120%" ở Điều 3, 4 nhưng tiền đền thật chỉ 100% giá khai (handover.service.ts)
+              // → còn "120%" thì thay bằng câu 100% ở trên; BE sửa xong thì in theo BE.
+              const clausesToRender: string[] = (contractData.clauses && contractData.clauses.length > 0)
+                ? contractData.clauses.map((clause: string) => {
+                    if (!clause.includes('120%')) return clause;
+                    if (/^Điều 3\b/.test(clause)) return defaultClauses[2];
+                    if (/^Điều 4\b/.test(clause)) return defaultClauses[3];
+                    return clause.replace(/120%/g, '100%');
+                  })
                 : defaultClauses;
 
               return (
@@ -3823,7 +3786,7 @@ const styles = StyleSheet.create({
   pills: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 12 },
   pill: {
     flexGrow: 1,
-    flexBasis: '30%',
+    flexBasis: 'auto',
     minWidth: 104,
     minHeight: 44,
     flexDirection: 'row',
