@@ -132,6 +132,7 @@ export class OrchidPricesService {
       id: index,
       species: item.species,
       price_vnd: item.price_vnd,
+      unit: item.unit,
       observed_date: item.observed_date,
       source_name: item.source_name,
       source_url: item.source_url,
@@ -139,9 +140,11 @@ export class OrchidPricesService {
     }));
     const prompt = [
       'Bạn là bộ kiểm tra dữ liệu giá lan tại Việt Nam.',
-      'Chỉ giữ mẫu thể hiện giá của cây lan trưởng thành/nguyên cây/giò hoặc chậu cây có thể quy về cây.',
-      'Loại bỏ giá cành hoa, bông, ngồng, kie, mầm, cây con, chai mô, phụ kiện, phí vận chuyển, nhiệt độ hoặc thông tin không phải giá.',
+      'Giữ các mẫu giá lan nếu là giá bán thật và ghi rõ hoặc suy ra được đơn vị. Đơn vị hợp lệ gồm mature_plant (cây trưởng thành/giò/chậu cây), branch (cành/nhánh/thân), seedling (cây con/cây giống/kie/mầm) và kilogram (kg/cân).',
+      'Không loại bỏ chỉ vì mẫu là cành, cây con hoặc kg; phải giữ đúng unit của mẫu và không quy đổi giữa các đơn vị.',
+      'Chỉ loại bỏ phụ kiện, phí vận chuyển, giá chăm sóc hoặc nội dung không phải giá lan.',
       'Không được sửa price_vnd, không được tạo giá mới và không được tự thêm loài. Chỉ quyết định keep hoặc reject dựa trên note/ngữ cảnh.',
+      'Không loại chỉ vì tên loài đang ở dạng tiếng Anh; tên hiển thị cuối cùng lấy từ catalog tiếng Việt.',
       'Phải trả đủ đúng một decision cho mọi id.',
       JSON.stringify(input),
     ].join('\n');

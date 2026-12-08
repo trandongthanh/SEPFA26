@@ -26,19 +26,15 @@ def build_report(request: PriceAggregationRequest, generated_at: date) -> PriceR
     excluded: list[PriceObservation] = []
 
     for observation in request.observations:
-        valid = (
-            observation.unit.value == "mature_plant"
-            and observation.mature_plant_confirmed
-            and window_start <= observation.observed_date <= request.as_of
-        )
+        valid = window_start <= observation.observed_date <= request.as_of
         (included if valid else excluded).append(observation)
 
-    groups: dict[str, list[PriceObservation]] = defaultdict(list)
+    groups: dict[tuple[str, str], list[PriceObservation]] = defaultdict(list)
     for observation in included:
-        groups[observation.species].append(observation)
+        groups[(observation.species, observation.unit.value)].append(observation)
 
     summaries: list[PriceSummary] = []
-    for species, values in sorted(groups.items()):
+    for (species, _unit), values in sorted(groups.items()):
         latest = max(values, key=lambda item: item.observed_date)
         lowest = min(item.price_vnd for item in values)
         highest = max(item.price_vnd for item in values)

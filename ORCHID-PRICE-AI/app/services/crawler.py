@@ -30,9 +30,7 @@ MATURE_RANGE_RE = re.compile(
 DATE_RE = re.compile(r"\b(20\d{2})[-/.](\d{1,2})[-/.](\d{1,2})\b")
 MATURE_WORDS = ("nguyên cây", "cây trưởng thành", "cây lan", "giò lan", "chậu lan", "đồng/cây", "đồng / cây", "k/cây", "k/cay", "/cây", "/cay", "mỗi cây", "bán tại vườn", "cây tại vườn")
 REJECT_WORDS = (
-    "cành cắt", "cành hoa", "bó hoa", "chậu hoa", "phụ kiện", "cây giống", "cây con",
-    "chai mô", "kie", "mầm", "ngồng", "tác phẩm", "nhiệt độ", "ánh sáng", "độ c",
-    "năm thứ", "/kg", "đồng/kg", "đồng / kg", "giá theo thân", "/thân", "đồng/thân", "đồng / thân"
+    "chậu hoa", "phụ kiện", "tác phẩm", "nhiệt độ", "ánh sáng", "độ c",
 )
 BLOCKED_DISCOVERY_DOMAINS = ("facebook.com", "fb.com", "youtube.com", "youtu.be", "tiktok.com", "zalo.me")
 MIN_MATURE_PRICE_VND = 10_000
@@ -53,7 +51,7 @@ def _clean_text(html: str) -> str:
 
 
 def _number(raw: str, unit: str | None) -> int:
-    normalized = raw.strip().replace(".", "").replace(",", ".")
+    normalized = raw.strip().strip(".,").replace(".", "").replace(",", ".")
     value = float(normalized)
     unit = (unit or "").lower()
     if unit in {"triệu", "trieu", "m"}:
@@ -84,8 +82,20 @@ def _is_mature_context(context: str) -> bool:
     # Cho phép lấy mẫu ứng viên ở bước crawler; LLM ở BE sẽ kiểm tra lại ngữ cảnh
     # cây trưởng thành và loại giá cành/bông/cây con trước khi tính bảng cuối.
     return any(word in lowered for word in MATURE_WORDS) or any(word in lowered for word in (
-        "giá", "bán", "sản phẩm", "đặt mua", "mua ngay", "add to cart", "vườn lan"
+        "giá", "bán", "sản phẩm", "đặt mua", "mua ngay", "add to cart", "vườn lan",
+        "cành", "nhánh", "thân", "cây con", "cây giống", "kie", "theo cân", "theo kg", "kg"
     ))
+
+
+def _price_unit(context: str) -> tuple[str, bool]:
+    lowered = context.lower()
+    if any(word in lowered for word in ("/kg", "đồng/kg", "đồng / kg", "theo cân", "giá cân", "theo kg", "kilogram", "kg")):
+        return "kilogram", False
+    if any(word in lowered for word in ("cành", "nhánh", "thân", "/thân", "đồng/thân", "đồng / thân")):
+        return "branch", False
+    if any(word in lowered for word in ("cây giống", "cây con", "chai mô", "kie", "mầm", "ngồng", "seedling")):
+        return "seedling", False
+    return "mature_plant", True
 
 
 def _sentence_context(text: str, start: int, end: int) -> str:
@@ -106,7 +116,7 @@ def _bounded_context(text: str, start: int, end: int) -> str:
 
 def _has_local_reject_marker(text: str, start: int, end: int) -> bool:
     local = text[max(0, start - 90):min(len(text), end + 90)].lower()
-    return any(word in local for word in ("cành", "bông", "cây giống", "cây con", "chai mô", "kie", "mầm", "ngồng", "giá theo thân", "/thân"))
+    return any(word in local for word in ("phụ kiện", "phí vận chuyển", "nhiệt độ", "ánh sáng", "độ c", "hướng dẫn"))
 
 
 def _species_for_context(source, context: str) -> str:
@@ -167,10 +177,10 @@ def _catalog_match(source, text: str, start: int, end: int, catalog: list[Catalo
             folded_default = _fold(source.default_species)
             for entry in catalog:
                 if folded_default in {_fold(entry.species), _fold(entry.vietnamese_name), *(_fold(alias) for alias in entry.aliases)}:
-                    return entry.species
+                    return entry.vietnamese_name or entry.species
         return None
     entry = max(matches, key=lambda item: (item[0], item[1]))[2]
-    return entry.species
+    return entry.vietnamese_name or entry.species
 
 
 def _extract_observations(source, html: str, as_of: date, catalog: list[CatalogEntry]) -> list[PriceObservation]:
@@ -193,6 +203,7 @@ def _extract_observations(source, html: str, as_of: date, catalog: list[CatalogE
         catalog_match = _catalog_match(source, text, match.start(), match.end(), catalog)
         if not catalog_match:
             continue
+        unit, mature = _price_unit(context)
         rows.append(PriceObservation(
             species=catalog_match,
             price_vnd=round((low + high) / 2),
@@ -200,8 +211,9 @@ def _extract_observations(source, html: str, as_of: date, catalog: list[CatalogE
             source_name=source.name,
             source_url=source.url,
             source_type=source.source_type,
-            mature_plant_confirmed=True,
-            note=f"Khoảng giá cây trưởng thành được trích xuất: {low:,}–{high:,} VND; ngữ cảnh: {context[:240]}",
+            unit=unit,
+            mature_plant_confirmed=mature,
+            note=f"Đơn vị {unit}; khoảng giá được trích xuất: {low:,}–{high:,} VND; ngữ cảnh: {context[:240]}",
         ))
 
     for match in PRICE_RE.finditer(text):
@@ -214,8 +226,6 @@ def _extract_observations(source, html: str, as_of: date, catalog: list[CatalogE
             context = text[start:end]
         local_after = text[match.end():match.end() + 60].lower()
         stem_marker = local_after.find("nguyên cây")
-        if re.search(r"\b(cành|bông)\b", local_after[:min(stem_marker if stem_marker >= 0 else len(local_after), 30)]):
-            continue
         low = _number(match.group("low"), match.group("low_unit") or match.group("high_unit"))
         high = _number(match.group("high"), match.group("high_unit") or match.group("low_unit"))
         if low < MIN_MATURE_PRICE_VND or high < MIN_MATURE_PRICE_VND or high < low or (low, high) in seen or (not match.group("low_unit") and not match.group("high_unit") and low < 1000):
@@ -226,6 +236,7 @@ def _extract_observations(source, html: str, as_of: date, catalog: list[CatalogE
         catalog_match = _catalog_match(source, text, match.start(), match.end(), catalog)
         if not catalog_match:
             continue
+        unit, mature = _price_unit(context)
         rows.append(PriceObservation(
             species=catalog_match,
             price_vnd=round((low + high) / 2),
@@ -233,8 +244,9 @@ def _extract_observations(source, html: str, as_of: date, catalog: list[CatalogE
             source_name=source.name,
             source_url=source.url,
             source_type=source.source_type,
-            mature_plant_confirmed=True,
-            note=f"Khoảng giá được trích xuất: {low:,}–{high:,} VND; ngữ cảnh: {context[:240]}",
+            unit=unit,
+            mature_plant_confirmed=mature,
+            note=f"Đơn vị {unit}; khoảng giá được trích xuất: {low:,}–{high:,} VND; ngữ cảnh: {context[:240]}",
         ))
 
     if rows:
@@ -250,8 +262,6 @@ def _extract_observations(source, html: str, as_of: date, catalog: list[CatalogE
             context = text[start:end]
         local_after = text[match.end():match.end() + 60].lower()
         stem_marker = local_after.find("nguyên cây")
-        if re.search(r"\b(cành|bông)\b", local_after[:min(stem_marker if stem_marker >= 0 else len(local_after), 30)]):
-            continue
         if not _is_mature_context(context):
             continue
         price = _number(match.group("value"), match.group("unit"))
@@ -260,6 +270,7 @@ def _extract_observations(source, html: str, as_of: date, catalog: list[CatalogE
             catalog_match = _catalog_match(source, text, match.start(), match.end(), catalog)
             if not catalog_match:
                 continue
+            unit, mature = _price_unit(context)
             rows.append(PriceObservation(
                 species=catalog_match,
                 price_vnd=price,
@@ -267,8 +278,9 @@ def _extract_observations(source, html: str, as_of: date, catalog: list[CatalogE
                 source_name=source.name,
                 source_url=source.url,
                 source_type=source.source_type,
-                mature_plant_confirmed=True,
-                note=f"Giá đơn được trích xuất; ngữ cảnh: {context[:240]}",
+                unit=unit,
+                mature_plant_confirmed=mature,
+                note=f"Đơn vị {unit}; giá đơn được trích xuất; ngữ cảnh: {context[:240]}",
             ))
     return rows
 
@@ -289,46 +301,54 @@ def _unwrap_search_url(href: str) -> str | None:
     return href
 
 
-def _discover_sources(client: httpx.Client, catalog: list[CatalogEntry], existing_urls: set[str], limit_per_species: int) -> list[CrawlSource]:
-    discovered: list[CrawlSource] = []
-    seen = set(existing_urls)
-    for entry in catalog:
-        if not entry.is_orchid:
-            continue
-        search_name = entry.vietnamese_name or entry.species
-        query = f'"{search_name}" giá lan cây trưởng thành OR giò lan'
-        try:
+def _discover_one_entry(entry: CatalogEntry, limit_per_species: int) -> list[CrawlSource]:
+    if not entry.is_orchid or limit_per_species <= 0:
+        return []
+    search_name = entry.vietnamese_name or entry.species
+    query = f'"{search_name}" giá lan cây trưởng thành OR giò lan'
+    try:
+        with httpx.Client(headers={"User-Agent": USER_AGENT}, follow_redirects=True) as client:
             search_url = f"https://html.duckduckgo.com/html/?q={quote_plus(query)}"
             response = client.get(search_url, timeout=8.0)
             response.raise_for_status()
             result_links = []
             soup = BeautifulSoup(response.text, "lxml")
             result_links.extend((link.get_text(" ", strip=True), link.get("href", "")) for link in soup.select("a.result__a"))
-            # DuckDuckGo may return a consent/queue page to non-browser clients.
-            # Jina's public reader exposes the same public result page as Markdown.
             if not result_links:
                 reader = client.get(f"https://r.jina.ai/http://html.duckduckgo.com/html/?q={quote_plus(query)}", timeout=15.0)
                 reader.raise_for_status()
                 result_links.extend(re.findall(r"## \[([^\]]+)\]\((https?://[^)]+)\)", reader.text))
-            count = 0
+            found: list[CrawlSource] = []
             for title, href in result_links:
                 url = _unwrap_search_url(href)
-                if not url or url in seen:
+                if not url:
                     continue
-                seen.add(url)
-                title = title or search_name
-                discovered.append(CrawlSource(
-                    name=f"Tự tìm: {title[:100]}",
+                found.append(CrawlSource(
+                    name=f"Tự tìm: {(title or search_name)[:100]}",
                     url=url,
                     source_type="discovered",
                     price_scope=f"Nguồn tự tìm cho {search_name}",
                     default_species=entry.species,
                 ))
-                count += 1
-                if count >= limit_per_species:
+                if len(found) >= limit_per_species:
                     break
-        except Exception:
-            continue
+            return found
+    except Exception:
+        return []
+
+
+def _discover_sources(client: httpx.Client, catalog: list[CatalogEntry], existing_urls: set[str], limit_per_species: int) -> list[CrawlSource]:
+    discovered: list[CrawlSource] = []
+    seen = set(existing_urls)
+    entries = [entry for entry in catalog if entry.is_orchid]
+    with ThreadPoolExecutor(max_workers=8) as executor:
+        futures = [executor.submit(_discover_one_entry, entry, limit_per_species) for entry in entries]
+        for future in as_completed(futures):
+            for source in future.result():
+                if str(source.url) in seen:
+                    continue
+                seen.add(str(source.url))
+                discovered.append(source)
     return discovered
 
 
