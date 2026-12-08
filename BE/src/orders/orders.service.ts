@@ -325,9 +325,9 @@ export class OrdersService {
       throw new BadRequestException('PLANT_COUNT_EXCEEDS_PACKAGE');
     }
 
-    // 7. Giá khai từng cây nằm trong khoảng gói cho phép.
+    // 7. Giá khai từng cây phải > 0 — không có trần (BR-113).
     for (const plant of dto.plants) {
-      this.assertDeclaredValueInRange(plant, pkg);
+      this.assertDeclaredValuePositive(plant);
     }
 
     // 8. Kiểm bảng giá có bậc bật (rỗng → 503, chưa gọi Google), rồi đo km (Google, lỗi → 503)
@@ -1753,11 +1753,9 @@ export class OrdersService {
     return order;
   }
 
-  // declaredValue phải > 0, ≥ min (nếu gói có), ≤ max (nếu gói có) — so bằng BigInt.
-  private assertDeclaredValueInRange(
-    plant: CreateOrderPlantDto,
-    pkg: ServicePackage,
-  ) {
+  // declaredValue phải > 0 (so bằng BigInt). Gói không còn khoảng min/max (BR-113:
+  // không đặt trần giá khai; khai cao đã có tiền bảo đảm khai giá — BR-138).
+  private assertDeclaredValuePositive(plant: CreateOrderPlantDto) {
     // D3: khai giá (isValueDeclared=true) thì BẮT BUỘC có declaredValue —
     // không thì lúc nhận cây mức đền của cây khai giá không có số để lấy.
     if (plant.isValueDeclared === true && plant.declaredValue === undefined) {
@@ -1766,15 +1764,8 @@ export class OrdersService {
     if (plant.declaredValue === undefined) {
       return;
     }
-    const value = BigInt(plant.declaredValue);
-    const min = pkg.minDeclaredValue ? BigInt(pkg.minDeclaredValue) : null;
-    const max = pkg.maxDeclaredValue ? BigInt(pkg.maxDeclaredValue) : null;
-    // D11: min là cận BAO HÀM (value < min mới loại) — đối xứng với max, khớp UI "từ ...đ".
-    if (
-      value <= 0n ||
-      (min !== null && value < min) ||
-      (max !== null && value > max)
-    ) {
+    // Giữ mã DECLARED_VALUE_OUT_OF_RANGE (mobile đã map) cho khai "0".
+    if (BigInt(plant.declaredValue) <= 0n) {
       throw new BadRequestException('DECLARED_VALUE_OUT_OF_RANGE');
     }
   }
