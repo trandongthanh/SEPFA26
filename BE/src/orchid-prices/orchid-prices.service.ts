@@ -105,12 +105,22 @@ export class OrchidPricesService {
   }
 
   private async aiFetch(path: string, init?: RequestInit) {
-    const base = (this.config.get<string>('ORCHID_PRICE_AI_URL') || 'http://localhost:8010').replace(/\/$/, '');
+    const configuredUrl = this.config.get<string>('ORCHID_PRICE_AI_URL') || 'http://localhost:8010';
+    // Cho phép xử lý trường hợp người dùng dán env theo dạng `https\://...` hoặc có dấu nháy.
+    const base = configuredUrl.replace(/[\\"']/g, '').replace(/\/$/, '');
     const timeoutMs = this.config.get<number>('ORCHID_PRICE_AI_TIMEOUT_MS') || 30_000;
-    const response = await fetch(`${base}${path}`, { ...init, signal: AbortSignal.timeout(timeoutMs), headers: { 'content-type': 'application/json', ...(init?.headers || {}) } });
-    const body = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(`ORCHID_AI_HTTP_${response.status}: ${JSON.stringify(body)}`);
-    return body as any;
+    const url = `${base}${path}`;
+    try {
+      const response = await fetch(url, { ...init, signal: AbortSignal.timeout(timeoutMs), headers: { 'content-type': 'application/json', ...(init?.headers || {}) } });
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(`ORCHID_AI_HTTP_${response.status}: ${JSON.stringify(body)}`);
+      return body as any;
+    } catch (error) {
+      if (error instanceof Error && error.message.startsWith('ORCHID_AI_HTTP_')) throw error;
+      const cause = (error as Error & { cause?: { code?: string; message?: string } }).cause;
+      const reason = cause?.code || cause?.message || (error instanceof Error ? error.message : String(error));
+      throw new Error(`ORCHID_AI_FETCH_FAILED url=${url} cause=${reason}`);
+    }
   }
 
   private async validateObservationsWithLlm(report: any): Promise<any | null> {
