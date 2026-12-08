@@ -113,8 +113,6 @@ describe('Gói chăm sóc chi tiết (e2e)', () => {
     reportFrequencyDays: 7,
     maxPlants: 10,
     basePrice: 200000,
-    minDeclaredValue: 100000,
-    maxDeclaredValue: 5000000,
     careSchedule: [
       {
         category: 'WATERING',
@@ -401,8 +399,8 @@ describe('Gói chăm sóc chi tiết (e2e)', () => {
     const [{ id: packageId }] = (await ctx.dataSource.query(
       `INSERT INTO service_packages
          (provider_id, name, duration_days, report_frequency_days, max_plants, base_price,
-          min_declared_value, max_declared_value, is_active, approval_status)
-       VALUES ($1, 'Gói cũ', 30, 7, 5, 200000, 100000, 5000000, true, 'APPROVED') RETURNING id`,
+          is_active, approval_status)
+       VALUES ($1, 'Gói cũ', 30, 7, 5, 200000, true, 'APPROVED') RETURNING id`,
       [profileId],
     )) as { id: string }[];
 
@@ -420,8 +418,6 @@ describe('Gói chăm sóc chi tiết (e2e)', () => {
       reportFrequencyDays: 7,
       maxPlants: 5,
       basePrice: 250000,
-      minDeclaredValue: 100000,
-      maxDeclaredValue: 5000000,
     };
     await request(http)
       .put(`${API}/providers/me/packages/${packageId}`)

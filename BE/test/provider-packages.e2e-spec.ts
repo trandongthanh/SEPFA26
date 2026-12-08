@@ -264,8 +264,6 @@ describe('Admin duyệt gói dịch vụ (e2e)', () => {
           reportFrequencyDays: 7,
           maxPlants: 5,
           basePrice: 200000,
-          minDeclaredValue: 100000,
-          maxDeclaredValue: 5000000,
           // Body hợp lệ đủ trường gói chi tiết → 400 chắc chắn đến từ ParseUUIDPipe, không phải DTO.
           careSchedule: [
             { category: 'WATERING', everyDays: 2, startDay: 1, detail: 'Tưới' },
