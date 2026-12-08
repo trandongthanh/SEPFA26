@@ -13,6 +13,7 @@ import {
   ShoppingOutlined,
   TeamOutlined,
   UserDeleteOutlined,
+  BarChartOutlined,
 } from '@ant-design/icons';
 import { App, Avatar, Dropdown, Menu } from 'antd';
 import type { MenuProps } from 'antd';
@@ -68,6 +69,7 @@ export default function AdminSidebar({ variant = 'fixed' }: { variant?: 'fixed' 
     if (pathname.startsWith('/admin/verify/customers')) return ['/admin/verify/customers'];
     if (pathname.startsWith('/admin/verify/packages')) return ['/admin/verify/packages'];
     if (pathname.startsWith('/admin/users')) return ['/admin/users'];
+    if (pathname.startsWith('/admin/orchid-price')) return ['/admin/orchid-price'];
     if (pathname.startsWith('/admin/disputes')) return ['/admin/disputes'];
     if (pathname.startsWith('/admin/abandon-reviews')) return ['/admin/abandon-reviews'];
     if (pathname.startsWith('/admin/legal-documents')) return ['/admin/legal-documents'];
@@ -153,6 +155,12 @@ export default function AdminSidebar({ variant = 'fixed' }: { variant?: 'fixed' 
       icon: <FileProtectOutlined />,
       label: 'Điều khoản & Chính sách',
       onClick: () => router.push('/admin/legal-documents'),
+    },
+    {
+      key: '/admin/orchid-price',
+      icon: <BarChartOutlined />,
+      label: 'Bảng giá lan AI',
+      onClick: () => router.push('/admin/orchid-price'),
     },
     {
       key: '/admin/users',

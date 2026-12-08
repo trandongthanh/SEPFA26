@@ -35,7 +35,7 @@ export class CreateOrderPlantDto {
   @IsBoolean()
   isValueDeclared?: boolean;
 
-  // bigint dạng chuỗi SỐ NGUYÊN (VNĐ) — khoảng min/max của gói do service check.
+  // bigint dạng chuỗi SỐ NGUYÊN (VNĐ) — service chặn ≤ 0; không có trần (BR-113).
   @IsOptional()
   @Matches(MONEY_INT, { message: 'declaredValue phải là số nguyên dương' })
   declaredValue?: string;

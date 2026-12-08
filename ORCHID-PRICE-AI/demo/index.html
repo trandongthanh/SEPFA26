@@ -1,0 +1,339 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>LanCare Hub - Demo thống kê giá lan</title>
+  <style>
+    :root { color-scheme: light; font-family: Inter, system-ui, -apple-system, sans-serif; }
+    body { margin: 0; background: #f3f7f4; color: #193229; }
+    main { max-width: 1180px; margin: 0 auto; padding: 28px 18px 60px; }
+    h1 { margin: 0 0 8px; color: #17603e; }
+    h2 { margin: 0 0 14px; font-size: 18px; }
+    p { color: #557267; }
+    .card { background: white; border: 1px solid #dce9e1; border-radius: 14px; padding: 18px; margin-top: 18px; box-shadow: 0 4px 15px #174b2610; }
+    .toolbar, .form-grid { display: grid; gap: 12px; }
+    .toolbar { grid-template-columns: 180px 1fr; align-items: end; }
+    .form-grid { grid-template-columns: repeat(4, minmax(120px, 1fr)); }
+    label { display: grid; gap: 5px; color: #416154; font-size: 13px; font-weight: 600; }
+    input, select { box-sizing: border-box; width: 100%; padding: 9px 10px; border: 1px solid #cbded2; border-radius: 8px; font: inherit; }
+    button { border: 0; border-radius: 8px; padding: 10px 14px; font-weight: 700; cursor: pointer; }
+    .primary { background: #198754; color: white; }
+    .secondary { background: #e7f3eb; color: #17603e; }
+    .danger { background: #fff0f0; color: #ad3030; padding: 7px 10px; }
+    .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+    .source-row { display: grid; grid-template-columns: 1.1fr 1fr 1fr 1fr 1fr 1fr auto; gap: 8px; align-items: end; padding: 12px 0; border-bottom: 1px solid #edf3ef; }
+    .source-row:first-child { padding-top: 0; }
+    table { width: 100%; border-collapse: collapse; font-size: 14px; }
+    th, td { text-align: left; padding: 10px 8px; border-bottom: 1px solid #e5eee8; vertical-align: top; }
+    th { color: #416154; background: #f6faf7; }
+    .muted { color: #71877c; font-size: 13px; }
+    .error { color: #a82727; white-space: pre-wrap; }
+    .empty { color: #71877c; padding: 18px 0; }
+    .catalog-row { display: grid; grid-template-columns: 1fr 1.2fr 1.8fr 1.5fr auto auto; gap: 8px; align-items: center; padding: 8px 0; border-bottom: 1px solid #edf3ef; }
+    .catalog-row input { padding: 7px 8px; }
+    .catalog-actions { display: flex; gap: 6px; }
+    @media (max-width: 900px) { .form-grid, .source-row { grid-template-columns: repeat(2, minmax(140px, 1fr)); } .toolbar { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+<main>
+  <h1>Demo thống kê giá lan</h1>
+  <p>Admin quản lý nguồn và danh mục, sau đó bấm quét để AI tự thu thập dữ liệu và sinh bảng giá trong 6 tháng gần nhất.</p>
+
+  <section class="card">
+    <h2>Nguồn web/báo chí để AI quét giá</h2>
+    <p class="muted">Chỉ thêm nguồn công khai. Không thêm Facebook group. Các nguồn mặc định được chọn vì có bảng giá, bài báo ghi nhận giá hoặc thông tin thị trường.</p>
+    <div class="form-grid">
+      <label>Tên nguồn<input id="sourceName" placeholder="Ví dụ: Nhà vườn ABC"></label>
+      <label>URL bắt buộc<input id="sourceUrl" type="url" placeholder="https://..."></label>
+      <label>Loại nguồn<select id="sourceType"><option value="website">Website bán hàng</option><option value="news">Báo chí</option><option value="official">Cơ quan/tổ chức</option></select></label>
+      <label>Phạm vi giá<input id="sourceScope" placeholder="Ví dụ: giá cây trưởng thành"></label>
+    </div>
+    <div class="actions">
+      <button class="primary" id="saveSourceBtn">Thêm nguồn quét giá</button>
+      <button class="primary" id="scanSourcesBtn">Quét AI và tạo bảng nháp</button>
+      <button class="secondary" id="resetSourcesBtn">Khôi phục nguồn mặc định</button>
+    </div>
+    <div id="sourceList" class="empty">Đang tải nguồn...</div>
+    <div id="scanStatus" class="muted"></div>
+  </section>
+
+  <section class="card">
+    <h2>Danh mục loài</h2>
+    <p class="muted">Mỗi loài phải có nguồn tham khảo. Các thay đổi của demo được lưu trong trình duyệt hiện tại.</p>
+    <div class="form-grid">
+      <label>Loài/chi<input id="catalogSpecies" placeholder="Ví dụ: Dendrobium"></label>
+      <label>Tên tiếng Việt<input id="catalogVietnamese" placeholder="Ví dụ: Hoàng thảo"></label>
+      <label>Nguồn bắt buộc<input id="catalogSource" type="url" placeholder="https://..."></label>
+    </div>
+    <div class="actions">
+      <button class="primary" id="saveCatalogBtn">Thêm vào danh mục</button>
+      <button class="secondary" id="resetCatalogBtn">Khôi phục danh mục mặc định</button>
+    </div>
+    <div id="catalogList" class="empty">Đang tải danh mục...</div>
+  </section>
+
+  <section class="card">
+    <h2>1. Thông tin lần thống kê</h2>
+    <div class="toolbar">
+      <label>Ngày thống kê
+        <input id="asOf" type="date">
+      </label>
+      <div class="muted">Công thức: (giá gần nhất + trung bình giá thấp/cao) / 2</div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>2. Dữ liệu AI quét được</h2>
+    <p class="muted">Các mẫu dưới đây chỉ để kiểm tra dữ liệu AI đã trích xuất, không nhập thủ công trong luồng chính.</p>
+    <div id="observations" class="empty">Chưa có dữ liệu. Hãy bấm “Quét AI và tạo bảng nháp”.</div>
+    <div id="error" class="error"></div>
+  </section>
+
+  <section class="card">
+    <h2>3. Kết quả</h2>
+    <div id="meta" class="muted"></div>
+    <div id="result" class="empty">Chưa có kết quả.</div>
+  </section>
+</main>
+
+<datalist id="speciesOptions"></datalist>
+
+<template id="rowTemplate">
+  <div class="source-row">
+    <label>Loài<input data-field="species" value="Dendrobium"></label>
+    <label>Giá VND<input data-field="price_vnd" type="number" min="1" placeholder="1000000"></label>
+    <label>Ngày<input data-field="observed_date" type="date"></label>
+    <label>Nguồn<input data-field="source_name" placeholder="Tên website/báo"></label>
+    <label>URL<input data-field="source_url" type="url" placeholder="https://..."></label>
+    <button class="danger" type="button" data-remove>Xóa</button>
+  </div>
+</template>
+
+<script>
+  const apiBase = window.location.origin;
+  const asOf = document.querySelector('#asOf');
+  const observations = document.querySelector('#observations');
+  const template = document.querySelector('#rowTemplate');
+  const errorBox = document.querySelector('#error');
+  const result = document.querySelector('#result');
+  const meta = document.querySelector('#meta');
+  const sourceList = document.querySelector('#sourceList');
+  const sourceName = document.querySelector('#sourceName');
+  const sourceUrl = document.querySelector('#sourceUrl');
+  const sourceType = document.querySelector('#sourceType');
+  const sourceScope = document.querySelector('#sourceScope');
+  const scanStatus = document.querySelector('#scanStatus');
+  const sourceKey = 'orchid-price-demo-sources';
+  let priceSources = [];
+  const catalogList = document.querySelector('#catalogList');
+  const catalogSpecies = document.querySelector('#catalogSpecies');
+  const catalogVietnamese = document.querySelector('#catalogVietnamese');
+  const catalogSource = document.querySelector('#catalogSource');
+  const catalogKey = 'orchid-price-demo-catalog';
+  const catalogVersionKey = 'orchid-price-demo-catalog-version';
+  const catalogVersion = '2-species-only-30';
+  let catalog = [];
+  let editingIndex = -1;
+
+  function saveSources() { localStorage.setItem(sourceKey, JSON.stringify(priceSources)); }
+
+  function renderSources() {
+    if (!priceSources.length) { sourceList.className = 'empty'; sourceList.textContent = 'Chưa có nguồn quét giá.'; return; }
+    sourceList.className = '';
+    sourceList.innerHTML = '';
+    priceSources.forEach((source, index) => {
+      const row = document.createElement('div'); row.className = 'catalog-row';
+      const name = document.createElement('strong'); name.textContent = source.name;
+      const type = document.createElement('span'); type.textContent = source.source_type;
+      const scope = document.createElement('span'); scope.className = 'muted'; scope.textContent = source.price_scope || 'Chưa mô tả';
+      const link = document.createElement('a'); link.href = source.url; link.target = '_blank'; link.rel = 'noopener'; link.textContent = source.url;
+      const enabled = document.createElement('button'); enabled.className = 'secondary'; enabled.textContent = source.enabled === false ? 'Bật' : 'Tắt'; enabled.onclick = () => { source.enabled = source.enabled === false; saveSources(); renderSources(); };
+      const remove = document.createElement('button'); remove.className = 'danger'; remove.textContent = 'Xóa'; remove.onclick = () => { if (!confirm(`Xóa nguồn ${source.name}?`)) return; priceSources.splice(index, 1); saveSources(); renderSources(); };
+      row.append(name, type, scope, link, enabled, remove); sourceList.appendChild(row);
+    });
+  }
+
+  async function loadSources() {
+    const stored = localStorage.getItem(sourceKey);
+    if (stored) { priceSources = JSON.parse(stored); renderSources(); return; }
+    const response = await fetch(`${apiBase}/sources/orchid-price`);
+    priceSources = await response.json(); renderSources();
+  }
+
+  const today = new Date();
+  const isoDate = (date) => date.toISOString().slice(0, 10);
+  asOf.value = isoDate(today);
+
+  function saveCatalog() { localStorage.setItem(catalogKey, JSON.stringify(catalog)); }
+
+  function normalizeCatalog(items) {
+    return items.map((item) => ({
+      ...item,
+      aliases: item.aliases || [],
+      is_orchid: item.is_orchid !== false
+    }));
+  }
+
+  function refreshOptions() {
+    document.querySelector('#speciesOptions').innerHTML = catalog.map((item) => `<option value="${item.species}">${item.vietnamese_name || ''}</option>`).join('');
+  }
+
+  function renderCatalog() {
+    refreshOptions();
+    if (!catalog.length) { catalogList.className = 'empty'; catalogList.textContent = 'Danh mục đang trống.'; return; }
+    catalogList.className = '';
+    catalogList.innerHTML = '';
+    catalog.forEach((item, index) => {
+      const row = document.createElement('div'); row.className = 'catalog-row';
+      const species = document.createElement('strong'); species.textContent = item.is_orchid === false ? `${item.species} ⚠ không phải họ Lan` : item.species;
+      const vietnamese = document.createElement('span'); vietnamese.textContent = item.vietnamese_name || '';
+      const aliases = document.createElement('span'); aliases.className = 'muted'; aliases.textContent = item.aliases.length ? `Từ khóa nhận diện: ${item.aliases.join(', ')}` : 'Chưa có từ khóa bổ sung';
+      const source = document.createElement('div');
+      const link = document.createElement('a'); link.href = item.source_url || '#'; link.target = '_blank'; link.rel = 'noopener'; link.textContent = item.source_url || 'Thiếu nguồn'; source.appendChild(link);
+      const edit = document.createElement('button'); edit.className = 'secondary'; edit.textContent = 'Sửa'; edit.onclick = () => {
+        catalogSpecies.value = item.species; catalogVietnamese.value = item.vietnamese_name || ''; catalogSource.value = item.source_url || '';
+        editingIndex = index; document.querySelector('#saveCatalogBtn').textContent = 'Lưu thay đổi';
+      };
+      const remove = document.createElement('button'); remove.className = 'danger'; remove.textContent = 'Xóa'; remove.onclick = () => {
+        if (!confirm(`Xóa ${item.species} khỏi danh mục?`)) return;
+        catalog.splice(index, 1); saveCatalog(); renderCatalog();
+      };
+      row.append(species, vietnamese, aliases, source, edit, remove); catalogList.appendChild(row);
+    });
+  }
+
+  async function loadCatalog() {
+    if (localStorage.getItem(catalogVersionKey) !== catalogVersion) {
+      localStorage.removeItem(catalogKey);
+      localStorage.setItem(catalogVersionKey, catalogVersion);
+    }
+    const stored = localStorage.getItem(catalogKey);
+    if (stored) { catalog = normalizeCatalog(JSON.parse(stored)); renderCatalog(); return; }
+    const response = await fetch(`${apiBase}/catalog/orchids`);
+    catalog = normalizeCatalog(await response.json()); renderCatalog();
+  }
+
+  function addRow(values = {}) {
+    const row = template.content.cloneNode(true);
+    row.querySelectorAll('[data-field]').forEach((input) => {
+      if (values[input.dataset.field] !== undefined) input.value = values[input.dataset.field];
+    });
+    row.querySelector('[data-field="species"]').setAttribute('list', 'speciesOptions');
+    row.querySelector('[data-remove]').addEventListener('click', (event) => event.target.closest('.source-row').remove());
+    observations.appendChild(row);
+  }
+
+  function getRows() {
+    return [...observations.querySelectorAll('.source-row')].map((row) => {
+      const value = (field) => row.querySelector(`[data-field="${field}"]`).value.trim();
+      return {
+        species: value('species'),
+        price_vnd: Number(value('price_vnd')),
+        unit: 'mature_plant',
+        observed_date: value('observed_date'),
+        source_name: value('source_name'),
+        source_url: value('source_url'),
+        source_type: 'website',
+        mature_plant_confirmed: true
+      };
+    });
+  }
+
+  function money(value) { return new Intl.NumberFormat('vi-VN').format(value) + ' VND'; }
+
+  function displaySpecies(scientificName) {
+    const item = catalog.find((entry) => entry.species === scientificName);
+    return item && item.vietnamese_name ? `${item.vietnamese_name} (${scientificName})` : scientificName;
+  }
+
+  function renderObservations(items) {
+    if (!items.length) { observations.className = 'empty'; observations.textContent = 'AI chưa trích xuất được giá cây trưởng thành phù hợp.'; return; }
+    observations.className = '';
+    observations.innerHTML = `<div style="overflow:auto"><table><thead><tr><th>Loài</th><th>Giá trích xuất</th><th>Ngày</th><th>Nguồn</th><th>Ngữ cảnh</th></tr></thead><tbody>${items.map((item) => `<tr><td>${displaySpecies(item.species)}</td><td>${money(item.price_vnd)}</td><td>${item.observed_date}</td><td><a href="${item.source_url}" target="_blank" rel="noopener">${item.source_name}</a></td><td class="muted">${item.note || ''}</td></tr>`).join('')}</tbody></table></div>`;
+  }
+
+  function render(report) {
+    meta.textContent = `Khoảng dữ liệu: ${report.window_start} → ${report.window_end} | ${report.observations.length} mẫu hợp lệ | ${report.excluded_observations.length} mẫu bị loại`;
+    result.className = '';
+    const observedKeys = new Set(report.summaries.map((item) => item.species));
+    const missing = catalog.filter((item) => !observedKeys.has(item.species));
+    const bySpecies = new Map(report.summaries.map((item) => [item.species, item]));
+    const rows = catalog.map((entry) => {
+      const item = bySpecies.get(entry.species);
+      if (!item) return `<tr><td>${displaySpecies(entry.species)}</td><td colspan="5" class="muted">Chưa có dữ liệu giá phù hợp từ các nguồn đã quét</td></tr>`;
+      return `<tr><td>${displaySpecies(item.species)}</td><td><strong>${money(item.reference_price_vnd)}</strong></td><td>${money(item.latest_price_vnd)}<br><span class="muted">${item.latest_observed_date}</span></td><td>${money(item.lowest_price_vnd)}<br>– ${money(item.highest_price_vnd)}</td><td>${item.observation_count} mẫu / ${item.source_count} nguồn</td><td>${item.confidence}</td></tr>`;
+    }).join('');
+    result.innerHTML = `<div style="overflow:auto"><table><thead><tr><th>Loài</th><th>Giá tham khảo</th><th>Giá gần nhất</th><th>Khoảng giá</th><th>Số mẫu</th><th>Độ tin cậy</th></tr></thead><tbody>${rows}</tbody></table></div>${missing.length ? `<p class="muted">Có ${missing.length} loài chưa có dữ liệu giá phù hợp trong lần quét này.</p>` : ''}`;
+  }
+
+  document.querySelector('#saveCatalogBtn').addEventListener('click', () => {
+    const species = catalogSpecies.value.trim();
+    const vietnamese_name = catalogVietnamese.value.trim();
+    if (!species) { alert('Vui lòng nhập loài/chi.'); return; }
+    const source_url = catalogSource.value.trim();
+    if (!source_url) { alert('Vui lòng nhập URL nguồn tham khảo.'); return; }
+    try { new URL(source_url); } catch { alert('URL nguồn không hợp lệ.'); return; }
+    const entry = { species, vietnamese_name, aliases: [], is_orchid: true, source_url, source_note: 'Nguồn do người dùng thêm trong demo' };
+    if (editingIndex >= 0) {
+      const current = catalog[editingIndex];
+      Object.assign(current, entry);
+    } else {
+      const existing = catalog.find((item) => item.species.toLowerCase() === species.toLowerCase());
+      if (existing) Object.assign(existing, entry);
+      else catalog.push(entry);
+    }
+    saveCatalog(); renderCatalog(); catalogSpecies.value = ''; catalogVietnamese.value = ''; catalogSource.value = ''; editingIndex = -1; document.querySelector('#saveCatalogBtn').textContent = 'Thêm vào danh mục';
+  });
+  document.querySelector('#resetCatalogBtn').addEventListener('click', async () => {
+    if (!confirm('Khôi phục danh mục mặc định và xóa các thay đổi local?')) return;
+    localStorage.removeItem(catalogKey); localStorage.setItem(catalogVersionKey, catalogVersion); await loadCatalog();
+  });
+  document.querySelector('#saveSourceBtn').addEventListener('click', () => {
+    const name = sourceName.value.trim(); const url = sourceUrl.value.trim();
+    if (!name || !url) { alert('Vui lòng nhập tên nguồn và URL.'); return; }
+    try { new URL(url); } catch { alert('URL nguồn không hợp lệ.'); return; }
+    if (priceSources.some((source) => source.url === url)) { alert('URL này đã có trong danh sách.'); return; }
+    priceSources.push({ name, url, source_type: sourceType.value, price_scope: sourceScope.value.trim(), trust_note: 'Nguồn do người dùng thêm trong demo', enabled: true });
+    saveSources(); renderSources(); sourceName.value = ''; sourceUrl.value = ''; sourceScope.value = '';
+  });
+  document.querySelector('#resetSourcesBtn').addEventListener('click', async () => {
+    if (!confirm('Khôi phục danh sách nguồn mặc định và xóa các thay đổi local?')) return;
+    localStorage.removeItem(sourceKey); await loadSources();
+  });
+  document.querySelector('#scanSourcesBtn').addEventListener('click', async () => {
+    const enabledSources = priceSources.filter((source) => source.enabled !== false);
+    if (!enabledSources.length) { scanStatus.textContent = 'Chưa có nguồn nào đang bật.'; return; }
+    scanStatus.textContent = `Đang quét ${enabledSources.length} nguồn...`;
+    errorBox.textContent = '';
+    try {
+      const response = await fetch(`${apiBase}/api/v1/crawl/draft`, {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({
+          as_of: asOf.value,
+          catalog: catalog.map((item) => ({ species: item.species, vietnamese_name: item.vietnamese_name || '', aliases: item.aliases || [], is_orchid: item.is_orchid !== false })),
+          discover_sources: true,
+          discovery_limit_per_species: 1,
+          sources: enabledSources.map((source) => ({
+            name: source.name, url: source.url, source_type: source.source_type,
+            price_scope: source.price_scope || '', ...(source.default_species ? { default_species: source.default_species } : {})
+          }))
+        })
+      });
+      const payload = await response.json();
+      if (!response.ok) throw new Error(JSON.stringify(payload, null, 2));
+      renderObservations(payload.report.observations);
+      render(payload.report);
+      scanStatus.textContent = `Đã lấy ${payload.fetched_sources} nguồn cố định và tự tìm thêm ${payload.discovered_sources?.length || 0} nguồn; trích xuất ${payload.extracted_count} mẫu giá và tạo bảng nháp. Bạn có thể kiểm tra dữ liệu rồi bấm “Tính lại”.`;
+      if (payload.errors.length) errorBox.textContent = 'Nguồn lỗi:\n' + payload.errors.map((item) => `${item.source_name}: ${item.error}`).join('\n');
+    } catch (error) {
+      scanStatus.textContent = 'Quét nguồn thất bại.';
+      errorBox.textContent = error.message;
+    }
+  });
+  loadCatalog().catch((error) => { catalogList.textContent = `Không tải được danh mục: ${error.message}`; });
+  loadSources().catch((error) => { sourceList.textContent = `Không tải được nguồn: ${error.message}`; });
+</script>
+</body>
+</html>

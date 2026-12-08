@@ -207,7 +207,7 @@ export class OrdersService {
   /**
    * GET /orders/pickup-fee-quote — xem trước phí lấy cây trước khi đặt đơn.
    * Cùng gói/điều kiện/cách đo/bảng phí với `createOrder` nên số xem trước = số sẽ chụp vào đơn
-   * (trừ khi admin đổi bảng phí hoặc Google đổi tuyến giữa 2 lần gọi). Chỉ để xem, không giữ chỗ;
+   * (trừ khi admin đổi bảng phí hoặc Goong đổi tuyến giữa 2 lần gọi). Chỉ để xem, không giữ chỗ;
    * không đòi khách đã eKYC.
    */
   async quotePickupFee(
@@ -247,9 +247,9 @@ export class OrdersService {
 
   /**
    * Đo km + phí lấy cây (đồng) theo bảng bậc đang bật — một lần cho cả đơn, không nhân số cây.
-   * Thứ tự (lỗi rẻ trước, Google tốn tiền/chậm sau):
+   * Thứ tự (lỗi rẻ trước, Goong tốn lượt gọi/chậm sau):
    * 1. Đọc bậc đang bật; rỗng → 503 SHIPPING_RATE_NOT_CONFIGURED NGAY, không gọi `measureKm`.
-   * 2. `measureKm()` (Google Routes; lỗi → 503 DISTANCE_SERVICE_UNAVAILABLE / 422 PICKUP_ROUTE_NOT_FOUND).
+   * 2. `measureKm()` (Goong DistanceMatrix; lỗi → 503 DISTANCE_SERVICE_UNAVAILABLE / 422 PICKUP_ROUTE_NOT_FOUND).
    * 3. Trần = maxPickupKm(bậc) → km ≥ trần → 422 PICKUP_TOO_FAR.
    * 4. Không bậc nào chứa km (DB lệch luật) → 503 SHIPPING_RATE_NOT_CONFIGURED.
    * Query sắp (minKm, id) để pickTier xác định kể cả khi DB có bậc trùng minKm.
@@ -280,7 +280,7 @@ export class OrdersService {
   /**
    * POST /orders — tạo đơn DRAFT.
    * 9 bước theo docs/sequence-diagrams/orders-create.md: lỗi rẻ check trước,
-   * gọi Google (tốn tiền/chậm) gần cuối, ghi DB trong 1 transaction sau cùng.
+   * gọi Goong (tốn lượt gọi/chậm) gần cuối, ghi DB trong 1 transaction sau cùng.
    * Client không gửi số tiền nào — server tính hết rồi snapshot vào đơn.
    */
   async createOrder(accountId: string, dto: CreateOrderDto) {
@@ -325,12 +325,12 @@ export class OrdersService {
       throw new BadRequestException('PLANT_COUNT_EXCEEDS_PACKAGE');
     }
 
-    // 7. Giá khai từng cây nằm trong khoảng gói cho phép.
+    // 7. Giá khai từng cây phải > 0 — không có trần (BR-113).
     for (const plant of dto.plants) {
-      this.assertDeclaredValueInRange(plant, pkg);
+      this.assertDeclaredValuePositive(plant);
     }
 
-    // 8. Kiểm bảng giá có bậc bật (rỗng → 503, chưa gọi Google), rồi đo km (Google, lỗi → 503)
+    // 8. Kiểm bảng giá có bậc bật (rỗng → 503, chưa gọi Goong), rồi đo km (Goong, lỗi → 503)
     // và tính phí theo bậc giá trong DB — 1 lần cho cả đơn.
     const { km, pickupFee } = await this.computePickupFeeForKm(() =>
       this.distanceService.getKm(
@@ -1753,11 +1753,9 @@ export class OrdersService {
     return order;
   }
 
-  // declaredValue phải > 0, ≥ min (nếu gói có), ≤ max (nếu gói có) — so bằng BigInt.
-  private assertDeclaredValueInRange(
-    plant: CreateOrderPlantDto,
-    pkg: ServicePackage,
-  ) {
+  // declaredValue phải > 0 (so bằng BigInt). Gói không còn khoảng min/max (BR-113:
+  // không đặt trần giá khai; khai cao đã có tiền bảo đảm khai giá — BR-138).
+  private assertDeclaredValuePositive(plant: CreateOrderPlantDto) {
     // D3: khai giá (isValueDeclared=true) thì BẮT BUỘC có declaredValue —
     // không thì lúc nhận cây mức đền của cây khai giá không có số để lấy.
     if (plant.isValueDeclared === true && plant.declaredValue === undefined) {
@@ -1766,15 +1764,8 @@ export class OrdersService {
     if (plant.declaredValue === undefined) {
       return;
     }
-    const value = BigInt(plant.declaredValue);
-    const min = pkg.minDeclaredValue ? BigInt(pkg.minDeclaredValue) : null;
-    const max = pkg.maxDeclaredValue ? BigInt(pkg.maxDeclaredValue) : null;
-    // D11: min là cận BAO HÀM (value < min mới loại) — đối xứng với max, khớp UI "từ ...đ".
-    if (
-      value <= 0n ||
-      (min !== null && value < min) ||
-      (max !== null && value > max)
-    ) {
+    // Giữ mã DECLARED_VALUE_OUT_OF_RANGE (mobile đã map) cho khai "0".
+    if (BigInt(plant.declaredValue) <= 0n) {
       throw new BadRequestException('DECLARED_VALUE_OUT_OF_RANGE');
     }
   }

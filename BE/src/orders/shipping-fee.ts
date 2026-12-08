@@ -3,7 +3,7 @@ import { BadRequestException } from '@nestjs/common';
 /**
  * Toán thuần cho phí đi lấy cây — không đụng DB/TypeORM để unit-test chạy độc lập
  * (chỉ dùng lớp exception của Nest cho luật kiểm bảng giá).
- * Khoảng cách (km) do DistanceService đo qua Google Routes API; file này chỉ lo TIỀN
+ * Khoảng cách (km) do DistanceService đo qua Goong DistanceMatrix; file này chỉ lo TIỀN
  * và luật hợp lệ của bảng bậc giá (bảng shipping_rates).
  */
 
@@ -12,7 +12,7 @@ export interface GpsPoint {
   lng: number;
 }
 
-// Hệ số bù "đường chim bay → đường thực tế" khi fallback không có Google key (SPEC_MASTER).
+// Hệ số bù "đường chim bay → đường thực tế" khi fallback không có key Goong (SPEC_MASTER).
 export const ROAD_FACTOR = 1.3;
 
 // Khoảng cách đường chim bay (công thức haversine, bán kính Trái Đất 6371km).

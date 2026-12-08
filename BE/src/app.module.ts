@@ -21,6 +21,7 @@ import { UploadsModule } from './uploads/uploads.module';
 import { EkycModule } from './ekyc/ekyc.module';
 import { NotificationsModule } from './notifications/notifications.module';
 import { BanksModule } from './banks/banks.module';
+import { OrchidPricesModule } from './orchid-prices/orchid-prices.module';
 import { LegalDocumentsModule } from './legal-documents/legal-documents.module';
 import { OrchidSpeciesModule } from './orchid-species/orchid-species.module';
 import { ExpertChatsModule } from './expert-chats/expert-chats.module';
@@ -60,6 +61,7 @@ import { ExpertChatsModule } from './expert-chats/expert-chats.module';
     UploadsModule,
     EkycModule,
     BanksModule,
+    OrchidPricesModule,
     LegalDocumentsModule,
     OrchidSpeciesModule,
     ExpertChatsModule,

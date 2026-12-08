@@ -567,7 +567,7 @@ export class OrdersController {
   // PHẢI đứng trước @Get(':orderId') — không thì 'pickup-fee-quote' bị hiểu là orderId (400 UUID).
   @Roles('CUSTOMER')
   @Get('pickup-fee-quote')
-  // Mỗi lần gọi = 1 request Google tính tiền → giới hạn chặt hơn mức chung 100/phút.
+  // Mỗi lần gọi = 1 lượt gọi Goong (ăn hạn mức key) → giới hạn chặt hơn mức chung 100/phút.
   @Throttle({ default: { limit: 20, ttl: RATE_LIMIT_WINDOW_MS } })
   @ApiOperation({
     summary: 'Xem trước phí lấy cây (đo km đường bộ, tính 1 lần cho cả đơn)',

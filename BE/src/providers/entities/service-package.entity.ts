@@ -54,12 +54,6 @@ export class ServicePackage extends BaseEntity {
   @Column({ type: 'bigint', name: 'base_price' })
   basePrice!: string;
 
-  @Column({ type: 'bigint', name: 'min_declared_value', nullable: true })
-  minDeclaredValue!: string | null;
-
-  @Column({ type: 'bigint', name: 'max_declared_value', nullable: true })
-  maxDeclaredValue!: string | null;
-
   @Column({ type: 'boolean', name: 'is_active', default: true })
   isActive!: boolean;
 

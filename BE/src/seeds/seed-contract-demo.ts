@@ -128,8 +128,6 @@ async function seedContractDemo() {
           reportFrequencyDays: 3,
           maxPlants: 5,
           basePrice: '2000000',
-          minDeclaredValue: '1000000',
-          maxDeclaredValue: '500000000',
           isActive: true,
           approvalStatus: 'APPROVED',
         }),

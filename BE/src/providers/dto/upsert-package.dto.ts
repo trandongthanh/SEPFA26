@@ -86,19 +86,28 @@ export class UpsertPackageDto {
   @Max(MONEY_MAX, { message: 'Giá gói quá lớn.' })
   basePrice!: number;
 
-  // Mức bồi thường mặc định đã bao gồm trong basePrice (kiểu FedEx/UPS declared value).
-  @ApiProperty({ example: 1000000, minimum: 0 })
+  // TẠM nhận để FE cũ (vẫn gửi 2 trường này) không bị 400 vì forbidNonWhitelisted —
+  // BE BỎ QUA, không lưu: gói không còn khoảng giá khai (BR-113 không đặt trần).
+  // Xoá hẳn 2 trường khi FE đã bỏ gửi.
+  @ApiPropertyOptional({
+    deprecated: true,
+    description: 'Đã bỏ — BE bỏ qua, sẽ xoá',
+  })
+  @IsOptional()
   @IsInt({ message: 'Giá trị khai báo tối thiểu phải là số nguyên (VNĐ).' })
   @Min(0, { message: 'Giá trị khai báo tối thiểu không được âm.' })
   @Max(MONEY_MAX, { message: 'Giá trị khai báo tối thiểu quá lớn.' })
-  minDeclaredValue!: number;
+  minDeclaredValue?: number;
 
-  // Trần tối đa cho phép khách khai báo thêm để nâng mức bồi thường.
-  @ApiProperty({ example: 5000000, minimum: 0 })
+  @ApiPropertyOptional({
+    deprecated: true,
+    description: 'Đã bỏ — BE bỏ qua, sẽ xoá',
+  })
+  @IsOptional()
   @IsInt({ message: 'Giá trị khai báo tối đa phải là số nguyên (VNĐ).' })
   @Min(0, { message: 'Giá trị khai báo tối đa không được âm.' })
   @Max(MONEY_MAX, { message: 'Giá trị khai báo tối đa quá lớn.' })
-  maxDeclaredValue!: number;
+  maxDeclaredValue?: number;
 
   @ApiPropertyOptional({ example: true, default: true })
   @IsOptional()

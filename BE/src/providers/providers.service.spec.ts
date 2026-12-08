@@ -435,8 +435,6 @@ describe('ProvidersService — thông tin định danh hợp lệ (không lưu C
       reportFrequencyDays: 7,
       maxPlants: 5,
       basePrice: 200000,
-      minDeclaredValue: 100000,
-      maxDeclaredValue: 5000000,
       careSchedule: [
         {
           category: 'WATERING',
@@ -513,17 +511,18 @@ describe('ProvidersService — thông tin định danh hợp lệ (không lưu C
       },
     );
 
-    it('khoảng giá khai sai (min > max) → 400 DECLARED_VALUE_RANGE_INVALID', async () => {
+    // Gói đã bỏ khoảng giá khai (BR-113). FE cũ còn gửi min/max (kể cả min > max)
+    // → DTO tạm nhận, service bỏ qua: vẫn tạo gói, không lưu 2 trường.
+    it('FE cũ gửi kèm minDeclaredValue/maxDeclaredValue → bỏ qua, vẫn tạo gói', async () => {
       dbWith(makeProfile({ verificationStatus: 'APPROVED' }));
-      await expect(
-        service.createPackage(ACCOUNT_ID, {
-          ...packageDto,
-          minDeclaredValue: 9000000,
-        }),
-      ).rejects.toThrow(
-        new BadRequestException('DECLARED_VALUE_RANGE_INVALID'),
-      );
-      expect(packageRepo.save).not.toHaveBeenCalled();
+      const pkg = await service.createPackage(ACCOUNT_ID, {
+        ...packageDto,
+        minDeclaredValue: 9000000,
+        maxDeclaredValue: 100000,
+      });
+      expect(packageRepo.save).toHaveBeenCalledTimes(1);
+      expect(pkg).not.toHaveProperty('minDeclaredValue');
+      expect(pkg).not.toHaveProperty('maxDeclaredValue');
     });
 
     it('gói chi tiết: lưu lộ trình (1 lần = null), gồm, điều kiện, môi trường; không gồm/chỉ số/loại lan bỏ trống', async () => {
