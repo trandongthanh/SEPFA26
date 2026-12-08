@@ -287,7 +287,6 @@ export default function ProviderPayoutStatus({ order }: { order: PayoutOrder }) 
           />
         )}
       </div>
-      <p className="m-0 text-[11px] text-[#8B86A4]">Trạng thái tự cập nhật khi admin chuyển khoản, không cần tải lại trang.</p>
     </section>
   );
 }

@@ -35,9 +35,40 @@ interface OrderWithSchedule {
   careReportSchedule?: { finalReportRequired?: boolean } | null;
 }
 
-/** Khách đã bấm lấy cây về sớm, hoặc vườn đã báo khách vắng ≥ 1 lần → BE chặn add-on mới (addon-rules.ts). */
-export function isAddonBlockedByReturn(order: { serviceEndAt?: string | null; customerAbsentCount?: number } | null | undefined) {
-  return !!order?.serviceEndAt || (order?.customerAbsentCount ?? 0) > 0;
+type AddonLockOrder = {
+  status?: string;
+  serviceEndAt?: string | null;
+  customerAbsentCount?: number;
+  careDueAt?: string | null;
+  durationDaysSnapshot?: number | null;
+  servicePackage?: { name?: string; durationDays?: number | null } | null;
+};
+
+/** Khách có 48 giờ để duyệt đề xuất (BE ADDON_RESPOND_HOURS) — còn ít hơn thế thì đề xuất xong cũng hết gói. */
+const ADDON_RESPOND_MS = 48 * 3600_000;
+
+/**
+ * Lý do vườn không đề xuất add-on mới được, hoặc null.
+ * - BE chặn (addon-rules.ts, 409 ADDON_BLOCKED_RETURNING): khách đã bấm lấy cây về sớm, vườn đã báo khách vắng.
+ * - FE chặn thêm (BE CHƯA chặn): thời gian chăm còn lại dưới 48 giờ — khách duyệt xong thì gói đã hết, kéo dài đơn.
+ *   Lúc khám cây (chưa vào chăm): gói ≤ 2 ngày thì cũng không đủ 48 giờ.
+ */
+export function addonBlockedReason(order: AddonLockOrder | null | undefined): string | null {
+  if (!order) return null;
+  if (order.serviceEndAt) return 'Khách đã bấm lấy cây về sớm, không đề xuất thêm dịch vụ được nữa.';
+  if ((order.customerAbsentCount ?? 0) > 0) return 'Vườn đã báo khách vắng, không đề xuất thêm dịch vụ được nữa.';
+  if (order.status === 'IN_CARE' && order.careDueAt && new Date(order.careDueAt).getTime() - Date.now() < ADDON_RESPOND_MS) {
+    return 'Gói còn dưới 2 ngày, không đề xuất thêm được.';
+  }
+  const days = order.durationDaysSnapshot ?? order.servicePackage?.durationDays ?? null;
+  if (order.status === 'HANDOVER_IN_PROGRESS' && days != null && days * 24 * 3600_000 <= ADDON_RESPOND_MS) {
+    return 'Gói chỉ 2 ngày, không đề xuất thêm được.';
+  }
+  return null;
+}
+
+export function isAddonBlockedByReturn(order: AddonLockOrder | null | undefined) {
+  return addonBlockedReason(order) !== null;
 }
 
 const RETURN_WINDOW_MS = 24 * 3600_000;

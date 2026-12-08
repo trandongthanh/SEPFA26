@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  AppState,
   FlatList,
   RefreshControl,
   StyleSheet,
@@ -82,9 +83,17 @@ export const ChatListScreen: React.FC<{ navigation: any }> = ({ navigation }) =>
     const offs = [
       socketService.onExpertChatMessageNew((d) => d?.conversation && upsert(d.conversation)),
       socketService.onExpertChatConversationUpdated((d) => d?.conversation && upsert(d.conversation)),
+      // Socket nối lại sau khi rớt / chạy nền: tải bù tin bị lỡ.
+      socketService.onConnect(() => load(tabRef.current, 'silent')),
     ];
-    return () => offs.forEach((off) => off());
-  }, []);
+    const appSub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') load(tabRef.current, 'silent');
+    });
+    return () => {
+      offs.forEach((off) => off());
+      appSub.remove();
+    };
+  }, [load]);
 
   const loadMore = async () => {
     if (loadingMore || loading || rows.length >= total) return;

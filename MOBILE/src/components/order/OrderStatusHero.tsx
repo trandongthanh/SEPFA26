@@ -35,7 +35,8 @@ const TONES = {
 };
 type Tone = keyof typeof TONES;
 
-const STEPS = ['Ký HĐ', 'Thanh toán', 'Lấy cây', 'Bàn giao', 'Chăm sóc'];
+// 6 bước: nhãn ngắn để máy 320px không cắt chữ ("Thanh toán" bị cắt thành "Thanh t…").
+const STEPS = ['Ký HĐ', 'Trả tiền', 'Lấy cây', 'Bàn giao', 'Chăm sóc', 'Trả cây'];
 const WEEKDAYS = ['Chủ nhật', 'Thứ Hai', 'Thứ Ba', 'Thứ Tư', 'Thứ Năm', 'Thứ Sáu', 'Thứ Bảy'];
 
 const DECISION: Record<string, { label: string; tone: Tone }> = {
@@ -58,6 +59,7 @@ export const heroApplies = (order: OrderItem): boolean => {
       return !order.isOverdue;
     case 'PAID':
     case 'HANDOVER_IN_PROGRESS':
+    case 'RETURN_AWAITING_CONFIRM':
       return true;
     default:
       return false;
@@ -65,11 +67,12 @@ export const heroApplies = (order: OrderItem): boolean => {
 };
 
 /** Bước đang chờ khách bấm nút chính ở thanh ghim đáy (ký / thanh toán / xác nhận bàn giao). */
-export const heroPrimaryAction = (order: OrderItem): 'sign' | 'pay' | 'confirm' | null => {
+export const heroPrimaryAction = (order: OrderItem): 'sign' | 'pay' | 'confirm' | 'confirmReturn' | null => {
   if (order.isOverdue) return null;
   if (order.status === 'AGREEMENT_PENDING') return 'sign';
   if (order.status === 'AWAITING_PAYMENT') return 'pay';
   if (order.status === 'HANDOVER_AWAITING_CONFIRM' && !isAwaitingDeposit(order)) return 'confirm';
+  if (order.status === 'RETURN_AWAITING_CONFIRM') return 'confirmReturn';
   return null;
 };
 
@@ -78,12 +81,14 @@ interface Props {
   /** Tổng tạm tính đang hiện ở khối Chi tiết giá (null = không hiện dòng số tiền). */
   payAmount: number | null;
   onOpenRecord: () => void;
+  /** Mở biên bản TRẢ cây (bước chờ khách xác nhận nhận lại cây). */
+  onOpenReturnRecord?: () => void;
   onOpenClaim: () => void;
   /** Nút huỷ (CustomerCancelSection trigger="link") — chỉ dùng ở đơn đã thanh toán. */
   cancelNode?: React.ReactNode;
 }
 
-export const OrderStatusHero: React.FC<Props> = ({ order, payAmount, onOpenRecord, onOpenClaim, cancelNode }) => {
+export const OrderStatusHero: React.FC<Props> = ({ order, payAmount, onOpenRecord, onOpenReturnRecord, onOpenClaim, cancelNode }) => {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), 30000);
@@ -125,7 +130,7 @@ export const OrderStatusHero: React.FC<Props> = ({ order, payAmount, onOpenRecor
       step = 1;
       due = dueChip(order.deadlines?.paymentDueAt, 'Hạn');
       title = 'Thanh toán đơn';
-      sub = 'Quét VietQR, đơn tự cập nhật khi tiền về.';
+      sub = 'Quét VietQR để thanh toán.';
       body = (
         <>
           {payAmount !== null && (
@@ -323,6 +328,60 @@ export const OrderStatusHero: React.FC<Props> = ({ order, payAmount, onOpenRecor
               <View style={styles.thumbs}>{thumbs}</View>
             ))}
           {recordLink}
+        </>
+      );
+      break;
+    }
+
+    // Vườn đã chốt biên bản trả cây → khách kiểm tra cây rồi xác nhận (BE tự xác nhận khi quá hạn).
+    case 'RETURN_AWAITING_CONFIRM': {
+      step = 5;
+      chip = 'Chờ xác nhận nhận lại cây';
+      tone = 'warn';
+      const dueIso = order.returnHandover?.customerConfirmDueAt;
+      if (dueIso) due = { text: `Còn ${formatRemaining(new Date(dueIso).getTime() - now)}`, hot: true };
+      const kept = plants.filter((p) => p.handoverDecision !== 'REJECT');
+      title = `Vườn đã trả ${kept.length} cây`;
+      sub = dueIso
+        ? `Kiểm tra cây, xem biên bản rồi xác nhận trước ${formatDateTime(dueIso, true)}.`
+        : 'Kiểm tra cây, xem biên bản rồi xác nhận.';
+      const returnPhotoOf = (plantId: string) =>
+        order.returnHandover?.assessments?.find((a) => a.plantId === plantId)?.photos?.[0]?.photoUrl;
+      const many = kept.length > 2;
+      const thumbs = kept.map((p) => {
+        const url = returnPhotoOf(p.id);
+        return (
+          <View key={p.id} style={[styles.thumb, many ? { width: 128 } : { flex: 1 }]}>
+            {url ? (
+              <Image source={{ uri: url }} style={styles.thumbImg} />
+            ) : (
+              <View style={[styles.thumbImg, styles.thumbEmpty]}>
+                <Ionicons name="leaf-outline" size={20} color="#9C86D8" />
+              </View>
+            )}
+            <Text style={styles.thumbName} numberOfLines={1} maxFontSizeMultiplier={MAX_SCALE}>
+              {p.name}
+            </Text>
+          </View>
+        );
+      });
+      body = (
+        <>
+          {kept.length > 0 &&
+            (many ? (
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.thumbs}>
+                {thumbs}
+              </ScrollView>
+            ) : (
+              <View style={styles.thumbs}>{thumbs}</View>
+            ))}
+          <TouchableOpacity style={styles.linkRow} onPress={onOpenReturnRecord} activeOpacity={0.7} accessibilityRole="button">
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1 }}>
+              <Ionicons name="reader-outline" size={16} color={C.brand} />
+              <Text style={styles.linkText} maxFontSizeMultiplier={MAX_SCALE}>Xem biên bản trả cây</Text>
+            </View>
+            <Ionicons name="chevron-forward" size={16} color={C.brand} />
+          </TouchableOpacity>
         </>
       );
       break;

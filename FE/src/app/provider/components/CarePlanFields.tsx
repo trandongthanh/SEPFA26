@@ -23,18 +23,18 @@ import {
 } from '@/lib/care-plan';
 import CareCalendarView from './CareCalendarView';
 
-const label = (text: string, hint?: string) => (
+const label = (text: string, required?: boolean) => (
   <span className="font-semibold text-xs text-[#1E1B2E]">
+    {required && <span className="text-[#E53E3E] mr-1">*</span>}
     {text}
-    {hint && <span className="font-normal text-[#8B86A4]"> · {hint}</span>}
   </span>
 );
 
-function Section({ title, hint, children }: { title: string; hint?: string; children: React.ReactNode }) {
+function Section({ title, hint, required, children }: { title: string; hint?: string; required?: boolean; children: React.ReactNode }) {
   return (
     <div className="pt-4 border-t border-[#ECE7FA] space-y-3">
       <div>
-        <div className="text-sm font-bold text-[#1E1B2E]">{title}</div>
+        <div className="text-sm font-bold text-[#1E1B2E]">{required && <span className="text-[#E53E3E] mr-1">*</span>}{title}</div>
         {hint && <div className="text-xs text-[#6E6A8A]">{hint}</div>}
       </div>
       {children}
@@ -103,7 +103,7 @@ function SpeciesSelect({ value, onChange, initial }: { value?: string[]; onChang
       filterOption={false}
       onSearch={search}
       notFoundContent={loading ? <Spin size="small" /> : 'Không thấy loại lan này'}
-      placeholder="Tìm và chọn loại lan trong danh mục"
+      placeholder="Chọn loại lan"
       maxCount={SUITABLE_SPECIES_CODES_MAX}
       className="w-full"
     />
@@ -146,7 +146,7 @@ export default function CarePlanFields({ form, initialSpecies }: { form: FormIns
 
   return (
     <>
-      <Section title="Lộ trình chăm sóc" hint="Mỗi việc lặp lại mỗi N ngày hoặc chỉ làm 1 lần. Ngày 1 là ngày đầu tiên vườn chăm cây.">
+      <Section title="Lộ trình chăm sóc" required hint="Ngày 1 là ngày vườn nhận cây.">
         <Form.List
           name="careSchedule"
           rules={[{ validator: async (_, v) => { if (!v || v.length < 1) throw new Error('Cần ít nhất 1 việc trong lộ trình'); } }]}
@@ -154,14 +154,14 @@ export default function CarePlanFields({ form, initialSpecies }: { form: FormIns
           {(fields, { add, remove }, { errors }) => (
             <div className="space-y-2">
               {fields.length > 0 && (
-                <div className="hidden md:grid grid-cols-[140px_150px_110px_minmax(0,1fr)_32px] gap-2 text-[11px] font-semibold text-[#8B86A4] px-1">
+                <div className="hidden md:grid grid-cols-[132px_172px_104px_minmax(0,1fr)_32px] gap-2 text-[11px] font-semibold text-[#8B86A4] px-1">
                   <span>Việc</span><span>Lặp lại</span><span>Từ ngày</span><span>Làm thế nào</span><span />
                 </div>
               )}
               {fields.map((f) => {
                 const repeat = form.getFieldValue(['careSchedule', f.name, 'repeat']);
                 return (
-                  <div key={f.key} className="grid grid-cols-1 md:grid-cols-[140px_150px_110px_minmax(0,1fr)_32px] gap-2 items-start p-2 md:p-0 rounded-xl bg-[#FBFAFE] md:bg-transparent">
+                  <div key={f.key} className="grid grid-cols-1 md:grid-cols-[132px_172px_104px_minmax(0,1fr)_32px] gap-2 [&_.ant-input-number-group-addon]:!px-2 items-start p-2 md:p-0 rounded-xl bg-[#FBFAFE] md:bg-transparent">
                     <Form.Item name={[f.name, 'category']} className="!mb-0" rules={[{ required: true, message: 'Chọn việc' }]}>
                       <Select options={CARE_TASK_CATEGORIES.map((c) => ({ value: c, label: CARE_TASK_LABELS[c] }))} placeholder="Việc" />
                     </Form.Item>
@@ -170,8 +170,8 @@ export default function CarePlanFields({ form, initialSpecies }: { form: FormIns
                         <Select options={[{ value: 'EVERY', label: 'Mỗi' }, { value: 'ONCE', label: 'Chỉ 1 lần' }]} />
                       </Form.Item>
                       {repeat !== 'ONCE' && (
-                        <Form.Item name={[f.name, 'everyDays']} className="!mb-0 w-[64px]" rules={[{ required: true, message: ' ' }]}>
-                          <InputNumber min={1} precision={0} placeholder="N" addonAfter={null} className="!w-full" />
+                        <Form.Item name={[f.name, 'everyDays']} className="!mb-0 w-[90px] shrink-0" rules={[{ required: true, message: ' ' }]}>
+                          <InputNumber min={1} precision={0} placeholder="N" addonAfter="ngày" className="!w-full" />
                         </Form.Item>
                       )}
                     </div>
@@ -183,7 +183,7 @@ export default function CarePlanFields({ form, initialSpecies }: { form: FormIns
                       className="!mb-0"
                       rules={[{ required: true, whitespace: true, message: 'Ghi cách làm' }, { min: 2, message: 'Tối thiểu 2 ký tự' }, { max: CARE_TASK_DETAIL_MAX }]}
                     >
-                      <Input maxLength={CARE_TASK_DETAIL_MAX} placeholder="VD: Sáng sớm, tưới đẫm giá thể, không đọng nước ở nách lá" />
+                      <Input maxLength={CARE_TASK_DETAIL_MAX} placeholder="VD: Sáng sớm, tưới đẫm giá thể" />
                     </Form.Item>
                     <Button type="text" icon={<DeleteOutlined />} onClick={() => remove(f.name)} className="!text-[#8B86A4] hover:!text-[#E53E3E]" aria-label="Xoá việc" />
                   </div>
@@ -195,7 +195,6 @@ export default function CarePlanFields({ form, initialSpecies }: { form: FormIns
                     Thêm việc
                   </Button>
                 )}
-                <span className="text-[11px] text-[#8B86A4]">{fields.length}/{CARE_SCHEDULE_MAX_TASKS} việc</span>
                 <Button type="link" onClick={() => setShowPreview((v) => !v)} className="!px-0 !text-[#6027D2] !font-semibold ml-auto">
                   {showPreview ? 'Ẩn lịch dự kiến' : `Xem lịch dự kiến ${durationDays || ''} ngày`}
                 </Button>
@@ -207,24 +206,24 @@ export default function CarePlanFields({ form, initialSpecies }: { form: FormIns
         </Form.List>
       </Section>
 
-      <Section title="Gói gồm và không gồm">
+      <Section title="Gói có gì">
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div className="space-y-2">
-            {label('Gói gồm', 'bắt buộc')}
-            <TextList name="inclusions" required placeholder="VD: Tưới, bón phân, phun thuốc theo lộ trình" addText="Thêm dòng" />
+            {label('Có trong gói', true)}
+            <TextList name="inclusions" required placeholder="VD: Tưới, bón phân theo lộ trình" addText="Thêm dòng" />
           </div>
           <div className="space-y-2">
-            {label('Không gồm', 'tuỳ chọn')}
-            <TextList name="exclusions" placeholder="VD: Chữa bệnh nặng phát sinh (dịch vụ thêm)" addText="Thêm dòng" />
+            {label('Không có trong gói')}
+            <TextList name="exclusions" placeholder="VD: Chữa bệnh nặng" addText="Thêm dòng" />
           </div>
         </div>
       </Section>
 
-      <Section title="Điều kiện nhận cây" hint="Vườn dựa vào các điều kiện này khi từ chối cây lúc nhận.">
-        <TextList name="acceptanceConditions" required placeholder="VD: Cây không thối nhũn, chậu có lỗ thoát nước" addText="Thêm điều kiện" />
+      <Section title="Điều kiện nhận cây" required>
+        <TextList name="acceptanceConditions" required placeholder="VD: Chậu có lỗ thoát nước" addText="Thêm điều kiện" />
       </Section>
 
-      <Section title="Môi trường cam kết" hint="Báo cáo kỳ đo ngoài khoảng này sẽ bị gắn cờ cho khách thấy.">
+      <Section title="Môi trường cam kết" required>
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
           {[
             { k: 'temp', t: 'Nhiệt độ (°C)', min: -10, max: 60, step: 0.5, precision: 1 },
@@ -264,13 +263,13 @@ export default function CarePlanFields({ form, initialSpecies }: { form: FormIns
         </div>
       </Section>
 
-      <Section title="Chỉ số đo mỗi kỳ" hint="Chỉ số được chọn sẽ thành bắt buộc trong mỗi báo cáo kỳ. Không chọn cũng được.">
+      <Section title="Chỉ số đo mỗi kỳ">
         <Form.Item name="committedMetrics" className="!mb-0">
           <Checkbox.Group className="grid grid-cols-2 md:grid-cols-4 gap-y-2" options={COMMITTED_METRICS.map((m) => ({ value: m, label: COMMITTED_METRIC_LABELS[m] }))} />
         </Form.Item>
       </Section>
 
-      <Section title="Loại lan phù hợp" hint="Chỉ để khách tham khảo, không chặn khách đặt loại khác.">
+      <Section title="Loại lan phù hợp">
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div className="space-y-1.5">
             {label('Chọn từ danh mục')}
@@ -279,13 +278,13 @@ export default function CarePlanFields({ form, initialSpecies }: { form: FormIns
             </Form.Item>
           </div>
           <div className="space-y-1.5">
-            {label('Danh mục chưa có', 'gõ tên rồi Enter')}
+            {label('Loại khác')}
             <Form.Item
               name="customSpeciesNames"
               className="!mb-0"
               rules={[{ validator: async (_, v: string[] = []) => { if (v.some((n) => n.trim().length < 2 || n.length > CUSTOM_SPECIES_NAME_MAX)) throw new Error(`Mỗi tên 2–${CUSTOM_SPECIES_NAME_MAX} ký tự`); } }]}
             >
-              <Select mode="tags" open={false} maxCount={CUSTOM_SPECIES_MAX} placeholder="VD: Lan kiếm đột biến" className="w-full" />
+              <Select mode="tags" open={false} maxCount={CUSTOM_SPECIES_MAX} placeholder="Gõ tên rồi Enter" className="w-full" />
             </Form.Item>
           </div>
         </div>

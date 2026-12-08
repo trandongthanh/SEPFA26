@@ -570,7 +570,7 @@ export default function AdminDisbursementsPage() {
             <div className="text-[11px] text-[#6E6A8A] uppercase">
               {record.bank.bankHolder}
             </div>
-            {/* QR đoán ngân hàng theo tên: chỉ giữ chip "Kiểm tra NH" (rê chuột xem chi tiết) và khung nhắc trong hộp QR. */}
+            {/* QR đoán ngân hàng theo tên: chỉ giữ chip "Kiểm tra NH" (rê chuột xem chi tiết), không hiện khung nhắc. */}
             {qr.missingReason && (
               <div className="text-[11px] text-[#8A4B08] mt-0.5">
                 {qr.missingReason} Chuyển tay theo số tài khoản.
@@ -958,7 +958,7 @@ export default function AdminDisbursementsPage() {
                 aria-live="polite"
               >
                 <Spin size="small" />
-                Đang chờ ngân hàng xác nhận… Trang tự cập nhật, không cần tải lại.
+                Đang chờ ngân hàng xác nhận…
               </div>
             )}
 
@@ -995,27 +995,6 @@ export default function AdminDisbursementsPage() {
               if (!qr.url) return null;
               return (
                 <div className="rounded-xl bg-white border border-[#DDD6FE] overflow-hidden">
-                  {qr.guessedBank && bank && (
-                    <div
-                      role="note"
-                      className="px-3.5 py-2.5 bg-[#FFF7E6] border-b border-[#F5D39A] text-[#5A3B06] text-xs leading-relaxed flex gap-2.5"
-                    >
-                      <WarningOutlined className="text-[#B26A00] text-base mt-0.5 shrink-0" />
-                      <div>
-                        <b>Mã QR này do hệ thống đoán ngân hàng theo tên.</b>
-                        <br />
-                        Lệnh chi cũ không lưu mã ngân hàng, nên &quot;{bank.bankName}&quot; được hiểu là{' '}
-                        <b>
-                          {qr.guessedBank.shortName} (BIN {qr.guessedBank.bin})
-                        </b>
-                        . Khi quét, kiểm tra app ngân hàng hiện đúng{' '}
-                        <b>
-                          {qr.guessedBank.shortName} · {bank.bankHolder}
-                        </b>{' '}
-                        rồi mới chuyển.
-                      </div>
-                    </div>
-                  )}
                   <div className="p-3.5 flex flex-col items-center text-center gap-2">
                     <div className="text-xs font-semibold text-[#6027D2]">
                       Quét mã VietQR để chuyển khoản nhanh
@@ -1026,8 +1005,7 @@ export default function AdminDisbursementsPage() {
                       className="w-56 max-w-full rounded-lg border border-gray-100"
                     />
                     <div className="text-[11px] text-[#6E6A8A]">
-                      Đã điền sẵn số tài khoản, số tiền và nội dung chuyển khoản. Chuyển xong, ngân hàng tự xác nhận trong
-                      khoảng 15 giây; chỉ nhập mã giao dịch bên dưới nếu chờ lâu mà không thấy.
+                      Đã điền sẵn số tài khoản, số tiền và nội dung chuyển khoản.
                     </div>
                   </div>
                 </div>

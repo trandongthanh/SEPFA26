@@ -119,8 +119,15 @@ export default function ContractDocument({ contractData, orderStatus }: { contra
     'Điều 8 – Giải quyết tranh chấp: Mọi tranh chấp được ưu tiên đối soát, hòa giải dựa trên hình ảnh ban đầu, video call và biên bản bàn giao lưu giữ trên LanCare Hub.',
     'Điều 9 – Hiệu lực hợp đồng: Hợp đồng điện tử có hiệu lực kể từ khi cả hai bên hoàn tất ký xác nhận điện tử trên hệ thống và có giá trị pháp lý theo Luật Giao dịch điện tử số 20/2023/QH15.',
   ];
-  const clausesToRender = (contractData.clauses && contractData.clauses.length > 0)
-    ? contractData.clauses
+  // BE (contract-template.service.ts) vẫn in "120%" ở Điều 3, 4 nhưng tiền đền thật chỉ 100% giá khai
+  // (handover.service.ts / compensation-cap.ts) → còn "120%" thì thay bằng câu 100% ở trên; BE sửa xong thì in theo BE.
+  const clausesToRender: string[] = (contractData.clauses && contractData.clauses.length > 0)
+    ? contractData.clauses.map((clause: string) => {
+        if (!clause.includes('120%')) return clause;
+        if (/^Điều 3\b/.test(clause)) return defaultClauses[2];
+        if (/^Điều 4\b/.test(clause)) return defaultClauses[3];
+        return clause.replace(/120%/g, '100%');
+      })
     : defaultClauses;
 
   return (

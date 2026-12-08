@@ -585,7 +585,6 @@ function PackagesPageContent() {
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <Form.Item
                 name="durationDays"
-                extra={<span className="text-[11px]">Tối đa 365 ngày</span>}
                 label={<span className="font-semibold text-xs text-[#1E1B2E]">Thời gian (ngày)</span>}
                 rules={[{ required: true, message: 'Bắt buộc' }]}
               >
@@ -595,7 +594,6 @@ function PackagesPageContent() {
               <Form.Item
                 name="reportFrequencyDays"
                 dependencies={['durationDays']}
-                extra={<span className="text-[11px]">Không quá số ngày gói</span>}
                 label={<span className="font-semibold text-xs text-[#1E1B2E]">Tần suất báo cáo (ngày)</span>}
                 rules={[{ required: true, message: 'Bắt buộc' }]}
               >
@@ -656,9 +654,6 @@ function PackagesPageContent() {
             <CarePlanFields form={form} initialSpecies={editingPackage?.suitableSpecies ?? []} />
 
             {/* Không có công tắc mở bán: BE chỉ cho Admin bật/tắt (tạo/sửa gói luôn tạm ngưng chờ duyệt). */}
-            <p className="m-0 text-xs text-[#6E6A8A]">
-              Gói mở bán sau khi Admin duyệt. Muốn ngừng bán một gói thì xoá gói đó.
-            </p>
 
             <div className="flex items-center justify-end gap-3 pt-3 border-t border-[#ECE7FA]">
               <Button

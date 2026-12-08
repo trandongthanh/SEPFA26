@@ -155,7 +155,6 @@ export const SettlementCard: React.FC<Props> = ({ order }) => {
               </View>
             );
           })}
-          <Text style={styles.disbNote}>Trạng thái tự cập nhật khi LanCare chuyển khoản.</Text>
         </View>
       )}
 

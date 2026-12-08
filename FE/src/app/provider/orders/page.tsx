@@ -12,6 +12,7 @@ import {
   CloseCircleOutlined,
   ContainerOutlined,
   CopyOutlined,
+  DeleteOutlined,
   DollarOutlined,
   EnvironmentOutlined,
   ExclamationCircleOutlined,
@@ -46,12 +47,13 @@ import HandoverAssessModal from '../components/HandoverAssessModal';
 import { useReadToEnd } from '../components/useReadToEnd';
 import { useOrderLiveRefresh } from '@/lib/useOrderLiveRefresh';
 import dayjs from 'dayjs';
+
 import OrderCancelModal, { PROVIDER_CANCELLABLE_STATUSES } from '../components/OrderCancelModal';
 import RefundAddonModal from '../components/RefundAddonModal';
 import ReturnCancelPanel from '../components/ReturnCancelPanel';
 import { PlantHealthPicker, PlantHealthTag } from '../components/PlantHealth';
 import ContractDocument from '../components/ContractDocument';
-import { isAddonBlockedByReturn, returnStartBlockedReason } from '../components/ReturnSchedulePanel';
+import { addonBlockedReason, isAddonBlockedByReturn, returnStartBlockedReason } from '../components/ReturnSchedulePanel';
 import { OrderReturnHint, OrderReturnTags } from '../components/OrderReturnBadges';
 import { useUrlParam } from '@/lib/search';
 import { getApiErrorCode } from '@/lib/api';
@@ -101,7 +103,7 @@ function OrdersPageContent() {
         rootCondition: string;
         hasPest: boolean;
         note: string;
-        photoUrl: string;
+        photoUrls: string[];
         saved?: boolean;
       }
     >
@@ -676,7 +678,7 @@ function OrdersPageContent() {
             rootCondition: prev?.checklist?.root || 'Chắc khỏe',
             hasPest: Boolean(prev?.checklist?.pest),
             note: prev?.note || '',
-            photoUrl: prev?.photos?.[0]?.photoUrl || '',
+            photoUrls: (prev?.photos || []).map((ph: any) => ph.photoUrl).filter(Boolean),
             saved: assessedSet.has(p.id),
           };
         });
@@ -689,16 +691,19 @@ function OrdersPageContent() {
     }
   };
 
-  const handleUploadReturnPhoto = async (plantId: string, file?: File) => {
-    if (!file) return;
+  // BE (AssessReturnPlantDto.photos) nhận ≥ 1 ảnh, không giới hạn trên — FE không tự đặt giới hạn.
+  const handleUploadReturnPhotos = async (plantId: string, fileList?: FileList | null) => {
+    const files = Array.from(fileList ?? []);
+    if (files.length === 0) return;
     setUploadingReturnPlantId(plantId);
     try {
-      const uploaded = await providerApi.uploadDocument(file);
-      setReturnPlantForms((prev) => ({
-        ...prev,
-        [plantId]: { ...prev[plantId], photoUrl: uploaded.url, saved: false },
-      }));
-      message.success('Đã tải ảnh trả cây thành công!');
+      for (const file of files) {
+        const uploaded = await providerApi.uploadDocument(file);
+        setReturnPlantForms((prev) => ({
+          ...prev,
+          [plantId]: { ...prev[plantId], photoUrls: [...prev[plantId].photoUrls, uploaded.url], saved: false },
+        }));
+      }
     } catch (err: any) {
       message.error(err?.response?.data?.message || err?.message || 'Không thể tải ảnh lên.');
     } finally {
@@ -709,7 +714,7 @@ function OrdersPageContent() {
   const handleSaveReturnPlantAssessment = async (plantId: string) => {
     if (!returnOrder) return;
     const form = returnPlantForms[plantId];
-    if (!form || !form.photoUrl?.trim()) {
+    if (!form || form.photoUrls.length === 0) {
       message.warning('Vui lòng tải lên ảnh tình trạng cây lúc trả.');
       return;
     }
@@ -722,12 +727,10 @@ function OrdersPageContent() {
           pest: form.hasPest,
         },
         note: form.note.trim() || undefined,
-        photos: [
-          {
-            photoUrl: form.photoUrl.trim(),
-            caption: 'Ảnh tình trạng cây lúc bàn giao trả',
-          },
-        ],
+        photos: form.photoUrls.map((url, i) => ({
+          photoUrl: url,
+          caption: `Ảnh tình trạng cây lúc bàn giao trả${form.photoUrls.length > 1 ? ` ${i + 1}` : ''}`,
+        })),
       });
       message.success('Đã lưu tình trạng trả cho chậu cây này!');
       setReturnPlantForms((prev) => ({
@@ -774,7 +777,7 @@ function OrdersPageContent() {
   };
 
   // === Video Call ===
-  const CALL_ELIGIBLE_STATUSES = new Set([
+const CALL_ELIGIBLE_STATUSES = new Set([
     'PENDING_PROVIDER',
     'AGREEMENT_PENDING',
     'AWAITING_PAYMENT',
@@ -1234,7 +1237,7 @@ function OrdersPageContent() {
 
                           {order.isOverdue && (
                             <Tag color="error" className="!h-9 !px-3 !m-0 !rounded-xl !inline-flex items-center font-semibold text-xs sm:ml-auto">
-                              Đã quá hạn · Hệ thống đang tự xử lý
+                              Đã quá hạn
                             </Tag>
                           )}
 
@@ -1683,7 +1686,7 @@ function OrdersPageContent() {
                   rootCondition: 'Chắc khỏe',
                   hasPest: false,
                   note: '',
-                  photoUrl: '',
+                  photoUrls: [] as string[],
                   saved: false,
                 };
 
@@ -1759,55 +1762,53 @@ function OrdersPageContent() {
 
                     <div>
                       <label className="block text-xs font-bold text-[#4B4764] mb-1.5">
-                        Ảnh chụp tình trạng lúc trả (bắt buộc):
+                        Ảnh chụp tình trạng lúc trả <span className="text-red-500">*</span>
                       </label>
-                      {form.photoUrl ? (
-                        <div className="flex items-center gap-3 flex-wrap">
-                          <Image
-                            src={form.photoUrl}
-                            alt="Ảnh trả cây"
-                            width={84}
-                            height={84}
-                            className="rounded-xl object-cover border border-[#ECE7FA]"
-                            fallback="https://placehold.co/84x84?text=Ảnh+lỗi"
-                          />
-                          <div className="flex items-center gap-2">
-                            <label className="cursor-pointer inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-[#DDD6FE] text-xs font-semibold text-[#6027D2] hover:bg-[#EDE9FE]">
-                              {uploadingReturnPlantId === plant.id ? <Spin size="small" /> : <UploadOutlined />}
-                              <span>Đổi ảnh khác</span>
-                              <input
-                                type="file"
-                                accept="image/jpeg,image/png,image/webp"
-                                style={{ display: 'none' }}
-                                onChange={(e) => handleUploadReturnPhoto(plant.id, e.target.files?.[0])}
-                              />
-                            </label>
-                            <Button
-                              size="small"
-                              danger
+                      <div className="flex items-center gap-2 flex-wrap">
+                        {form.photoUrls.map((url, pIdx) => (
+                          <div key={url + pIdx} className="relative">
+                            <Image
+                              src={url}
+                              alt={`Ảnh trả cây ${pIdx + 1}`}
+                              width={84}
+                              height={84}
+                              className="rounded-xl object-cover border border-[#ECE7FA]"
+                              fallback="https://placehold.co/84x84?text=Ảnh+lỗi"
+                            />
+                            <button
+                              type="button"
                               onClick={() =>
                                 setReturnPlantForms((prev) => ({
                                   ...prev,
-                                  [plant.id]: { ...prev[plant.id], photoUrl: '', saved: false },
+                                  [plant.id]: { ...prev[plant.id], photoUrls: prev[plant.id].photoUrls.filter((_, i) => i !== pIdx), saved: false },
                                 }))
                               }
+                              className="absolute top-1 right-1 w-6 h-6 rounded-full bg-white/90 text-red-500 hover:text-red-700 flex items-center justify-center shadow"
+                              title="Xóa ảnh"
+                              aria-label="Xóa ảnh"
                             >
-                              Xóa ảnh
-                            </Button>
+                              <DeleteOutlined />
+                            </button>
                           </div>
-                        </div>
-                      ) : (
-                        <label className="cursor-pointer inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white border border-dashed border-[#C4B5FD] text-xs font-semibold text-[#6027D2] hover:bg-[#F5F3FF]">
-                          {uploadingReturnPlantId === plant.id ? <Spin size="small" /> : <UploadOutlined />}
-                          <span>Chọn & tải ảnh trả cây lên</span>
-                          <input
-                            type="file"
-                            accept="image/jpeg,image/png,image/webp"
-                            style={{ display: 'none' }}
-                            onChange={(e) => handleUploadReturnPhoto(plant.id, e.target.files?.[0])}
-                          />
-                        </label>
-                      )}
+                        ))}
+                        {(
+                          <label className="cursor-pointer w-[84px] h-[84px] rounded-xl bg-white border border-dashed border-[#C4B5FD] text-[#6027D2] hover:bg-[#F5F3FF] flex flex-col items-center justify-center gap-1 text-xs font-semibold">
+                            {uploadingReturnPlantId === plant.id ? <Spin size="small" /> : <UploadOutlined />}
+                            <span className="whitespace-nowrap">Thêm ảnh</span>
+                            <input
+                              type="file"
+                              multiple
+                              accept="image/jpeg,image/png,image/webp"
+                              style={{ display: 'none' }}
+                              disabled={uploadingReturnPlantId === plant.id}
+                              onChange={(e) => {
+                                handleUploadReturnPhotos(plant.id, e.target.files);
+                                e.target.value = '';
+                              }}
+                            />
+                          </label>
+                        )}
+                      </div>
                     </div>
 
                     <div>
@@ -2408,9 +2409,7 @@ function OrdersPageContent() {
           {/* Khách đã lấy sớm / vườn đã báo vắng → BE chặn đề xuất mới (ADDON_BLOCKED_RETURNING) */}
           {addonOrder && addonOrder.status === 'IN_CARE' && isAddonBlockedByReturn(addonOrder) && (
             <div className="pt-4 border-t border-gray-100 text-xs text-[#6E6A8A]">
-              {addonOrder.serviceEndAt
-                ? 'Khách đã bấm lấy cây về sớm, không đề xuất thêm dịch vụ được nữa.'
-                : 'Vườn đã báo khách vắng, không đề xuất thêm dịch vụ được nữa.'}
+              {addonBlockedReason(addonOrder)}
             </div>
           )}
 

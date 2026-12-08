@@ -155,6 +155,43 @@ export const ChatRoomScreen: React.FC<ChatRoomScreenProps> = ({ navigation, rout
     return () => offs.forEach((off) => off());
   }, [conversationId, markRead]);
 
+  // Tải bù tin bị lỡ: socket nối lại, app quay lại từ nền, hoặc socket đang rớt (hỏi lại mỗi 8 giây).
+  // BE chỉ phát tin qua socket một lần, không gửi lại cho máy đang mất kết nối.
+  const resync = useCallback(async () => {
+    try {
+      const page = await expertChatService.listMessages(conversationId);
+      setMessages((prev) => {
+        let next = prev;
+        page.data.forEach((m) => {
+          next = mergeMessage(next, m);
+        });
+        if (next === prev) return prev;
+        return [...next].sort((a, b) => {
+          if (!!a.localState !== !!b.localState) return a.localState ? 1 : -1;
+          return new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime();
+        });
+      });
+      if (page.data.some((m) => m.senderRole === 'PROVIDER' && !m.isRead)) markRead();
+    } catch {
+      // Lần sau thử tiếp
+    }
+  }, [conversationId, markRead]);
+
+  useEffect(() => {
+    const offConnect = socketService.onConnect(resync);
+    const appSub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') resync();
+    });
+    const poll = setInterval(() => {
+      if (!socketService.isConnected() && AppState.currentState === 'active') resync();
+    }, 8000);
+    return () => {
+      offConnect();
+      appSub.remove();
+      clearInterval(poll);
+    };
+  }, [resync]);
+
   // Ra khỏi màn: báo ngừng soạn tin, dọn hẹn giờ
   useEffect(
     () => () => {
@@ -323,6 +360,12 @@ export const ChatRoomScreen: React.FC<ChatRoomScreenProps> = ({ navigation, rout
               <Text style={styles.link}>Thử lại</Text>
             </TouchableOpacity>
           </View>
+        ) : rows.length === 0 ? (
+          // Để ngoài FlatList inverted: Android lật cả chiều ngang nên chữ trong danh sách rỗng bị ngược.
+          <View style={styles.emptyWrap}>
+            <Text style={styles.emptyText}>Gửi tin nhắn đầu tiên để hỏi {name}.</Text>
+            {otherTyping && !closed ? <Text style={styles.typing}>{name} đang soạn tin…</Text> : null}
+          </View>
         ) : (
           <FlatList
             inverted
@@ -337,9 +380,6 @@ export const ChatRoomScreen: React.FC<ChatRoomScreenProps> = ({ navigation, rout
               otherTyping && !closed ? <Text style={styles.typing}>{name} đang soạn tin…</Text> : null
             }
             ListFooterComponent={loadingOlder ? <ActivityIndicator color="#6027D2" style={styles.older} /> : null}
-            ListEmptyComponent={
-              <Text style={styles.emptyText}>Gửi tin nhắn đầu tiên để hỏi {name}.</Text>
-            }
           />
         )}
 
@@ -446,7 +486,8 @@ const styles = StyleSheet.create({
   metaFailed: { color: '#E53E3E' },
   typing: { fontSize: 12, color: '#718096', fontStyle: 'italic', marginTop: 4 },
   older: { marginVertical: 8 },
-  emptyText: { fontSize: 13, color: '#94A3B8', textAlign: 'center', marginTop: 24, transform: [{ scaleY: -1 }] },
+  emptyWrap: { flex: 1, justifyContent: 'flex-end', alignItems: 'center', padding: 16, gap: 6 },
+  emptyText: { fontSize: 13, color: '#94A3B8', textAlign: 'center' },
   sendError: { fontSize: 12, color: '#E53E3E', textAlign: 'center', paddingHorizontal: 16, paddingVertical: 6 },
   composer: {
     flexDirection: 'row',
