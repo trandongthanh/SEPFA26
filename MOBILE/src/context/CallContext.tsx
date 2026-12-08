@@ -67,9 +67,16 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
   useEffect(() => {
     refreshSocket();
 
+    // Vào nền quá 5 giây rồi quay lại: kết nối cũ dễ đã chết mà vẫn báo connected → nối lại ngay.
+    let backgroundAt: number | null = null;
     const appStateSub = AppState.addEventListener('change', (nextState) => {
       if (nextState === 'active') {
-        refreshSocket();
+        const wasAwayLong = backgroundAt !== null && Date.now() - backgroundAt > 5000;
+        backgroundAt = null;
+        if (wasAwayLong && socketService.isConnected()) socketService.forceReconnect();
+        else refreshSocket();
+      } else if (backgroundAt === null) {
+        backgroundAt = Date.now();
       }
     });
 

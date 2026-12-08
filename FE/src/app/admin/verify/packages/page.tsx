@@ -43,10 +43,6 @@ const STATE_TAG: Record<PackageState, { color: string; label: string; icon: Reac
 };
 
 const vnd = (v: string | number | null | undefined) => `${Number(v || 0).toLocaleString('vi-VN')} VNĐ`;
-const declaredRange = (p: AdminPackageWithProvider) =>
-  p.minDeclaredValue || p.maxDeclaredValue
-    ? `${vnd(p.minDeclaredValue)} – ${vnd(p.maxDeclaredValue)}`
-    : 'Không giới hạn';
 
 type Action = 'approve' | 'reject' | 'pause' | 'resume';
 
@@ -288,11 +284,6 @@ function AdminPackages() {
       render: (v: string) => <span className="text-sm font-bold text-[#4E1BA8]">{vnd(v)}</span>,
     },
     {
-      title: 'Giá trị cây nhận',
-      key: 'declared',
-      render: (_, p) => <span className="text-xs text-[#4B4764]">{declaredRange(p)}</span>,
-    },
-    {
       title: 'Trạng thái',
       key: 'state',
       render: (_, p) => {
@@ -488,8 +479,6 @@ function AdminPackages() {
               <dd className="m-0 font-medium">{sel.maxPlants} cây</dd>
               <dt className="text-[#6E6A8A]">Giá cơ bản</dt>
               <dd className="m-0 font-bold text-[#4E1BA8]">{vnd(sel.basePrice)}</dd>
-              <dt className="text-[#6E6A8A]">Giá trị cây nhận</dt>
-              <dd className="m-0 font-medium">{declaredRange(sel)}</dd>
               <dt className="text-[#6E6A8A]">Ngày tạo</dt>
               <dd className="m-0 font-medium">{dayjs(sel.createdAt).format('DD/MM/YYYY HH:mm')}</dd>
             </dl>

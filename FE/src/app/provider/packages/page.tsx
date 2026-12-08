@@ -165,8 +165,6 @@ function PackagesPageContent() {
       reportFrequencyDays: Number(editingPackage.reportFrequencyDays),
       maxPlants: Number(editingPackage.maxPlants),
       basePrice: Number(editingPackage.basePrice),
-      minDeclaredValue: Number(editingPackage.minDeclaredValue ?? 0),
-      maxDeclaredValue: Number(editingPackage.maxDeclaredValue ?? 0),
     });
   }, [isModalOpen, editingPackage, form]);
 
@@ -181,8 +179,6 @@ function PackagesPageContent() {
         reportFrequencyDays: Number(values.reportFrequencyDays),
         maxPlants: Number(values.maxPlants),
         basePrice: Number(values.basePrice),
-        minDeclaredValue: Number(values.minDeclaredValue || 0),
-        maxDeclaredValue: Number(values.maxDeclaredValue || 0),
         // Gói chi tiết (PR #108) — BE bắt buộc khi tạo VÀ khi sửa (ghi đè cả khối).
         careSchedule: toCareTasks(values.careSchedule),
         inclusions: (values.inclusions ?? []).map((x: string) => x.trim()).filter(Boolean),
@@ -468,12 +464,6 @@ function PackagesPageContent() {
                           {pkg.maxPlants ? `${pkg.maxPlants} chậu` : '10 chậu'}
                         </strong>
                       </div>
-                      <div className="flex items-center justify-between">
-                        <span>Bồi thường bảo hiểm:</span>
-                        <strong className="text-[#6027D2]">
-                          Lên tới {Number(pkg.maxDeclaredValue || 5000000).toLocaleString('vi-VN')} VNĐ
-                        </strong>
-                      </div>
                     </div>
                   </div>
 
@@ -531,8 +521,6 @@ function PackagesPageContent() {
               reportFrequencyDays: 7,
               maxPlants: 10,
               basePrice: 500000,
-              minDeclaredValue: 1000000,
-              maxDeclaredValue: 5000000,
               careSchedule: [{ category: 'WATERING', repeat: 'EVERY', everyDays: 2, startDay: 1 }],
               inclusions: [''],
               exclusions: [],
@@ -618,32 +606,6 @@ function PackagesPageContent() {
                 <InputNumber
                   min={10000}
                   step={50000}
-                  formatter={(val) => `${val}`.replace(/\B(?=(\d{3})+(?!\d))/g, ',')}
-                  parser={(val) => (val ? (Number(val.replace(/\$\s?|(,*)/g, '')) as any) : 0)}
-                  className="!w-full !rounded-xl !py-1"
-                />
-              </Form.Item>
-
-              <Form.Item
-                name="minDeclaredValue"
-                label={<span className="font-semibold text-xs text-[#1E1B2E]">Giá trị khai báo min (VNĐ)</span>}
-              >
-                <InputNumber
-                  min={0}
-                  step={100000}
-                  formatter={(val) => `${val}`.replace(/\B(?=(\d{3})+(?!\d))/g, ',')}
-                  parser={(val) => (val ? (Number(val.replace(/\$\s?|(,*)/g, '')) as any) : 0)}
-                  className="!w-full !rounded-xl !py-1"
-                />
-              </Form.Item>
-
-              <Form.Item
-                name="maxDeclaredValue"
-                label={<span className="font-semibold text-xs text-[#1E1B2E]">Giá trị khai báo max (VNĐ)</span>}
-              >
-                <InputNumber
-                  min={0}
-                  step={500000}
                   formatter={(val) => `${val}`.replace(/\B(?=(\d{3})+(?!\d))/g, ',')}
                   parser={(val) => (val ? (Number(val.replace(/\$\s?|(,*)/g, '')) as any) : 0)}
                   className="!w-full !rounded-xl !py-1"
