@@ -11,4 +11,5 @@ COPY sources ./sources
 COPY demo ./demo
 
 EXPOSE 8010
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8010"]
+# Render truyền PORT khi chạy Web Service; local vẫn mặc định dùng 8010.
+CMD ["sh", "-c", "uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8010}"]
