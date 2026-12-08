@@ -204,11 +204,11 @@ export default function ProviderPayoutStatus({ order }: { order: PayoutOrder }) 
 
   const refundReason = disputed
     ? order.earlyReturn
-      ? 'Hoàn tiền công cho khách: phần công chưa dùng (lấy cây sớm) và theo kết quả tranh chấp (đã gồm 6%)'
-      : 'Hoàn tiền công cho khách theo kết quả tranh chấp (đã gồm 6%)'
+      ? 'Hoàn tiền dịch vụ cho khách: phần công chưa dùng (lấy cây sớm) và theo kết quả tranh chấp (đã gồm 6%)'
+      : 'Hoàn tiền dịch vụ cho khách theo kết quả tranh chấp (đã gồm 6%)'
     : order.earlyReturn
       ? 'Hoàn phần công chưa dùng khi khách lấy cây về sớm (đã gồm 6%)'
-      : 'Hoàn tiền công cây vườn không nhận (đã gồm 6%)';
+      : 'Hoàn tiền dịch vụ của cây vườn không nhận (đã gồm 6%)';
 
   return (
     <section

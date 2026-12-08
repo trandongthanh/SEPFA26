@@ -84,7 +84,8 @@ export const HandoverRecordSheet: React.FC<Props> = ({
     checklist?: Record<string, any>;
     photos?: Array<{ photoUrl: string; caption?: string | null }>;
   }>;
-  const plants = order.plants ?? [];
+  // Biên bản trả cây: chỉ cây vườn đã nhận chăm — cây bị từ chối lúc nhận vẫn ở nhà khách, không có gì để trả.
+  const plants = (order.plants ?? []).filter((p) => kind === 'IN' || p.handoverDecision !== 'REJECT');
   const lastAssessedAt = assessments
     .map((a) => a.assessedAt)
     .filter(Boolean)
