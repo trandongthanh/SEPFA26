@@ -12,9 +12,9 @@ export function describeDisbursement(type: string, order: OrderItem): { title: s
   const disputed = !!order.dispute;
   switch (type) {
     case 'REFUND':
-      if (disputed) return { title: 'Hoàn tiền công', reason: 'Theo kết quả tranh chấp · đã gồm phí 6%' };
-      if (order.earlyReturn) return { title: 'Hoàn tiền công', reason: 'Phần công chưa dùng khi bạn lấy cây về sớm · đã gồm phí 6%' };
-      return { title: 'Hoàn tiền công', reason: 'Cây vườn không nhận hoặc đơn bị huỷ · đã gồm phí 6%' };
+      if (disputed) return { title: 'Hoàn tiền dịch vụ', reason: 'Theo kết quả tranh chấp · đã gồm phí 6%' };
+      if (order.earlyReturn) return { title: 'Hoàn tiền dịch vụ', reason: 'Phần công chưa dùng khi bạn lấy cây về sớm · đã gồm phí 6%' };
+      return { title: 'Hoàn tiền dịch vụ', reason: 'Cây vườn không nhận hoặc đơn bị huỷ · đã gồm phí 6%' };
     case 'COMPENSATION':
       return { title: 'Tiền đền giá trị cây', reason: 'Theo kết quả tranh chấp: cây hư hại / chết khi trả' };
     case 'DECLARED_RETURN':
