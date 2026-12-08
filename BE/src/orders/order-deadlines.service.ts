@@ -28,6 +28,8 @@ import {
   handledPeriods,
   missesToRecord,
   notifyMissedReports,
+  notifyOpenReport,
+  openReportToRemind,
   recordClosedMisses,
 } from './report-misses';
 import {
@@ -851,6 +853,60 @@ export class OrderDeadlinesService {
         return () => notifyMissedReports(this.notifications, order, missed);
       },
     );
+  }
+
+  /**
+   * (Sửa 08/12) 07:00 giờ VN mỗi ngày: đơn IN_CARE có bản chụp gói đang trong cửa sổ nộp báo cáo kỳ mà vườn
+   * chưa nộp → nhắc vườn REPORT_WINDOW_OPEN (ngày cuối cửa sổ: "hôm nay là ngày cuối"). Chạy đúng 1 lần/ngày
+   * nên không cần cột chống trùng; máy chủ tắt đúng 07:00 thì bỏ qua hôm đó (anh chốt chỉ làm happy case).
+   * Chỉ đọc + gửi thông báo, không đổi DB. Trả số đơn đã nhắc.
+   */
+  @Cron('0 7 * * *', { timeZone: 'Asia/Ho_Chi_Minh' })
+  async remindOpenReports(now: Date = new Date()): Promise<number> {
+    const orders = await this.orderRepo
+      .createQueryBuilder('o')
+      .select([
+        'o.id',
+        'o.orderCode',
+        'o.providerId',
+        'o.status',
+        'o.careStartedAt',
+        'o.serviceEndAt',
+        'o.durationDaysSnapshot',
+        'o.reportFrequencySnapshot',
+        'o.packageSnapshot',
+      ])
+      .where('o.status = :status', { status: 'IN_CARE' })
+      .andWhere('o.packageSnapshot IS NOT NULL')
+      .andWhere('o.careStartedAt IS NOT NULL')
+      .getMany();
+    if (orders.length === 0) {
+      return 0;
+    }
+    const handled = await handledPeriods(
+      this.dataSource.manager,
+      orders.map((order) => order.id),
+    );
+    let reminded = 0;
+    for (const order of orders) {
+      const reminder = openReportToRemind(
+        order,
+        handled.get(order.id) ?? [],
+        now,
+      );
+      if (!reminder) {
+        continue;
+      }
+      try {
+        await notifyOpenReport(this.notifications, order, reminder);
+        reminded += 1;
+      } catch (error) {
+        this.logger.warn(
+          `Nhắc nộp báo cáo kỳ — lỗi gửi thông báo đơn ${order.id}: ${String(error)}`,
+        );
+      }
+    }
+    return reminded;
   }
 
   private async processEach(
