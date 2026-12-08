@@ -35,7 +35,7 @@ export default function OrchidPricePage() {
   const scan = async () => {
     setScanning(true);
     try {
-      const started = await adminApi.startOrchidPriceScan({ discoverSources: false, discoveryLimitPerSpecies: 0 });
+      const started = await adminApi.startOrchidPriceScan({ discoverSources: true, discoveryLimitPerSpecies: 1 });
       message.info('Đã bắt đầu quét. Hệ thống sẽ cập nhật khi hoàn tất.');
       for (let i = 0; i < 180; i += 1) {
         await new Promise((resolve) => setTimeout(resolve, 3000));
