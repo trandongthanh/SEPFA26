@@ -30,9 +30,7 @@ MATURE_RANGE_RE = re.compile(
 DATE_RE = re.compile(r"\b(20\d{2})[-/.](\d{1,2})[-/.](\d{1,2})\b")
 MATURE_WORDS = ("nguyên cây", "cây trưởng thành", "cây lan", "giò lan", "chậu lan", "đồng/cây", "đồng / cây", "k/cây", "k/cay", "/cây", "/cay", "mỗi cây", "bán tại vườn", "cây tại vườn")
 REJECT_WORDS = (
-    "cành cắt", "cành hoa", "bó hoa", "chậu hoa", "phụ kiện", "cây giống", "cây con",
-    "chai mô", "kie", "mầm", "ngồng", "tác phẩm", "nhiệt độ", "ánh sáng", "độ c",
-    "năm thứ", "/kg", "đồng/kg", "đồng / kg", "theo cân", "giá cân", "theo kg", "giá theo thân", "/thân", "đồng/thân", "đồng / thân"
+    "chậu hoa", "phụ kiện", "tác phẩm", "nhiệt độ", "ánh sáng", "độ c",
 )
 BLOCKED_DISCOVERY_DOMAINS = ("facebook.com", "fb.com", "youtube.com", "youtu.be", "tiktok.com", "zalo.me")
 MIN_MATURE_PRICE_VND = 10_000
@@ -84,8 +82,20 @@ def _is_mature_context(context: str) -> bool:
     # Cho phép lấy mẫu ứng viên ở bước crawler; LLM ở BE sẽ kiểm tra lại ngữ cảnh
     # cây trưởng thành và loại giá cành/bông/cây con trước khi tính bảng cuối.
     return any(word in lowered for word in MATURE_WORDS) or any(word in lowered for word in (
-        "giá", "bán", "sản phẩm", "đặt mua", "mua ngay", "add to cart", "vườn lan"
+        "giá", "bán", "sản phẩm", "đặt mua", "mua ngay", "add to cart", "vườn lan",
+        "cành", "nhánh", "thân", "cây con", "cây giống", "kie", "theo cân", "theo kg", "kg"
     ))
+
+
+def _price_unit(context: str) -> tuple[str, bool]:
+    lowered = context.lower()
+    if any(word in lowered for word in ("/kg", "đồng/kg", "đồng / kg", "theo cân", "giá cân", "theo kg", "kilogram", "kg")):
+        return "kilogram", False
+    if any(word in lowered for word in ("cành", "nhánh", "thân", "/thân", "đồng/thân", "đồng / thân")):
+        return "branch", False
+    if any(word in lowered for word in ("cây giống", "cây con", "chai mô", "kie", "mầm", "ngồng", "seedling")):
+        return "seedling", False
+    return "mature_plant", True
 
 
 def _sentence_context(text: str, start: int, end: int) -> str:
@@ -106,7 +116,7 @@ def _bounded_context(text: str, start: int, end: int) -> str:
 
 def _has_local_reject_marker(text: str, start: int, end: int) -> bool:
     local = text[max(0, start - 90):min(len(text), end + 90)].lower()
-    return any(word in local for word in ("cành", "bông", "cây giống", "cây con", "chai mô", "kie", "mầm", "ngồng", "theo cân", "giá cân", "theo kg", "giá theo thân", "/thân"))
+    return any(word in local for word in ("phụ kiện", "phí vận chuyển", "nhiệt độ", "ánh sáng", "độ c", "hướng dẫn"))
 
 
 def _species_for_context(source, context: str) -> str:
@@ -193,6 +203,7 @@ def _extract_observations(source, html: str, as_of: date, catalog: list[CatalogE
         catalog_match = _catalog_match(source, text, match.start(), match.end(), catalog)
         if not catalog_match:
             continue
+        unit, mature = _price_unit(context)
         rows.append(PriceObservation(
             species=catalog_match,
             price_vnd=round((low + high) / 2),
@@ -200,8 +211,9 @@ def _extract_observations(source, html: str, as_of: date, catalog: list[CatalogE
             source_name=source.name,
             source_url=source.url,
             source_type=source.source_type,
-            mature_plant_confirmed=True,
-            note=f"Khoảng giá cây trưởng thành được trích xuất: {low:,}–{high:,} VND; ngữ cảnh: {context[:240]}",
+            unit=unit,
+            mature_plant_confirmed=mature,
+            note=f"Đơn vị {unit}; khoảng giá được trích xuất: {low:,}–{high:,} VND; ngữ cảnh: {context[:240]}",
         ))
 
     for match in PRICE_RE.finditer(text):
@@ -214,8 +226,6 @@ def _extract_observations(source, html: str, as_of: date, catalog: list[CatalogE
             context = text[start:end]
         local_after = text[match.end():match.end() + 60].lower()
         stem_marker = local_after.find("nguyên cây")
-        if re.search(r"\b(cành|bông)\b", local_after[:min(stem_marker if stem_marker >= 0 else len(local_after), 30)]):
-            continue
         low = _number(match.group("low"), match.group("low_unit") or match.group("high_unit"))
         high = _number(match.group("high"), match.group("high_unit") or match.group("low_unit"))
         if low < MIN_MATURE_PRICE_VND or high < MIN_MATURE_PRICE_VND or high < low or (low, high) in seen or (not match.group("low_unit") and not match.group("high_unit") and low < 1000):
@@ -226,6 +236,7 @@ def _extract_observations(source, html: str, as_of: date, catalog: list[CatalogE
         catalog_match = _catalog_match(source, text, match.start(), match.end(), catalog)
         if not catalog_match:
             continue
+        unit, mature = _price_unit(context)
         rows.append(PriceObservation(
             species=catalog_match,
             price_vnd=round((low + high) / 2),
@@ -233,8 +244,9 @@ def _extract_observations(source, html: str, as_of: date, catalog: list[CatalogE
             source_name=source.name,
             source_url=source.url,
             source_type=source.source_type,
-            mature_plant_confirmed=True,
-            note=f"Khoảng giá được trích xuất: {low:,}–{high:,} VND; ngữ cảnh: {context[:240]}",
+            unit=unit,
+            mature_plant_confirmed=mature,
+            note=f"Đơn vị {unit}; khoảng giá được trích xuất: {low:,}–{high:,} VND; ngữ cảnh: {context[:240]}",
         ))
 
     if rows:
@@ -250,8 +262,6 @@ def _extract_observations(source, html: str, as_of: date, catalog: list[CatalogE
             context = text[start:end]
         local_after = text[match.end():match.end() + 60].lower()
         stem_marker = local_after.find("nguyên cây")
-        if re.search(r"\b(cành|bông)\b", local_after[:min(stem_marker if stem_marker >= 0 else len(local_after), 30)]):
-            continue
         if not _is_mature_context(context):
             continue
         price = _number(match.group("value"), match.group("unit"))
@@ -260,6 +270,7 @@ def _extract_observations(source, html: str, as_of: date, catalog: list[CatalogE
             catalog_match = _catalog_match(source, text, match.start(), match.end(), catalog)
             if not catalog_match:
                 continue
+            unit, mature = _price_unit(context)
             rows.append(PriceObservation(
                 species=catalog_match,
                 price_vnd=price,
@@ -267,8 +278,9 @@ def _extract_observations(source, html: str, as_of: date, catalog: list[CatalogE
                 source_name=source.name,
                 source_url=source.url,
                 source_type=source.source_type,
-                mature_plant_confirmed=True,
-                note=f"Giá đơn được trích xuất; ngữ cảnh: {context[:240]}",
+                unit=unit,
+                mature_plant_confirmed=mature,
+                note=f"Đơn vị {unit}; giá đơn được trích xuất; ngữ cảnh: {context[:240]}",
             ))
     return rows
 
