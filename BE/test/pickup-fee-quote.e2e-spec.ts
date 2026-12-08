@@ -13,7 +13,7 @@ import {
 const API = '/api/v1';
 const QUOTE = `${API}/orders/pickup-fee-quote`;
 
-// Nhà khách (Q1) và vườn (Tân Bình). E2E không có Google key → km = chim bay × 1.3.
+// Nhà khách (Q1) và vườn (Tân Bình). E2E để trống GOONG_API_KEY → km = chim bay × 1.3.
 const HOME = { lat: 10.7769, lng: 106.7009 };
 const GARDEN = { lat: 10.8231, lng: 106.6297 };
 const KM = Math.round(haversineKm(HOME, GARDEN) * ROAD_FACTOR * 100) / 100;
@@ -198,7 +198,7 @@ describe('Phí lấy cây — xem trước + 1 lần cho cả đơn (e2e)', () =
     expect(await sql('SELECT id FROM service_orders')).toHaveLength(0);
   });
 
-  it('bảng rỗng → 503 ngay, KHÔNG gọi đo km (Google tốn tiền); có bảng thì mới đo', async () => {
+  it('bảng rỗng → 503 ngay, KHÔNG gọi đo km (Goong tốn lượt gọi); có bảng thì mới đo', async () => {
     const customer = await seed.customer();
     const provider = await providerWithGps();
     await verifyCustomer(customer);

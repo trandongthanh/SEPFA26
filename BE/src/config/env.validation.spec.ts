@@ -59,8 +59,8 @@ describe('envValidationSchema — SMTP', () => {
   });
 });
 
-// Production bắt buộc thêm key Google (14/11/2026) — các ca production khác phải có sẵn key.
-const PROD = { ...BASE, NODE_ENV: 'production', GOOGLE_MAPS_API_KEY: 'k' };
+// Production bắt buộc thêm key Goong (14/11/2026, đổi từ Google 08/12) — các ca production khác phải có sẵn key.
+const PROD = { ...BASE, NODE_ENV: 'production', GOONG_API_KEY: 'k' };
 
 describe('envValidationSchema — THROTTLE_DISABLED', () => {
   it('dev/test được tắt rate limit', () => {
@@ -81,16 +81,16 @@ describe('envValidationSchema — THROTTLE_DISABLED', () => {
   });
 });
 
-describe('envValidationSchema — GOOGLE_MAPS_API_KEY', () => {
+describe('envValidationSchema — GOONG_API_KEY', () => {
   it('production thiếu key → app không khởi động', () => {
     expect(errorKeys({ ...BASE, NODE_ENV: 'production' })).toEqual([
-      'GOOGLE_MAPS_API_KEY',
+      'GOONG_API_KEY',
     ]);
   });
 
   it('production key rỗng → app không khởi động', () => {
-    expect(errorKeys({ ...PROD, GOOGLE_MAPS_API_KEY: '' })).toEqual([
-      'GOOGLE_MAPS_API_KEY',
+    expect(errorKeys({ ...PROD, GOONG_API_KEY: '' })).toEqual([
+      'GOONG_API_KEY',
     ]);
   });
 
@@ -100,9 +100,9 @@ describe('envValidationSchema — GOOGLE_MAPS_API_KEY', () => {
 
   it('dev/test thiếu hoặc rỗng key → hợp lệ (đo km bằng chim bay × 1.3)', () => {
     expect(errorKeys(BASE)).toEqual([]);
-    expect(
-      errorKeys({ ...BASE, NODE_ENV: 'test', GOOGLE_MAPS_API_KEY: '' }),
-    ).toEqual([]);
+    expect(errorKeys({ ...BASE, NODE_ENV: 'test', GOONG_API_KEY: '' })).toEqual(
+      [],
+    );
   });
 });
 
