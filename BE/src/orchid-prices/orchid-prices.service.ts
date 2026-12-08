@@ -140,7 +140,8 @@ export class OrchidPricesService {
     const prompt = [
       'Bạn là bộ kiểm tra dữ liệu giá lan tại Việt Nam.',
       'Ưu tiên giữ mẫu thể hiện giá của cây lan trưởng thành/nguyên cây/giò/chậu cây. Nếu trang sản phẩm không ghi rõ độ trưởng thành nhưng rõ ràng đang bán cây lan, hãy giữ lại để làm ứng viên.',
-      'Chỉ loại bỏ khi ngữ cảnh nói rõ giá cành hoa, bông, ngồng, kie, mầm, cây con, chai mô, phụ kiện, phí vận chuyển, nhiệt độ hoặc thông tin không phải giá.',
+      'Chỉ loại bỏ khi ngữ cảnh nói rõ giá cành hoa, bông, ngồng, kie, mầm, cây con, chai mô, phụ kiện, phí vận chuyển, nhiệt độ, giá theo cân/kg hoặc thông tin không phải giá.',
+      'Loại bỏ sản phẩm có tên hoặc ngữ cảnh ghi rõ branch/cành/bông/flower stem, kể cả khi trang có chữ Add to cart.',
       'Không được sửa price_vnd, không được tạo giá mới và không được tự thêm loài. Chỉ quyết định keep hoặc reject dựa trên note/ngữ cảnh.',
       'Không loại chỉ vì tên loài đang ở dạng tiếng Anh; tên hiển thị cuối cùng lấy từ catalog tiếng Việt.',
       'Phải trả đủ đúng một decision cho mọi id.',

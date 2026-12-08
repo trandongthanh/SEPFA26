@@ -32,7 +32,7 @@ MATURE_WORDS = ("nguyên cây", "cây trưởng thành", "cây lan", "giò lan",
 REJECT_WORDS = (
     "cành cắt", "cành hoa", "bó hoa", "chậu hoa", "phụ kiện", "cây giống", "cây con",
     "chai mô", "kie", "mầm", "ngồng", "tác phẩm", "nhiệt độ", "ánh sáng", "độ c",
-    "năm thứ", "/kg", "đồng/kg", "đồng / kg", "giá theo thân", "/thân", "đồng/thân", "đồng / thân"
+    "năm thứ", "/kg", "đồng/kg", "đồng / kg", "theo cân", "giá cân", "theo kg", "giá theo thân", "/thân", "đồng/thân", "đồng / thân"
 )
 BLOCKED_DISCOVERY_DOMAINS = ("facebook.com", "fb.com", "youtube.com", "youtu.be", "tiktok.com", "zalo.me")
 MIN_MATURE_PRICE_VND = 10_000
@@ -53,7 +53,7 @@ def _clean_text(html: str) -> str:
 
 
 def _number(raw: str, unit: str | None) -> int:
-    normalized = raw.strip().replace(".", "").replace(",", ".")
+    normalized = raw.strip().strip(".,").replace(".", "").replace(",", ".")
     value = float(normalized)
     unit = (unit or "").lower()
     if unit in {"triệu", "trieu", "m"}:
@@ -106,7 +106,7 @@ def _bounded_context(text: str, start: int, end: int) -> str:
 
 def _has_local_reject_marker(text: str, start: int, end: int) -> bool:
     local = text[max(0, start - 90):min(len(text), end + 90)].lower()
-    return any(word in local for word in ("cành", "bông", "cây giống", "cây con", "chai mô", "kie", "mầm", "ngồng", "giá theo thân", "/thân"))
+    return any(word in local for word in ("cành", "bông", "cây giống", "cây con", "chai mô", "kie", "mầm", "ngồng", "theo cân", "giá cân", "theo kg", "giá theo thân", "/thân"))
 
 
 def _species_for_context(source, context: str) -> str:
