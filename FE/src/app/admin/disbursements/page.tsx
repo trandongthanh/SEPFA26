@@ -137,9 +137,9 @@ const TYPE_LABELS: Record<DisbursementType, string> = {
   PAYOUT: 'Tiền công cho vườn',
   SECURITY_RETURN: 'Trả lại tiền bảo đảm cho vườn',
   DECLARED_FORFEIT: 'Tiền khai giá của khách chuyển cho vườn',
-  REFUND: 'Hoàn tiền công cho khách',
+  REFUND: 'Hoàn tiền dịch vụ cho khách',
   COMPENSATION: 'Đền giá trị cây cho khách',
-  DECLARED_RETURN: 'Trả lại tiền khai giá cho khách',
+  DECLARED_RETURN: 'Trả lại tiền bảo đảm khai giá cho khách',
   // Hai loại chi ngay (không chờ đối soát): thối tiền chuyển dư và hoàn khoản tiền chưa khớp.
   OVERPAY_RETURN: 'Trả lại tiền chuyển dư',
   UNMATCHED_REFUND: 'Hoàn tiền chưa khớp',

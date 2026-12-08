@@ -352,7 +352,12 @@ export default function HandoverAssessModal({ orderId, onClose, onChanged }: Pro
                   <span className="block text-[13px] font-semibold text-[#1E1B2E] truncate">{p.name}</span>
                   {f?.saved ? (
                     <span className="flex items-center gap-1 text-[11.5px] text-[#15803D] whitespace-nowrap">
-                      <CheckCircleOutlined /> Đã lưu · {DECISION_LABEL[f.decision] ?? 'Nhận'}
+                      <CheckCircleOutlined /> Đã lưu ·{' '}
+                      {f.decision === 'REJECT' ? (
+                        <span className="text-[#DC2626] font-semibold">{DECISION_LABEL.REJECT}</span>
+                      ) : (
+                        (DECISION_LABEL[f.decision] ?? 'Nhận')
+                      )}
                     </span>
                   ) : (
                     <span className="block text-[11.5px] text-[#6E6A8A]">Chưa lưu</span>

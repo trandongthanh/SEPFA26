@@ -574,18 +574,23 @@ export default function ProviderOrderDetailPage() {
     }
   };
 
+  // Cây trả lại cho khách = cây vườn đã nhận chăm (bỏ cây bị từ chối lúc nhận) — giống BE completeReturn.
+  const returnPlants: any[] = (order?.plants || []).filter((p: any) => p.handoverDecision !== 'REJECT');
+
   const handleOpenReturnModal = () => {
     if (!order) return;
     const initialForms: Record<string, any> = {};
-    const existingAssessments = order.returnHandover?.assessments || [];
-    order.plants?.forEach((p: any) => {
+    // BE trả assessments[] = { plantId, checklist: { leaf, root, pest }, note, photos[] }.
+    const existingAssessments: any[] = order.returnHandover?.assessments || [];
+    // Cây bị từ chối lúc nhận: vườn chưa từng giữ → không thẩm định trả (BE báo PLANT_NOT_IN_CARE).
+    returnPlants.forEach((p: any) => {
       const prev = existingAssessments.find((a: any) => a.plantId === p.id);
       initialForms[p.id] = {
-        leafCondition: prev?.leafCondition || '',
-        rootCondition: prev?.rootCondition || '',
-        hasPest: prev?.hasPest ?? false,
+        leafCondition: prev?.checklist?.leaf || '',
+        rootCondition: prev?.checklist?.root || '',
+        hasPest: Boolean(prev?.checklist?.pest),
         note: prev?.note || '',
-        photoUrl: prev?.photoUrl || '',
+        photoUrl: prev?.photos?.[0]?.photoUrl || '',
         saved: !!prev,
       };
     });
@@ -2193,7 +2198,7 @@ export default function ProviderOrderDetailPage() {
           />
         ) : (
         <div className="space-y-4 max-h-[70vh] overflow-y-auto pr-1 pt-2">
-          {order.plants?.map((plant: any, idx: number) => {
+          {returnPlants.map((plant: any, idx: number) => {
             const form = returnPlantForms[plant.id] || {
               leafCondition: '',
               rootCondition: '',
