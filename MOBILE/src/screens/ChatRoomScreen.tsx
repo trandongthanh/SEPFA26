@@ -39,6 +39,7 @@ type Row =
 
 const TYPING_IDLE_MS = 3000;
 const TYPING_SHOW_MS = 6000;
+const CHAT_POLL_MS = 4000;
 
 const newClientId = () => `m-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 
@@ -155,7 +156,7 @@ export const ChatRoomScreen: React.FC<ChatRoomScreenProps> = ({ navigation, rout
     return () => offs.forEach((off) => off());
   }, [conversationId, markRead]);
 
-  // Tải bù tin bị lỡ: socket nối lại, app quay lại từ nền, hoặc socket đang rớt (hỏi lại mỗi 8 giây).
+  // Tải bù tin bị lỡ: socket nối lại, app quay lại từ nền, và hỏi lại mỗi 4 giây khi đang mở màn chat.
   // BE chỉ phát tin qua socket một lần, không gửi lại cho máy đang mất kết nối.
   const resync = useCallback(async () => {
     try {
@@ -163,7 +164,9 @@ export const ChatRoomScreen: React.FC<ChatRoomScreenProps> = ({ navigation, rout
       setMessages((prev) => {
         let next = prev;
         page.data.forEach((m) => {
-          next = mergeMessage(next, m);
+          // Chỉ gộp tin mới hoặc tin đổi "đã xem" → không vẽ lại màn mỗi 4 giây khi không có gì đổi.
+          const cur = next.find((x) => x.id === m.id || (!!m.clientMessageId && x.clientMessageId === m.clientMessageId));
+          if (!cur || cur.localState || cur.isRead !== m.isRead) next = mergeMessage(next, m);
         });
         if (next === prev) return prev;
         return [...next].sort((a, b) => {
@@ -182,9 +185,11 @@ export const ChatRoomScreen: React.FC<ChatRoomScreenProps> = ({ navigation, rout
     const appSub = AppState.addEventListener('change', (state) => {
       if (state === 'active') resync();
     });
+    // Hỏi lại cả khi app tưởng socket còn nối: đổi mạng / tắt màn hình làm kết nối "chết" mà socket.io
+    // mặc định 45 giây mới phát hiện → tin web gửi trong lúc đó trễ tới 45 giây.
     const poll = setInterval(() => {
-      if (!socketService.isConnected() && AppState.currentState === 'active') resync();
-    }, 8000);
+      if (AppState.currentState === 'active') resync();
+    }, CHAT_POLL_MS);
     return () => {
       offConnect();
       appSub.remove();

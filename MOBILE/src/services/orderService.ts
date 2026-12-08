@@ -68,7 +68,6 @@ export interface ServicePackageInfo {
   reportFrequencyDays: number;
   maxPlants: number;
   basePrice: string;
-  maxDeclaredValue?: string;
 }
 
 export interface ProviderProfileInfo {

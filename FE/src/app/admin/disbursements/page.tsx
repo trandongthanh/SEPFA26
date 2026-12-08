@@ -159,7 +159,7 @@ const MISSING_BANK = {
 
 const MARK_PAID_ERRORS: Record<string, string> = {
   // Thời gian chờ do BE đặt (env DISBURSE_HOLD_MINUTES, mặc định 3 ngày) → không ghi cứng số ngày.
-  DISBURSEMENT_NOT_ELIGIBLE: 'Chưa hết thời gian chờ khiếu nại nên chưa thể giải ngân.',
+  DISBURSEMENT_NOT_ELIGIBLE: 'Chưa đủ 3 ngày đối soát nên chưa thể giải ngân.',
   DISBURSEMENT_BANK_INFO_MISSING:
     'Khách chưa khai tài khoản ngân hàng nên chưa thể xác nhận đã chuyển. Đợi khách bổ sung trên app rồi thử lại.',
   PROVIDER_BANK_INFO_MISSING:
@@ -184,7 +184,7 @@ const STAGE_FILTER_OPTIONS = [
   { value: '', label: 'Tất cả tình trạng' },
   { value: 'ready', label: 'Chi được ngay' },
   { value: 'missing', label: 'Thiếu tài khoản' },
-  { value: 'waiting', label: 'Đang chờ hết thời gian khiếu nại' },
+  { value: 'waiting', label: 'Chờ đủ 3 ngày đối soát' },
 ];
 
 const RECIPIENT_FILTER_OPTIONS = [
@@ -595,7 +595,7 @@ export default function AdminDisbursementsPage() {
               color={record.isEligible ? 'purple' : 'default'}
               className="!mt-1 !rounded-md text-[10px]"
             >
-              {record.isEligible ? 'Đủ điều kiện chi' : 'Đang chờ khiếu nại'}
+              {record.isEligible ? 'Đủ điều kiện chi' : 'Đang chờ đối soát'}
             </Tag>
           )}
         </div>
@@ -665,10 +665,10 @@ export default function AdminDisbursementsPage() {
           );
         }
 
-        // Chưa hết thời gian chờ khiếu nại (BE đặt, mặc định 3 ngày): hiện thời gian còn lại thay cho nút bị khoá.
+        // Tiền cho vườn giữ để admin đối soát với ngân hàng (BE DISBURSE_HOLD_MINUTES, mặc định 3 ngày; KHÔNG phải thời gian khiếu nại): hiện thời gian còn lại thay cho nút bị khoá.
         if (!record.isEligible) {
           return (
-            <Tooltip title={`Chưa hết thời gian chờ khiếu nại · đủ điều kiện lúc ${dayjs(record.eligibleAt).format('DD/MM/YYYY HH:mm')}`}>
+            <Tooltip title={`Chưa đủ 3 ngày đối soát · chi được lúc ${dayjs(record.eligibleAt).format('DD/MM/YYYY HH:mm')}`}>
               <Tag icon={<ClockCircleOutlined />} className="!rounded-lg !m-0 !text-xs !bg-[#F3F2F7] !border-[#E2DFEC] !text-[#4B4764]">
                 Còn {remainingLabel(record.eligibleAt)}
               </Tag>
@@ -722,7 +722,7 @@ export default function AdminDisbursementsPage() {
                 Quản lý giải ngân (Payout)
               </h1>
               <p className="text-xs text-[#6E6A8A] mt-1">
-                Lệnh chi khi đơn hoàn tất: tiền cho khách chi ngay, tiền cho nhà vườn chi sau thời gian chờ khiếu nại
+                Lệnh chi khi đơn hoàn tất: tiền cho khách chi ngay, tiền cho nhà vườn chi sau 3 ngày đối soát
                 (xem cột Ngày đủ điều kiện).
                 Tiền chuyển dư và tiền chưa khớp được hoàn cũng hiện ở đây, chi ngay.
               </p>
