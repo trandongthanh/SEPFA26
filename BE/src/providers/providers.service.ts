@@ -587,7 +587,6 @@ export class ProvidersService {
   ): Promise<ServicePackage> {
     const profile = await this.getApprovedProfileOrThrow(accountId);
 
-    this.validateDeclaredValueRange(dto);
     const carePlan = await this.buildCarePlan(dto);
 
     const created = this.packageRepo.create({
@@ -598,8 +597,6 @@ export class ProvidersService {
       reportFrequencyDays: dto.reportFrequencyDays,
       maxPlants: dto.maxPlants,
       basePrice: String(dto.basePrice),
-      minDeclaredValue: String(dto.minDeclaredValue),
-      maxDeclaredValue: String(dto.maxDeclaredValue),
       ...carePlan,
       // Package luôn chờ admin duyệt; chỉ admin được phép bật isActive.
       isActive: false,
@@ -647,7 +644,6 @@ export class ProvidersService {
     // C10: sửa gói của mình không cần APPROVED.
     const profile = await this.getProfileOrThrow(accountIdOrId);
     const pkg = await this.getOwnedPackageOrThrow(packageId, profile.id);
-    this.validateDeclaredValueRange(dto);
     // Sửa gói cũ (chưa có lộ trình) cũng phải khai đủ → DTO bắt buộc, ghi đè cả khối.
     const carePlan = await this.buildCarePlan(dto);
 
@@ -659,10 +655,6 @@ export class ProvidersService {
       pkg.reportFrequencyDays = dto.reportFrequencyDays;
     if (dto.maxPlants !== undefined) pkg.maxPlants = dto.maxPlants;
     if (dto.basePrice !== undefined) pkg.basePrice = String(dto.basePrice);
-    if (dto.minDeclaredValue !== undefined)
-      pkg.minDeclaredValue = String(dto.minDeclaredValue);
-    if (dto.maxDeclaredValue !== undefined)
-      pkg.maxDeclaredValue = String(dto.maxDeclaredValue);
     Object.assign(pkg, carePlan);
     // Provider không được tự duyệt/kích hoạt package.
     pkg.isActive = false;
@@ -890,18 +882,5 @@ export class ProvidersService {
       ...fromCatalog,
       ...customNames.map((name) => ({ code: null, name })),
     ];
-  }
-
-  // basePrice đã chặn >=0 ở DTO; ở đây kiểm quan hệ min<max khi cả 2 cùng có mặt.
-  // C9: chặn min>=max — khoảng khai giá phải có ít nhất 1 giá trị hợp lệ ở giữa
-  // (orders coi min là cận LOẠI TRỪ; min===max làm khách khai giá kiểu gì cũng 400).
-  private validateDeclaredValueRange(dto: UpsertPackageDto): void {
-    if (
-      dto.minDeclaredValue !== undefined &&
-      dto.maxDeclaredValue !== undefined &&
-      dto.minDeclaredValue > dto.maxDeclaredValue
-    ) {
-      throw new BadRequestException('DECLARED_VALUE_RANGE_INVALID');
-    }
   }
 }
