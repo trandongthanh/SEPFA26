@@ -165,8 +165,6 @@ export interface ServicePackageItem {
   reportFrequencyDays: number;
   maxPlants: number;
   basePrice: string | number;
-  minDeclaredValue: string | number;
-  maxDeclaredValue: string | number;
   isActive?: boolean;
   approvalStatus?: 'PENDING' | 'APPROVED' | 'REJECTED';
   // Lý do admin ghi khi từ chối gói (null khi chưa từng bị từ chối).
@@ -191,8 +189,6 @@ export interface CreatePackagePayload {
   reportFrequencyDays: number;
   maxPlants: number;
   basePrice: number;
-  minDeclaredValue: number;
-  maxDeclaredValue: number;
   // Không gửi isActive: BE bỏ qua, chỉ Admin bật/tắt mở bán (tạo/sửa gói luôn isActive=false).
   // Gói chi tiết — BẮT BUỘC: careSchedule, inclusions, acceptanceConditions, careEnvironment (thiếu → 400).
   careSchedule: CareTask[];

@@ -164,7 +164,6 @@ const FE_ERROR_CODE_MAP: Record<string, string> = {
   PROFILE_NOT_FOUND: 'Vui lòng hoàn thiện và lưu Hồ sơ nhà vườn trước khi thực hiện thao tác này.',
   PROFILE_NOT_APPROVED: 'Chỉ nhà vườn đã được Admin phê duyệt hồ sơ mới có thể thực hiện thao tác này.',
   GPS_PAIR_REQUIRED: 'Vui lòng nhập đầy đủ cả vĩ độ và kinh độ.',
-  DECLARED_VALUE_RANGE_INVALID: 'Giá trị khai báo tối thiểu phải nhỏ hơn hoặc bằng giá trị tối đa.',
   // Vườn huỷ ở chặng nhận cây (POST /orders/:id/handover/cancel)
   CUSTOMER_ABSENT_TOO_EARLY: 'Chưa tới giờ được báo khách vắng nhà (giờ hẹn + 30 phút). Vui lòng chờ thêm rồi thử lại.',
   ABSENCE_PHOTO_REQUIRED: 'Vui lòng chụp ít nhất 1 ảnh tại chỗ để báo khách vắng nhà.',

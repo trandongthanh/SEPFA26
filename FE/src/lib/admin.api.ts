@@ -75,8 +75,6 @@ export interface AdminServicePackage {
   reportFrequencyDays: number;
   maxPlants: number;
   basePrice: string;
-  minDeclaredValue: string | null;
-  maxDeclaredValue: string | null;
   isActive: boolean;
   approvalStatus: 'PENDING' | 'APPROVED' | 'REJECTED';
   rejectionReason?: string | null;

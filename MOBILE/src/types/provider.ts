@@ -42,8 +42,6 @@ export interface ServicePackage {
   durationDays?: number;
   reportFrequencyDays?: number;
   maxPlants?: number;
-  minDeclaredValue?: string | null;
-  maxDeclaredValue?: string | null;
   isActive: boolean;
   approvalStatus: string;
   imageUrl?: string;

@@ -40,8 +40,6 @@ interface CreateOrderScreenProps {
         maxPlants: number;
         price?: number;
         basePrice?: string;
-        minDeclaredValue?: string | number;
-        maxDeclaredValue?: string | number;
         description?: string;
       };
     };
@@ -280,8 +278,6 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
 
   // BE trả basePrice (chuỗi số); `price` chỉ còn để đọc dữ liệu cũ truyền qua navigation.
   const priceVal = Number(pkg.basePrice || 0) || Number(pkg.price || 0);
-  const pkgMin = pkg.minDeclaredValue != null && Number(pkg.minDeclaredValue) > 0 ? Number(pkg.minDeclaredValue) : null;
-  const pkgMax = pkg.maxDeclaredValue != null && Number(pkg.maxDeclaredValue) > 0 ? Number(pkg.maxDeclaredValue) : null;
 
   // PR #39: Declared deposit rule (10% if declaredValue > 2 * basePrice)
   const declaredDepositTotal = plants.reduce((sum, p) => {
@@ -379,20 +375,6 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
         const val = Number(p.declaredValue.replace(/\D/g, ''));
         if (!val || val <= 0) {
           Alert.alert('Lỗi', `Vui lòng nhập giá trị khai báo hợp lệ cho chậu cây số ${i + 1}.`);
-          return;
-        }
-        if (pkgMin !== null && val < pkgMin) {
-          Alert.alert(
-            'Giá trị dưới mức cho phép của gói',
-            `Chậu #${i + 1} có giá trị khai báo (${val.toLocaleString('vi-VN')} đ) nhỏ hơn mức tối thiểu của gói (${pkgMin.toLocaleString('vi-VN')} đ).\n\nNếu chậu cây có giá trị thông thường, bạn hãy bỏ tích chọn 'Khai báo giá trị chậu lan' để đặt đơn theo chính sách bồi thường mặc định.`
-          );
-          return;
-        }
-        if (pkgMax !== null && val > pkgMax) {
-          Alert.alert(
-            'Giá trị vượt hạn mức gói',
-            `Chậu #${i + 1} có giá trị khai báo (${val.toLocaleString('vi-VN')} đ) vượt mức tối đa của gói (${pkgMax.toLocaleString('vi-VN')} đ).\n\nVui lòng chọn gói dịch vụ cao cấp hơn có hạn mức phù hợp hoặc điều chỉnh mức khai báo.`
-          );
           return;
         }
       }
@@ -624,21 +606,7 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
 
                 {plant.isValueDeclared && (
                   <View style={styles.declaredInputBox}>
-                    {/* Nhãn và hạn mức luôn 2 dòng riêng: ép chung 1 hàng thì máy hẹp / chữ hệ thống to bị cắt mất đuôi hạn mức. */}
                     <Text style={styles.inputSubLabel}>Giá trị khai báo (VNĐ) *</Text>
-                    {(pkgMin !== null || pkgMax !== null) && (
-                      <View style={styles.declaredLimitRow}>
-                        <Ionicons name="information-circle" size={13} color="#8A85A3" style={styles.declaredLimitIcon} />
-                        <Text style={styles.declaredLimitText}>
-                          Hạn mức của gói:{' '}
-                          <Text style={styles.declaredLimitValue}>
-                            {/* \u00A0 = dấu cách không ngắt quanh chữ "đến": máy hẹp thì cả khoảng xuống dòng cùng nhau,
-                                không bẻ đôi giữa hai số (dấu "–" vẫn cho ngắt dòng ngay sau nó nên không dùng). */}
-                            {pkgMin ? Number(pkgMin).toLocaleString('vi-VN') + 'đ' : '0đ'}{'\u00A0đến\u00A0'}{pkgMax ? Number(pkgMax).toLocaleString('vi-VN') + 'đ' : 'Không giới hạn'}
-                          </Text>
-                        </Text>
-                      </View>
-                    )}
                     <TextInput
                       style={styles.textInput}
                       placeholder="VD: 2000000"
@@ -652,32 +620,6 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
                     {(() => {
                       const decVal = Number(plant.declaredValue || 0);
                       if (decVal <= 0) return null;
-
-                      // Check out of range
-                      const isBelowMin = pkgMin !== null && decVal < pkgMin;
-                      const isAboveMax = pkgMax !== null && decVal > pkgMax;
-
-                      if (isBelowMin) {
-                        return (
-                          <View style={styles.declaredErrorNotice}>
-                            <Ionicons name="alert-circle" size={15} color="#DC2626" />
-                            <Text style={styles.declaredErrorText}>
-                              Giá trị nhỏ hơn mức tối thiểu của gói ({pkgMin?.toLocaleString('vi-VN')}{'\u00A0'}đ). Nếu cây có giá trị thông thường, bạn hãy bỏ tích chọn khai báo để đặt đơn.
-                            </Text>
-                          </View>
-                        );
-                      }
-
-                      if (isAboveMax) {
-                        return (
-                          <View style={styles.declaredErrorNotice}>
-                            <Ionicons name="alert-circle" size={15} color="#DC2626" />
-                            <Text style={styles.declaredErrorText}>
-                              Giá trị vượt mức tối đa của gói ({pkgMax?.toLocaleString('vi-VN')}{'\u00A0'}đ). Vui lòng chọn gói cao cấp hơn hoặc điều chỉnh mức khai báo.
-                            </Text>
-                          </View>
-                        );
-                      }
 
                       const threshold = 2 * priceVal;
                       if (decVal > threshold) {
@@ -1390,27 +1332,6 @@ const styles = StyleSheet.create({
     marginTop: 6,
     gap: 6,
     overflow: 'hidden',
-  },
-  declaredLimitRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: 5,
-    marginTop: -2,
-  },
-  declaredLimitIcon: {
-    marginTop: 1,
-  },
-  declaredLimitText: {
-    flex: 1,
-    minWidth: 0,
-    fontSize: 11,
-    lineHeight: 15,
-    color: '#6E6A8A',
-    fontWeight: '500',
-  },
-  declaredLimitValue: {
-    color: '#4A4560',
-    fontWeight: '700',
   },
   declaredDepositAmount: {
     fontSize: 15,
