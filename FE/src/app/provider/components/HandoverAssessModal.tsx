@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
-import { App, Button, Empty, Image, Input, Modal, Segmented, Spin, Tag } from 'antd';
+import { Alert, App, Button, Empty, Image, Input, Modal, Segmented, Spin, Tag } from 'antd';
 import { CheckCircleOutlined, UploadOutlined } from '@ant-design/icons';
 import { providerApi } from '@/lib/provider.api';
 import { getApiErrorCode } from '@/lib/api';
@@ -43,6 +43,83 @@ const DECISION_LABEL: Record<string, string> = {
   ADJUST: 'Nhận',
   REJECT: 'Từ chối',
 };
+
+const confidenceLabel = (value: unknown) => {
+  const number = Number(value);
+  if (!Number.isFinite(number)) return 'Chưa có';
+  return `${Math.round((number <= 1 ? number : number / 100) * 100)}%`;
+};
+
+const candidateLabel = (candidate: any) => {
+  if (!candidate) return '';
+  const name = candidate.name || candidate.scientificName || 'Chưa xác định';
+  return `${name} (${confidenceLabel(candidate.confidence)})`;
+};
+
+function AiRecognitionPanel({ photos }: { photos: any[] }) {
+  const analyzedPhoto = photos.find((photo) => photo?.analysis?.recognition);
+  const analysis = analyzedPhoto?.analysis;
+  const providers = analysis?.recognition?.providers || {};
+  const plantId = providers.plantId;
+  const plantNet = providers.plantNet;
+  const diseaseSuggestions = Array.isArray(analysis?.disease?.details) ? analysis.disease.details : [];
+
+  if (!analysis?.recognition) {
+    return (
+      <Alert
+        className="mt-3"
+        type="info"
+        showIcon
+        message="Chưa có báo cáo nhận diện AI"
+        description="Ảnh vẫn được giữ để provider đối chiếu trực tiếp. Có thể do chưa cấu hình API nhận diện hoặc AI chưa xử lý xong."
+      />
+    );
+  }
+
+  return (
+    <div className="mt-3 rounded-xl border border-[#DCD3F7] bg-[#F8F6FF] p-3 space-y-2">
+      <div className="flex items-center justify-between gap-2">
+        <div className="text-xs font-bold text-[#3E267F]">Báo cáo nhận diện AI</div>
+        <Tag color={analysis.recognition.status === 'COMPLETED' ? 'green' : 'gold'} className="!m-0 !text-[11px]">
+          {analysis.recognition.status === 'COMPLETED' ? 'Đã đối chiếu' : 'Một phần'}
+        </Tag>
+      </div>
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+        {plantId && (
+          <div className="rounded-lg bg-white border border-[#ECE7FA] p-2">
+            <div className="font-semibold text-[#4B4764]">Plant.id</div>
+            <div className="text-[#1E1B2E] mt-1">{plantId.bestMatch || 'Chưa xác định'}</div>
+            <div className="text-[#6E6A8A] mt-1">Độ tin cậy: {confidenceLabel(plantId.confidence)}</div>
+            {plantId.candidates?.length > 1 && (
+              <div className="text-[#6E6A8A] mt-1">Ứng viên: {plantId.candidates.slice(0, 3).map(candidateLabel).join(' · ')}</div>
+            )}
+          </div>
+        )}
+        {plantNet && (
+          <div className="rounded-lg bg-white border border-[#ECE7FA] p-2">
+            <div className="font-semibold text-[#4B4764]">PlantNet</div>
+            <div className="text-[#1E1B2E] mt-1">{plantNet.bestMatch || 'Chưa xác định'}</div>
+            <div className="text-[#6E6A8A] mt-1">Độ tin cậy: {confidenceLabel(plantNet.confidence)}</div>
+            {plantNet.candidates?.length > 1 && (
+              <div className="text-[#6E6A8A] mt-1">Ứng viên: {plantNet.candidates.slice(0, 3).map(candidateLabel).join(' · ')}</div>
+            )}
+          </div>
+        )}
+      </div>
+      <div className="text-xs text-[#4B4764]">
+        <span className="font-semibold">Bệnh/tình trạng dự đoán: </span>
+        {analysis.disease?.healthy === true
+          ? 'Chưa phát hiện dấu hiệu bệnh rõ ràng.'
+          : diseaseSuggestions.length
+            ? diseaseSuggestions.slice(0, 3).map((item: any) => item.name || item.disease?.name || 'Chưa xác định').join(', ')
+            : analysis.disease?.healthy === false
+              ? 'Có dấu hiệu bất thường, cần kiểm tra trực tiếp.'
+              : 'Chưa có kết luận.'}
+      </div>
+      <div className="text-[11px] text-[#6E6A8A]">Kết quả chỉ có tính tham khảo; provider vẫn quyết định dựa trên ảnh và cây thực tế.</div>
+    </div>
+  );
+}
 
 export default function HandoverAssessModal({ orderId, onClose, onChanged }: Props) {
   const { message } = App.useApp();
@@ -345,6 +422,7 @@ export default function HandoverAssessModal({ orderId, onClose, onChanged }: Pro
                       Khách không gửi ảnh
                     </div>
                   )}
+                  <AiRecognitionPanel photos={customerPhotos} />
                 </div>
 
                 {/* Ảnh vườn chụp khi nhận (bắt buộc) — chỉ upload & xem trước, không hiện URL thô */}
