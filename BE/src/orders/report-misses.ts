@@ -6,6 +6,7 @@ import { CareReportMiss } from '../care-reports/entities/care-report-miss.entity
 import {
   addDaysToKey,
   careDay1Key,
+  careDayOf,
   reportPeriodStates,
   vnDayStart,
   type ReportPeriodView,
@@ -135,6 +136,84 @@ export function finalReportPending(
       now,
     }).find((period) => period.state === 'OPEN') ?? null
   );
+}
+
+export interface OpenReportReminder {
+  period: ReportPeriodView;
+  /** Số kỳ không CANCELLED — FE hiện "kỳ 2/5". */
+  totalPeriods: number;
+  /** Ngày (giờ VN) đóng cửa sổ, dạng "DD/MM". */
+  closesOn: string;
+  isLastDay: boolean;
+}
+
+/**
+ * (Sửa 08/12) Kỳ đang mở mà vườn chưa nộp → cần nhắc (tác vụ 07:00 mỗi ngày). Đơn cũ / không có kỳ mở → null.
+ * Vd nhận 09:00 01/12, gói 30/7: 06, 07/12 → nhắc kỳ 1 (hạn hết 08/12); 08/12 → nhắc "ngày cuối"; đã nộp → null.
+ */
+export function openReportToRemind(
+  order: MissOrder,
+  submittedPeriods: Iterable<number>,
+  now: Date,
+): OpenReportReminder | null {
+  const careStartedAt = order.careStartedAt;
+  if (!order.packageSnapshot || !careStartedAt) {
+    return null;
+  }
+  const periods = reportPeriodStates({
+    durationDays: order.durationDaysSnapshot,
+    reportFrequencyDays: order.reportFrequencySnapshot,
+    careStartedAt,
+    serviceEndAt: order.serviceEndAt,
+    orderStatus: order.status,
+    submittedPeriods,
+    now,
+  });
+  const period = periods.find((p) => p.state === 'OPEN');
+  if (!period) {
+    return null;
+  }
+  return {
+    period,
+    totalPeriods: periods.filter((p) => p.state !== 'CANCELLED').length,
+    closesOn: formatDayMonth(
+      addDaysToKey(careDay1Key(careStartedAt), period.closeDay - 1),
+    ),
+    isLastDay: careDayOf(careStartedAt, now) === period.closeDay,
+  };
+}
+
+/** Nhắc vườn nộp báo cáo kỳ đang mở (chỉ vườn, anh chốt 08/12). */
+export async function notifyOpenReport(
+  notifications: NotificationsService | undefined,
+  order: Pick<ServiceOrder, 'id' | 'orderCode' | 'providerId'>,
+  reminder: OpenReportReminder,
+): Promise<void> {
+  if (!notifications) {
+    return;
+  }
+  const { period, totalPeriods, closesOn, isLastDay } = reminder;
+  const label = `kỳ ${period.periodIndex}/${totalPeriods}`;
+  await notifications.notifyOrderProviderSafe(order, {
+    type: 'SYSTEM_ANNOUNCEMENT',
+    title: isLastDay
+      ? `Hôm nay là ngày cuối nộp báo cáo ${label} – đơn ${order.orderCode}`
+      : `Đã tới kỳ báo cáo ${label} – đơn ${order.orderCode}`,
+    body: isLastDay
+      ? `Đơn ${order.orderCode} chưa có báo cáo ${label}. Hạn nộp hết hôm nay (${closesOn}); quá hạn kỳ này sẽ bị ghi bỏ lỡ.`
+      : `Đơn ${order.orderCode} đang trong thời gian nộp báo cáo ${label}, hạn nộp hết ngày ${closesOn}.`,
+    refEntity: 'ORDER',
+    refId: order.id,
+    metadata: {
+      event: 'REPORT_WINDOW_OPEN',
+      orderId: order.id,
+      orderCode: order.orderCode,
+      periodIndex: period.periodIndex,
+      totalPeriods,
+      closesOn,
+      isLastDay,
+    },
+  });
 }
 
 /** Báo khách + vườn từng kỳ vừa ghi bỏ lỡ (gọi SAU commit). */
