@@ -59,6 +59,17 @@ class SocketService {
     return !!this.socket?.connected;
   }
 
+  /**
+   * App quay lại từ nền: kết nối cũ có thể đã "chết" (máy cắt mạng khi chạy nền) mà vẫn báo connected,
+   * socket.io mặc định 45 giây mới phát hiện → ngắt và nối lại ngay; 'connect' sẽ báo các màn tải bù.
+   */
+  forceReconnect() {
+    const s = this.socket;
+    if (!s) return;
+    s.disconnect();
+    s.connect();
+  }
+
   /** Gọi mỗi lần socket (nối lại) thành công — để tải bù các sự kiện bị lỡ lúc rớt mạng / chạy nền. */
   onConnect(listener: () => void): () => void {
     this.connectListeners.add(listener);
@@ -101,8 +112,8 @@ class SocketService {
       transports: ['websocket'],
       reconnection: true,
       reconnectionAttempts: Infinity,
-      reconnectionDelay: 2000,
-      reconnectionDelayMax: 15000,
+      reconnectionDelay: 1000,
+      reconnectionDelayMax: 5000,
     });
 
     this.socket = s;

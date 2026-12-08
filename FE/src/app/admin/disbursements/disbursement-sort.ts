@@ -36,7 +36,7 @@ export const nextTimeSort = (current: TimeSort, field: TimeSortField): TimeSort 
     ? { field, dir: current.dir === 'asc' ? 'desc' : 'asc' }
     : { field, dir: field === 'paidAt' ? 'desc' : 'asc' };
 
-/** 1 chi được ngay · 2 đủ điều kiện nhưng thiếu tài khoản · 3 đang chờ khiếu nại · 4 đã chuyển. */
+/** 1 chi được ngay · 2 đủ điều kiện nhưng thiếu tài khoản · 3 đang chờ đối soát · 4 đã chuyển. */
 export const stageOf = (r: DisbursementItem) =>
   r.status === 'PAID' ? 4 : !r.isEligible ? 3 : !r.bank ? 2 : 1;
 
