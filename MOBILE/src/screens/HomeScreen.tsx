@@ -20,6 +20,7 @@ import { ProviderItem, ProviderType } from '../types/provider';
 import { storage } from '../utils/storage';
 import { useNotification } from '../context/NotificationContext';
 import { orderService } from '../services/orderService';
+import { PublicOrchidPriceReport } from '../services/orderService';
 
 const HERO_BANNERS = [
   {
@@ -68,6 +69,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
   const [page, setPage] = useState<number>(1);
   const [total, setTotal] = useState<number>(0);
   const [hasMore, setHasMore] = useState<boolean>(true);
+  const [orchidPriceReport, setOrchidPriceReport] = useState<PublicOrchidPriceReport | null>(null);
 
   // Filter & Search State
   const [searchKeyword, setSearchKeyword] = useState<string>('');
@@ -242,6 +244,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
   // Initial load
   useEffect(() => {
     fetchCustomerProfile();
+    orderService.getCurrentOrchidPrices().then(setOrchidPriceReport).catch(() => undefined);
   }, []);
 
   // Fetch providers when filters or search change
@@ -450,6 +453,19 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
                 ))}
               </View>
             </View>
+
+            {orchidPriceReport?.report?.summaries?.length ? (
+              <View style={{ backgroundColor: '#F3EEFF', borderRadius: 14, padding: 14, marginBottom: 14 }}>
+                <Text style={{ fontSize: 16, fontWeight: '700', color: '#35206F', marginBottom: 4 }}>Bảng giá lan tham khảo</Text>
+                <Text style={{ fontSize: 12, color: '#6E6A8A', marginBottom: 8 }}>Đã được admin duyệt · {orchidPriceReport.windowStart} → {orchidPriceReport.windowEnd}</Text>
+                {orchidPriceReport.report.summaries.slice(0, 5).map((item) => (
+                  <View key={item.species} style={{ flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 5 }}>
+                    <Text style={{ flex: 1, color: '#302A46' }} numberOfLines={1}>{item.species}</Text>
+                    <Text style={{ fontWeight: '700', color: '#6027D2' }}>{item.reference_price_vnd == null ? 'Chưa có giá' : `${Math.round(item.reference_price_vnd).toLocaleString('vi-VN')} VND`}</Text>
+                  </View>
+                ))}
+              </View>
+            ) : null}
 
             {/* Search Input */}
             <View style={styles.searchBar}>

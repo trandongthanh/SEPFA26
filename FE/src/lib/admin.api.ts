@@ -123,6 +123,56 @@ export interface VerifyDecisionPayload {
   note?: string;
 }
 
+export interface OrchidPriceSummary {
+  species: string;
+  observation_count: number;
+  source_count: number;
+  latest_price_vnd: number | null;
+  lowest_price_vnd: number | null;
+  highest_price_vnd: number | null;
+  reference_price_vnd: number | null;
+  confidence: string;
+  latest_observed_date: string | null;
+}
+
+export interface OrchidPriceObservation {
+  species: string;
+  price_vnd: number;
+  observed_date: string;
+  source_name: string;
+  source_url: string;
+  source_type: string;
+  note?: string;
+}
+
+export interface OrchidPriceReportView {
+  id: string;
+  status: 'RUNNING' | 'DRAFT' | 'APPROVED' | 'REJECTED' | 'FAILED';
+  asOf: string;
+  windowStart: string | null;
+  windowEnd: string | null;
+  method: string | null;
+  report: { summaries?: OrchidPriceSummary[]; observations?: OrchidPriceObservation[]; excluded_observations?: OrchidPriceObservation[] } | null;
+  fetchedSources: number;
+  extractedCount: number;
+  sourceErrors: Array<{ source_name?: string; source_url?: string; error?: string }>;
+  aiJobId: string | null;
+  createdAt: string;
+  reviewedAt: string | null;
+  reviewNote: string | null;
+}
+
+export interface OrchidPriceSourceItem {
+  id: string;
+  name: string;
+  url: string;
+  sourceType: string;
+  priceScope: string;
+  defaultSpecies: string | null;
+  enabled: boolean;
+  createdAt: string;
+}
+
 // ===== Admin API Functions =====
 
 export const adminApi = {
@@ -190,6 +240,20 @@ export const adminApi = {
     const res = await api.put<ShippingRate[]>('/api/v1/admin/shipping-rates', { rates });
     return res.data;
   },
+
+  // --- Bảng giá lan AI ---
+  listOrchidPriceReports: async () => (await api.get<OrchidPriceReportView[]>('/api/v1/admin/orchid-price/reports')).data,
+  getOrchidPriceReport: async (id: string) => (await api.get<OrchidPriceReportView>(`/api/v1/admin/orchid-price/reports/${id}`)).data,
+  startOrchidPriceScan: async (payload: { asOf?: string; discoverSources?: boolean; discoveryLimitPerSpecies?: number } = {}) =>
+    (await api.post<OrchidPriceReportView>('/api/v1/admin/orchid-price/reports/scans', payload)).data,
+  decideOrchidPriceReport: async (id: string, payload: { decision: 'APPROVED' | 'REJECTED'; note?: string }) =>
+    (await api.post<OrchidPriceReportView>(`/api/v1/admin/orchid-price/reports/${id}/decision`, payload)).data,
+  listOrchidPriceSources: async () => (await api.get<OrchidPriceSourceItem[]>('/api/v1/admin/orchid-price/sources')).data,
+  createOrchidPriceSource: async (payload: { name: string; url: string; sourceType?: string; priceScope?: string; defaultSpecies?: string }) =>
+    (await api.post<OrchidPriceSourceItem>('/api/v1/admin/orchid-price/sources', payload)).data,
+  updateOrchidPriceSource: async (id: string, payload: { name: string; url: string; sourceType?: string; priceScope?: string; defaultSpecies?: string; enabled?: boolean }) =>
+    (await api.patch<OrchidPriceSourceItem>(`/api/v1/admin/orchid-price/sources/${id}`, payload)).data,
+  deleteOrchidPriceSource: async (id: string) => api.delete(`/api/v1/admin/orchid-price/sources/${id}`),
 
   // --- Bằng chứng của đơn: báo cáo chăm sóc + add-on (admin được xem mọi đơn) ---
   // BE trả { data, total, page, limit }; xem theo 1 đơn thì xếp kỳ 1→n. limit 50 (tối đa của BE) đủ mọi kỳ của một đơn.

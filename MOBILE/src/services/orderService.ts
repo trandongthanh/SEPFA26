@@ -8,6 +8,15 @@ export interface CreateOrderPlantDto {
   declaredValue?: string; // Digits string, e.g. "500000"
 }
 
+export interface PublicOrchidPriceReport {
+  id: string;
+  status: string;
+  asOf: string;
+  windowStart: string | null;
+  windowEnd: string | null;
+  report: { summaries?: Array<{ species: string; reference_price_vnd: number | null; lowest_price_vnd: number | null; highest_price_vnd: number | null; observation_count: number }> } | null;
+}
+
 export interface CreateOrderDto {
   servicePackageId: string;
   scheduledPickupAt: string; // ISO 8601 with TZ (e.g. 2026-09-15T09:00:00+07:00)
@@ -323,6 +332,10 @@ export interface PaginatedOrdersResponse {
 }
 
 export const orderService = {
+  async getCurrentOrchidPrices(): Promise<PublicOrchidPriceReport | null> {
+    const response = await apiClient.get<PublicOrchidPriceReport | null>('/orchid-prices/current');
+    return response.data;
+  },
   /**
    * Xem trước phí lấy cây qua Google Routes (GET /orders/pickup-fee-quote)
    */
