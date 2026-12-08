@@ -78,7 +78,7 @@ export class ServiceOrder extends BaseEntity {
   @Column({ type: 'bigint', name: 'base_price_snapshot' })
   basePriceSnapshot!: string;
 
-  // Phí đi lấy cây theo km (Google Distance Matrix × SHIPPING_RATE) — đóng băng lúc tạo đơn.
+  // Phí đi lấy cây theo km (km đo bằng Goong DistanceMatrix, tra bảng shipping_rates) — đóng băng lúc tạo đơn.
   @Column({ type: 'bigint', name: 'pickup_fee_snapshot' })
   pickupFeeSnapshot!: string;
 
