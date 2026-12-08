@@ -1,4 +1,5 @@
 import re
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from io import BytesIO
 from datetime import date
 from urllib.parse import parse_qs, quote_plus, unquote, urlparse
@@ -308,6 +309,20 @@ def _discover_sources(client: httpx.Client, catalog: list[CatalogEntry], existin
     return discovered
 
 
+def _crawl_one_source(source: CrawlSource, headers: dict[str, str], as_of: date, catalog: list[CatalogEntry]) -> tuple[CrawlSource, list[PriceObservation], CrawlError | None]:
+    try:
+        with httpx.Client(headers=headers, follow_redirects=True, timeout=15.0) as client:
+            response = client.get(str(source.url))
+            response.raise_for_status()
+            if "application/pdf" in response.headers.get("content-type", "").lower() or str(source.url).lower().endswith(".pdf"):
+                document_text = "\n".join(page.extract_text() or "" for page in PdfReader(BytesIO(response.content)).pages)
+            else:
+                document_text = response.text
+        return source, _extract_observations(source, document_text, as_of, catalog), None
+    except Exception as exc:
+        return source, [], CrawlError(source_name=source.name, source_url=source.url, error=f"{type(exc).__name__}: {exc}")
+
+
 def crawl_sources(request: CrawlRequest) -> CrawlResponse:
     observations: list[PriceObservation] = []
     errors: list[CrawlError] = []
@@ -319,18 +334,16 @@ def crawl_sources(request: CrawlRequest) -> CrawlResponse:
         if request.discover_sources and request.discovery_limit_per_species:
             discovered_sources = _discover_sources(client, request.catalog, {str(source.url) for source in request.sources}, request.discovery_limit_per_species)
             sources_to_crawl.extend(discovered_sources)
-        for source in sources_to_crawl:
-            try:
-                response = client.get(str(source.url))
-                response.raise_for_status()
-                fetched_sources += 1
-                if "application/pdf" in response.headers.get("content-type", "").lower() or str(source.url).lower().endswith(".pdf"):
-                    document_text = "\n".join(page.extract_text() or "" for page in PdfReader(BytesIO(response.content)).pages)
+        max_workers = min(8, max(1, len(sources_to_crawl)))
+        with ThreadPoolExecutor(max_workers=max_workers) as executor:
+            futures = [executor.submit(_crawl_one_source, source, headers, request.as_of, request.catalog) for source in sources_to_crawl]
+            for future in as_completed(futures):
+                source, source_observations, source_error = future.result()
+                if source_error:
+                    errors.append(source_error)
                 else:
-                    document_text = response.text
-                observations.extend(_extract_observations(source, document_text, request.as_of, request.catalog))
-            except Exception as exc:
-                errors.append(CrawlError(source_name=source.name, source_url=source.url, error=f"{type(exc).__name__}: {exc}"))
+                    fetched_sources += 1
+                    observations.extend(source_observations)
 
     report = build_report(PriceAggregationRequest(as_of=request.as_of, observations=observations), generated_at=request.as_of)
     return CrawlResponse(report=report, fetched_sources=fetched_sources, extracted_count=len(observations), errors=errors, discovered_sources=discovered_sources)
