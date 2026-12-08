@@ -209,9 +209,9 @@ export default function AdminShippingRatesPage() {
   }
 
   return (
-    <div className="min-h-screen bg-[#F8F9FA] flex">
+    <div className="h-screen overflow-hidden bg-[#F8F9FA] flex">
       <AdminSidebar />
-      <div className="flex-1 flex flex-col min-w-0">
+      <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
         <AdminHeader />
 
         <main className="flex-1 p-6 flex flex-col gap-6 *:shrink-0 overflow-y-auto">
@@ -283,7 +283,7 @@ export default function AdminShippingRatesPage() {
                     {tiers.length === 0 && (
                       <tr className="border-t border-[#ECE7FA]">
                         <td colSpan={6} className="px-4 py-10 text-center text-sm text-[#6E6A8A]">
-                          Chưa có bảng phí nào. Hệ thống sẽ <b>chặn đặt đơn</b> (<code>SHIPPING_RATE_NOT_CONFIGURED</code>) cho đến khi có ít nhất 1 bậc đang bật từ 0 km.
+                          Chưa có bảng phí nào. Hệ thống sẽ <b>chặn đặt đơn</b> cho đến khi có ít nhất 1 bậc đang bật từ 0 km.
                           Bấm <b>Thêm bậc</b> để tạo bậc đầu tiên.
                         </td>
                       </tr>

@@ -1,4 +1,5 @@
 import { EntityManager } from 'typeorm';
+import { earlyReturnRefundForOrder } from '../orders/early-return';
 import type { ServiceOrder } from '../orders/entities/service-order.entity';
 import { Disbursement } from './entities/disbursement.entity';
 import { type EscrowBook, EscrowLedger } from './entities/escrow-ledger.entity';
@@ -151,6 +152,8 @@ export async function loadCustomerSettlement(
  * Phần của VƯỜN sau khi đơn đã chia tiền — cũng chỉ ĐỌC số đã lưu (hoá đơn + lệnh chi PAYOUT).
  * Dùng chung cho chi tiết đơn (vườn xem đơn COMPLETED) và response vườn bấm đồng ý đề nghị tranh chấp.
  * Đơn mẫu: vườn bị trừ 48.000, nhận 412.000. Sau thoả thuận hoàn công 100.000: bị trừ 36.000, nhận 324.000.
+ * Khách lấy cây về sớm ngày 10/30: serviceAmount 133.333 (chỉ phần công đã dùng — phần chưa dùng 266.667 đã
+ * hoàn khách), bị trừ 16.000, nhận 177.333.
  */
 export async function loadProviderSettlement(
   manager: EntityManager,
@@ -181,8 +184,12 @@ export async function loadProviderSettlement(
   return {
     ...customerPart,
     // Giá dịch vụ đã làm = giá gói chốt + các add-on đã làm; phí 12% cộng từ từng dòng hoá đơn.
+    // Đơn khách lấy cây về sớm: trừ phần công chưa dùng (đã hoàn khách lúc chia tiền) — cùng hàm với
+    // settleOrder nên khớp số đã chia; đơn thường phần này = 0.
     serviceAmount: (
-      BigInt(order.finalTotal ?? order.provisionalTotal) + doneAddonAmount
+      BigInt(order.finalTotal ?? order.provisionalTotal) -
+      earlyReturnRefundForOrder(order) +
+      doneAddonAmount
     ).toString(),
     providerFee: components
       .reduce((sum, component) => sum + BigInt(component.providerFee), 0n)

@@ -157,7 +157,7 @@ export default function PaymentClaimsModal({
           <>
             <div className="flex items-center justify-between gap-2 flex-wrap">
               <p className="text-xs text-[#6E6A8A] m-0">
-                Nếu bạn đã chuyển khoản (tiền bảo đảm / add-on) mà hệ thống chưa cập nhật, hãy gửi
+                Nếu bạn đã chuyển khoản (tiền bảo đảm / dịch vụ thêm) mà hệ thống chưa cập nhật, hãy gửi
                 phiếu kèm ảnh sao kê để ban quản trị đối soát.
               </p>
               {openClaimsCount < 3 && (
@@ -343,7 +343,9 @@ export default function PaymentClaimsModal({
                     <input
                       type="file"
                       accept="image/*"
-                      className="hidden"
+                      // Nằm trong <Form> của antd: antd ép input[type=file] display:block, đè class `hidden` của Tailwind
+                      // → lòi chữ "Choose File". Ẩn bằng style inline.
+                      style={{ display: 'none' }}
                       onChange={handleUploadPhoto}
                       disabled={uploadingPhoto}
                     />

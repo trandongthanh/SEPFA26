@@ -111,6 +111,9 @@ export const envValidationSchema = Joi.object({
   // PERCENT = 0 → tắt tính năng. Số chốt vào từng cây lúc tạo đơn, đổi env không ảnh hưởng đơn đã tạo.
   DECLARED_DEPOSIT_PERCENT: Joi.number().integer().min(0).max(100).default(10),
   DECLARED_DEPOSIT_MIN_MULTIPLIER: Joi.number().integer().min(0).default(2),
+  // Lệnh chi cho vườn chờ bao nhiêu PHÚT để admin đối soát trước khi chi (mặc định 4320 = 3 ngày).
+  // Máy demo đặt vài phút hoặc 0 để chi tiền công ngay sau khi đơn hoàn tất. Chỉ áp cho lệnh tạo SAU khi đổi.
+  DISBURSE_HOLD_MINUTES: Joi.number().integer().min(0).default(4320),
   PLANTNET_API_KEY: Joi.string().allow('').optional(),
   PLANTNET_PROJECT: Joi.string().default('all'),
   PLANT_ID_API_KEY: Joi.string().allow('').optional(),

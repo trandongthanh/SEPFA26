@@ -1,3 +1,4 @@
+import type { CareEnvironment, CareTask, CommittedMetric, SuitableSpecies } from './care-plan';
 import { api } from './api';
 import type { CareReportItem } from './provider.api';
 
@@ -41,6 +42,10 @@ export interface AdminProviderItem {
   placeOfOrigin: string | null;
   businessLicenseUrl: string | null;
   cancelledOrderCount?: number;
+  // Số đơn vườn trả cây trễ hạn (BE bộ quét cộng tối đa 1 lần/đơn). Chỉ admin thấy.
+  lateReturnCount?: number;
+  // Số kỳ báo cáo vườn bỏ lỡ (PR #108; GET /admin/providers và /admin/providers/:id). Chỉ admin thấy.
+  missedReportCount?: number;
   // Chỉ có ở GET /admin/providers (danh sách).
   canVerify?: boolean;
   account: AdminAccountInfo | null;
@@ -54,6 +59,14 @@ export interface AdminProviderDetailResponse {
 }
 
 export interface AdminServicePackage {
+  // Gói chi tiết (PR #108) — GET /admin/providers/packages trả nguyên cột; gói cũ = null.
+  careSchedule?: CareTask[] | null;
+  inclusions?: string[] | null;
+  exclusions?: string[] | null;
+  acceptanceConditions?: string[] | null;
+  careEnvironment?: CareEnvironment | null;
+  committedMetrics?: CommittedMetric[] | null;
+  suitableSpecies?: SuitableSpecies[] | null;
   id: string;
   providerId: string;
   name: string;
@@ -244,6 +257,24 @@ export const adminApi = {
     return res.data;
   },
 
+  // --- Xét "khách bỏ cây" (BE admin-orders.controller) ---
+  listAbandonReviews: async (params?: { page?: number; limit?: number }) => {
+    const res = await api.get<AbandonReviewListResponse>('/api/v1/admin/orders/abandon-reviews', {
+      params,
+    });
+    return res.data;
+  },
+
+  getAbandonReview: async (orderId: string) => {
+    const res = await api.get<AbandonReviewDetail>(`/api/v1/admin/orders/${orderId}/abandon-review`);
+    return res.data;
+  },
+
+  abandonOrder: async (orderId: string, note: string) => {
+    const res = await api.post<AbandonOrderResult>(`/api/v1/admin/orders/${orderId}/abandon`, { note });
+    return res.data;
+  },
+
   markDisbursementPaid: async (
     id: string,
     payload: { transferCode: string; note?: string; receiptUrl?: string },
@@ -299,6 +330,10 @@ export interface DisbursementItem {
   } | null;
   // Ảnh VietQR để admin quét chuyển khoản (chỉ có khi PENDING và có bankBin).
   qrImageUrl?: string | null;
+  // Mã lệnh chi riêng (GIAINGAN + 8 hex) và nội dung CK chuẩn để webhook SePay tiền ra tự xác nhận.
+  payoutCode?: string | null;
+  transferContent?: string | null;
+  paidSource?: 'BANK' | 'ADMIN' | null;
   transferCode: string | null;
   paidAt: string | null;
   note: string | null;
@@ -438,6 +473,15 @@ export interface DisputeHandoverView {
   }[];
 }
 
+// Khối "khách lấy cây về sớm" BE trả trong chi tiết tranh chấp (disputes.service getDetail).
+export interface DisputeEarlyReturn {
+  serviceEndAt: string;
+  usedDays: number;
+  durationDays: number;
+  usedAmount: string;
+  refundPerPlant: string;
+}
+
 export interface AdminDisputeDetail {
   id: string;
   orderId: string;
@@ -480,6 +524,10 @@ export interface AdminDisputeDetail {
     pickupFee: string | null;
     careStartedAt: string | null;
     careDueAt: string | null;
+    // null = đơn thường (mỗi cây lỗi hoàn trọn basePrice). Có giá trị = khách lấy cây về sớm: mỗi cây lỗi
+    // chỉ hoàn refundPerPlant (phần công ĐÃ DÙNG); mọi cây đang chăm đều lỗi → hoàn trọn usedAmount.
+    // Phần công chưa dùng hệ thống tự hoàn riêng lúc chia tiền, không nằm trong tranh chấp.
+    earlyReturn?: DisputeEarlyReturn | null;
   };
   customer: { id: string; fullName: string | null; lostDisputeCount: number };
   provider: { id: string; displayName: string | null };
@@ -517,6 +565,95 @@ export interface ResolveDisputeResult {
   outcome: DisputeOutcome | null;
   refundAmount: string | null;
   compensationAmount: string | null;
+  // Tiền bảo đảm khai giá của khách chuyển sang vườn (cây phán NOT_AT_FAULT có khai giá); không có → "0".
+  declaredForfeitAmount: string | null;
+}
+
+// ===== Xét "khách bỏ cây" — khớp BE order-abandon.service.ts =====
+// Đơn vào danh sách khi khách vắng 2 lần, hoặc vắng 1 lần mà quá 48 giờ chưa chọn giờ giao lại.
+
+export interface AbandonReviewItem {
+  orderId: string;
+  orderCode: string;
+  isEarlyReturn: boolean;
+  customer: { fullName: string | null; phone: string | null };
+  provider: { displayName: string | null };
+  absentCount: number;
+  absentReportedAt: string | null;
+  redeliveryAt: string | null;
+  abandonReviewAt: string;
+  canAbandon: boolean;
+}
+
+export interface AbandonReviewListResponse {
+  data: AbandonReviewItem[];
+  total: number;
+  page: number;
+  limit: number;
+}
+
+export interface AbandonAbsence {
+  handoverId: string;
+  // Lúc vườn báo vắng (ảnh vắng sớm nhất của phiên).
+  reportedAt: string;
+  note: string | null;
+  photos: {
+    photoUrl: string;
+    gpsLat: string | null;
+    gpsLng: string | null;
+    // Khoảng cách tới địa chỉ khách (m); null = ảnh không có GPS.
+    distanceM: number | null;
+  }[];
+}
+
+export interface AbandonReviewDetail {
+  order: {
+    id: string;
+    orderCode: string;
+    status: string;
+    isEarlyReturn: boolean;
+    plantCount: number;
+    durationDays: number;
+    pickupAddress: string | null;
+    careStartedAt: string | null;
+    careDueAt: string | null;
+    serviceEndAt: string | null;
+    abandonReviewAt: string | null;
+    abandonedAt: string | null;
+    abandonNote: string | null;
+    plantHoldUntil: string | null;
+    plantsCollectedAt: string | null;
+  };
+  customer: { id: string; fullName: string | null; phone: string | null };
+  provider: { id: string; displayName: string | null; phone: string | null };
+  absences: AbandonAbsence[];
+  redeliveryAt: string | null;
+  returnSchedule: {
+    returnDueAt: string | null;
+    isLate: boolean;
+    lateAt: string | null;
+    absentCount: number;
+    absentReportedAt: string | null;
+    rescheduleDeadline: string | null;
+    redeliveryAt: string | null;
+    awaitingAdmin: boolean;
+  } | null;
+  // null = đơn không còn tiền chờ chia (đã COMPLETED) hoặc sổ lệch.
+  settlementPreview: {
+    customerReceives: string;
+    providerReceives: string;
+    platformFee: string;
+    declaredDepositReturned: string;
+    securityDepositReturned: string;
+  } | null;
+  canAbandon: boolean;
+}
+
+export interface AbandonOrderResult {
+  orderId: string;
+  status: string;
+  abandonedAt: string;
+  plantHoldUntil: string;
 }
 
 // ===== Bảng phí lấy cây — khớp BE ShippingRate entity / ReplaceShippingRatesDto =====

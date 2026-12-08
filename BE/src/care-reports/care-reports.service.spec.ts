@@ -129,6 +129,7 @@ describe('CareReportsService.createCareReport', () => {
   const managerOrderRepo = { findOne: jest.fn() };
   const managerReportRepo = {
     count: jest.fn(),
+    exists: jest.fn(),
     create: jest.fn((v: object) => v),
     save: jest.fn((v: object) => ({ id: 'report-1', ...v })),
   };
@@ -255,6 +256,21 @@ describe('CareReportsService.createCareReport', () => {
     ).rejects.toThrow(new ConflictException('ALL_PERIODS_SUBMITTED'));
   });
 
+  it('khách lấy sớm ngày 9,25: kỳ 1 vẫn nộp được, kỳ 2 (đang dở lúc bấm) → 409 ALL_PERIODS_SUBMITTED', async () => {
+    jest.setSystemTime(new Date(CARE_START.getTime() + 10 * DAY));
+    managerOrderRepo.findOne.mockResolvedValue({
+      ...inCareOrder,
+      serviceEndAt: new Date(CARE_START.getTime() + 9.25 * DAY),
+    });
+    const first = await service.createCareReport('acc-1', 'PROVIDER', dto());
+    expect(first.periodIndex).toBe(1);
+
+    managerReportRepo.count.mockResolvedValue(1);
+    await expect(
+      service.createCareReport('acc-1', 'PROVIDER', dto()),
+    ).rejects.toThrow(new ConflictException('ALL_PERIODS_SUBMITTED'));
+  });
+
   it('kỳ cuối ngắn (kỳ 5) vẫn nộp được, kết thúc đúng hạn chăm', async () => {
     jest.setSystemTime(new Date(CARE_START.getTime() + 40 * DAY));
     managerReportRepo.count.mockResolvedValue(4);
@@ -310,5 +326,57 @@ describe('CareReportsService.createCareReport', () => {
       service.createCareReport('acc-1', 'PROVIDER', dto()),
     ).rejects.toThrow(new BadRequestException('REPORT_PLANTS_MISMATCH'));
     expect(managerReportRepo.save).not.toHaveBeenCalled();
+  });
+
+  // Mốc 3 — đơn có bản chụp gói: cửa sổ nộp ±1 ngày giờ VN. CARE_START = 08:00 01/12 VN → ngày 1 = 01/12.
+  describe('đơn có bản chụp gói (cửa sổ ±1 ngày)', () => {
+    const snapshotOrder = {
+      ...inCareOrder,
+      durationDaysSnapshot: 30,
+      serviceEndAt: null,
+      packageSnapshot: { committedMetrics: ['leafCount'] },
+    };
+    const withLeaf = () =>
+      dto({
+        plants: dto().plants.map((plant) => ({ ...plant, leafCount: 0 })),
+      });
+
+    beforeEach(() => {
+      managerOrderRepo.findOne.mockResolvedValue(snapshotOrder);
+      managerReportRepo.exists.mockResolvedValue(false);
+    });
+
+    it('ngày 3 (ngoài cửa sổ kỳ 1 là 06–08/12) → 409 REPORT_WINDOW_NOT_OPEN', async () => {
+      await expect(
+        service.createCareReport('acc-1', 'PROVIDER', withLeaf()),
+      ).rejects.toThrow(new ConflictException('REPORT_WINDOW_NOT_OPEN'));
+    });
+
+    it('ngày 6 → kỳ 1, kỳ = 00:00 06/12 → 00:00 09/12 VN, không trễ; số lá 0 hợp lệ', async () => {
+      jest.setSystemTime(new Date('2026-12-06T09:00:00+07:00'));
+      const result = await service.createCareReport(
+        'acc-1',
+        'PROVIDER',
+        withLeaf(),
+      );
+      expect(result).toMatchObject({ periodIndex: 1, isLate: false });
+      expect(result.periodStart).toEqual(new Date('2026-12-06T00:00:00+07:00'));
+      expect(result.periodEnd).toEqual(new Date('2026-12-09T00:00:00+07:00'));
+    });
+
+    it('kỳ của cửa sổ đã nộp → 409 PERIOD_ALREADY_SUBMITTED', async () => {
+      jest.setSystemTime(new Date('2026-12-07T09:00:00+07:00'));
+      managerReportRepo.exists.mockResolvedValue(true);
+      await expect(
+        service.createCareReport('acc-1', 'PROVIDER', withLeaf()),
+      ).rejects.toThrow(new ConflictException('PERIOD_ALREADY_SUBMITTED'));
+    });
+
+    it('thiếu chỉ số cam kết (leafCount) → 400 REPORT_METRIC_REQUIRED', async () => {
+      jest.setSystemTime(new Date('2026-12-07T09:00:00+07:00'));
+      await expect(
+        service.createCareReport('acc-1', 'PROVIDER', dto()),
+      ).rejects.toThrow(new BadRequestException('REPORT_METRIC_REQUIRED'));
+    });
   });
 });

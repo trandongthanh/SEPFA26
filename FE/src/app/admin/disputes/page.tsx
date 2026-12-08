@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   CheckCircleOutlined,
@@ -16,6 +16,8 @@ import { useAuthStore } from '@/lib/auth.store';
 import { DisputeListItem, DisputeStatus, adminApi } from '@/lib/admin.api';
 import AdminSidebar from '../components/AdminSidebar';
 import AdminHeader from '../components/AdminHeader';
+import AdminSearchBar from '../components/AdminSearchBar';
+import { fetchAllPages, matchesQuery } from '@/lib/admin-list';
 import { DisputeStatusTag, formatVnd } from './dispute-ui';
 
 type FilterStatus = 'ALL' | DisputeStatus;
@@ -36,7 +38,7 @@ export default function AdminDisputesPage() {
   const [mounted, setMounted] = useState(false);
   const [loading, setLoading] = useState(true);
   const [items, setItems] = useState<DisputeListItem[]>([]);
-  const [total, setTotal] = useState(0);
+  const [query, setQuery] = useState('');
   const [page, setPage] = useState(1);
   const [limit] = useState(10);
   // Mặc định mở tab "Chờ phân xử" — việc admin cần làm nằm ở đây.
@@ -56,17 +58,22 @@ export default function AdminDisputesPage() {
 
   const isAdmin = mounted && isAuthenticated && user?.role === 'ADMIN';
 
+  // BE chưa nhận từ khoá tìm kiếm → tải hết tranh chấp theo trạng thái (giữ thứ tự BE: quá hạn lên đầu)
+  // rồi tìm và chia trang trên trình duyệt.
   const fetchDisputes = useCallback(
-    async (targetPage: number, targetStatus: FilterStatus) => {
+    async (targetStatus: FilterStatus) => {
       setLoading(true);
       try {
-        const res = await adminApi.listDisputes({
-          status: targetStatus === 'ALL' ? undefined : targetStatus,
-          page: targetPage,
-          limit,
-        });
-        setItems(res.data || []);
-        setTotal(res.total || 0);
+        const rows = await fetchAllPages(
+          (p, l) =>
+            adminApi.listDisputes({
+              status: targetStatus === 'ALL' ? undefined : targetStatus,
+              page: p,
+              limit: l,
+            }),
+          (row) => row.id,
+        );
+        setItems(rows);
       } catch (err: any) {
         message.error(
           err?.response?.data?.message || 'Không thể tải danh sách tranh chấp.'
@@ -75,8 +82,17 @@ export default function AdminDisputesPage() {
         setLoading(false);
       }
     },
-    [limit, message]
+    [message]
   );
+
+  const visibleItems = useMemo(
+    () => items.filter((d) => matchesQuery(query, [d.orderCode, `#${d.orderCode}`, d.reason])),
+    [items, query]
+  );
+  const lastPage = Math.max(1, Math.ceil(visibleItems.length / limit));
+  useEffect(() => {
+    if (page > lastPage) setPage(lastPage);
+  }, [page, lastPage]);
 
   // Đếm từng trạng thái cho các ô tổng quan. BE xếp vụ quá hạn lên đầu, nên trang đầu
   // (50 dòng) của ADMIN_REVIEW đủ để đếm số vụ quá hạn.
@@ -99,15 +115,15 @@ export default function AdminDisputesPage() {
   }, []);
 
   useEffect(() => {
-    if (isAdmin) fetchDisputes(page, statusFilter);
-  }, [isAdmin, page, statusFilter, fetchDisputes]);
+    if (isAdmin) fetchDisputes(statusFilter);
+  }, [isAdmin, statusFilter, fetchDisputes]);
 
   useEffect(() => {
     if (isAdmin) fetchCounts();
   }, [isAdmin, fetchCounts]);
 
   const refresh = () => {
-    fetchDisputes(page, statusFilter);
+    fetchDisputes(statusFilter);
     fetchCounts();
   };
 
@@ -262,9 +278,9 @@ export default function AdminDisputesPage() {
   ];
 
   return (
-    <div className="min-h-screen bg-[#F8F9FA] flex">
+    <div className="h-screen overflow-hidden bg-[#F8F9FA] flex">
       <AdminSidebar />
-      <div className="flex-1 flex flex-col min-w-0">
+      <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
         <AdminHeader />
 
         <main className="flex-1 p-6 space-y-6 overflow-y-auto">
@@ -307,6 +323,14 @@ export default function AdminDisputesPage() {
           </div>
 
           <div className="bg-white rounded-2xl border border-[#ECE7FA] p-5 shadow-xs flex flex-col gap-4">
+            <AdminSearchBar
+              query={query}
+              onQueryChange={(v) => {
+                setQuery(v);
+                setPage(1);
+              }}
+              placeholder="Tìm theo mã đơn hoặc lý do khiếu nại"
+            />
             <div className="max-w-full overflow-x-auto">
               <Segmented
                 value={statusFilter}
@@ -327,7 +351,7 @@ export default function AdminDisputesPage() {
             <Table
               rowKey="id"
               columns={columns}
-              dataSource={items}
+              dataSource={visibleItems}
               loading={loading}
               scroll={{ x: 820 }}
               rowClassName={(record) =>
@@ -339,11 +363,16 @@ export default function AdminDisputesPage() {
               pagination={{
                 current: page,
                 pageSize: limit,
-                total,
+                total: visibleItems.length,
                 onChange: (p) => setPage(p),
                 showSizeChanger: false,
+                showTotal: (t) => `${t} tranh chấp`,
               }}
-              locale={{ emptyText: 'Không có tranh chấp nào.' }}
+              locale={{
+                emptyText: query
+                  ? `Không có tranh chấp nào khớp “${query.trim()}”.`
+                  : 'Không có tranh chấp nào.',
+              }}
             />
           </div>
         </main>

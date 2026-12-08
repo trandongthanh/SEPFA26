@@ -71,6 +71,8 @@ export async function closeAddonsForReturn(
       serviceOrderId: orderId,
       status: In(['PENDING', 'ACCEPTED', 'PAID']),
     },
+    // Khoá theo id cố định → nhiều giao dịch khoá cùng lô đề xuất không deadlock.
+    order: { id: 'ASC' },
     lock: { mode: 'pessimistic_write' },
   });
   if (open.some((proposal) => proposal.status === 'PAID')) {
@@ -113,6 +115,8 @@ export async function closeAddonsForCancel(
       serviceOrderId: orderId,
       status: In(['PENDING', 'ACCEPTED', 'PAID']),
     },
+    // Khoá theo id cố định → nhiều giao dịch khoá cùng lô đề xuất không deadlock.
+    order: { id: 'ASC' },
     lock: { mode: 'pessimistic_write' },
   });
   if (open.some((proposal) => proposal.status !== 'PENDING')) {
@@ -144,6 +148,8 @@ export async function closeAddonsForRejectedPlants(
       plantId: In(plantIds),
       status: In(['PENDING', 'ACCEPTED', 'PAID']),
     },
+    // Khoá theo id cố định → nhiều giao dịch khoá cùng lô đề xuất không deadlock.
+    order: { id: 'ASC' },
     lock: { mode: 'pessimistic_write' },
   });
   if (open.some((proposal) => proposal.status !== 'PENDING')) {
@@ -167,6 +173,8 @@ export async function restartAddonRespondWindow(
 ): Promise<number> {
   const pending = await manager.find(AddonProposal, {
     where: { serviceOrderId: orderId, status: 'PENDING' },
+    // Khoá theo id cố định → nhiều giao dịch khoá cùng lô đề xuất không deadlock.
+    order: { id: 'ASC' },
     lock: { mode: 'pessimistic_write' },
   });
   if (pending.length === 0) {

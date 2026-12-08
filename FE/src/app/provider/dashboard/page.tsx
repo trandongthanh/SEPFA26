@@ -26,6 +26,7 @@ import {
 } from '@/lib/provider.api';
 import ProviderHeader from '../components/ProviderHeader';
 import ProviderSidebar from '../components/ProviderSidebar';
+import { getApiErrorCode } from '@/lib/api';
 
 export default function ProviderDashboardPage() {
   const router = useRouter();
@@ -135,7 +136,7 @@ export default function ProviderDashboardPage() {
         err?.response?.data?.message || err?.message || 'Có lỗi xảy ra khi xử lý đơn hàng.';
       const msgText = Array.isArray(rawMsg) ? rawMsg.join(', ') : String(rawMsg);
       // Mã lỗi khác (vd PROVIDER_IDENTITY_INCOMPLETE) đã được lib/api.ts dịch sẵn sang tiếng Việt.
-      if (msgText.includes('INVALID_STATE_TRANSITION')) {
+      if (getApiErrorCode(err) === 'INVALID_STATE_TRANSITION') {
         message.warning('Trạng thái đơn hàng vừa thay đổi. Đang làm mới dữ liệu...');
         fetchData();
       } else {

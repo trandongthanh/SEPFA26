@@ -242,7 +242,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ navigation }) => {
 
   const handleLogout = async () => {
     Alert.alert('Đăng xuất', 'Bạn có chắc chắn muốn đăng xuất?', [
-      { text: 'Hủy', style: 'cancel' },
+      { text: 'Huỷ', style: 'cancel' },
       {
         text: 'Đăng xuất',
         style: 'destructive',
@@ -654,6 +654,45 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ navigation }) => {
               <Ionicons name="chevron-forward" size={18} color="#A0AEC0" />
             </View>
           </TouchableOpacity>
+
+          {/* Card 5: Điều khoản dịch vụ & Chính sách bảo mật */}
+          <View style={[styles.cardContainerFull, { marginTop: 12, paddingVertical: 6 }]}>
+            <TouchableOpacity
+              style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 10 }}
+              activeOpacity={0.8}
+              onPress={() => navigation.navigate('LegalDocument', { type: 'TERMS' })}
+            >
+              <View style={styles.cardHeaderLeft}>
+                <View style={styles.headerIconCircle}>
+                  <Ionicons name="document-text-outline" size={16} color="#6027D2" />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.cardTitleText}>Điều khoản dịch vụ</Text>
+                  <Text style={styles.securitySubtext}>Quy định sử dụng nền tảng LanCare Hub</Text>
+                </View>
+              </View>
+              <Ionicons name="chevron-forward" size={18} color="#A0AEC0" />
+            </TouchableOpacity>
+
+            <View style={{ height: 1, backgroundColor: '#F1F0F7', marginVertical: 2 }} />
+
+            <TouchableOpacity
+              style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 10 }}
+              activeOpacity={0.8}
+              onPress={() => navigation.navigate('LegalDocument', { type: 'PRIVACY' })}
+            >
+              <View style={styles.cardHeaderLeft}>
+                <View style={styles.headerIconCircle}>
+                  <Ionicons name="shield-checkmark-outline" size={16} color="#6027D2" />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.cardTitleText}>Chính sách bảo mật</Text>
+                  <Text style={styles.securitySubtext}>Cách chúng tôi bảo vệ dữ liệu của bạn</Text>
+                </View>
+              </View>
+              <Ionicons name="chevron-forward" size={18} color="#A0AEC0" />
+            </TouchableOpacity>
+          </View>
         </ScrollView>
       )}
 
@@ -751,7 +790,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ navigation }) => {
                   </Text>
                 </View>
                 <Text style={{ fontSize: 11, color: '#6B7280', marginTop: 4, marginBottom: 10 }}>
-                  Dùng để nhận tiền hoàn hủy đơn hoặc tiền bồi thường khi phát sinh khiếu nại tranh chấp.
+                  Dùng để nhận tiền hoàn huỷ đơn hoặc tiền bồi thường khi phát sinh khiếu nại tranh chấp.
                 </Text>
 
                 <View style={styles.inputGroup}>
@@ -800,7 +839,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ navigation }) => {
                 style={styles.cancelModalButton}
                 onPress={() => setIsProfileModalVisible(false)}
               >
-                <Text style={styles.cancelModalButtonText}>Hủy</Text>
+                <Text style={styles.cancelModalButtonText}>Huỷ</Text>
               </TouchableOpacity>
 
               <TouchableOpacity
@@ -929,7 +968,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ navigation }) => {
                 disabled={changingPassword}
                 onPress={() => setIsPasswordModalVisible(false)}
               >
-                <Text style={styles.cancelModalButtonText}>Hủy</Text>
+                <Text style={styles.cancelModalButtonText}>Huỷ</Text>
               </TouchableOpacity>
 
               <TouchableOpacity

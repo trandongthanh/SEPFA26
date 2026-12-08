@@ -20,6 +20,7 @@ import {
   OUTCOME_LABELS,
   VERDICT_LABELS,
   VERDICT_OPTIONS,
+  computeVerdictPreview,
   formatVnd,
   toDisputeError,
 } from '../dispute-ui';
@@ -27,6 +28,17 @@ import { AddonsSection, CareReportsSection } from '../order-evidence';
 import { getApiErrorCode } from '@/lib/api';
 
 const NOTE_MAX = 4000;
+
+// Trạng thái phiên bàn giao (handovers.status) — hiện tiếng Việt, không hiện mã.
+const HANDOVER_STATUS_LABELS: Record<string, string> = {
+  IN_PROGRESS: 'Đang lập biên bản',
+  AWAITING_CUSTOMER: 'Chờ khách xác nhận',
+  AWAITING_DEPOSIT: 'Chờ vườn nộp ký quỹ',
+  CONFIRMED: 'Đã xác nhận',
+  AUTO_CONFIRMED: 'Tự xác nhận sau 48 giờ',
+  DISPUTED: 'Đang tranh chấp',
+  CANCELLED: 'Đã huỷ',
+};
 const fmtDate = (value: string | null | undefined) =>
   value ? dayjs(value).format('DD/MM/YYYY HH:mm') : '—';
 
@@ -125,7 +137,9 @@ function HandoverBlock({
     <div className="space-y-2">
       <div className="text-xs">
         <b className="text-[#1E1B2E]">{label}</b>{' '}
-        <Tag className="!rounded-md !text-[10px] !ml-1">{handover.status}</Tag>
+        <Tag className="!rounded-md !text-[10px] !ml-1">
+          {HANDOVER_STATUS_LABELS[handover.status] ?? 'Đang cập nhật'}
+        </Tag>
         <span className="text-[#6E6A8A]">
           {handover.confirmedAt ? `Khách xác nhận ${fmtDate(handover.confirmedAt)}` : 'Khách chưa xác nhận'}
         </span>
@@ -228,8 +242,12 @@ export default function AdminDisputeDetailPage() {
         })),
         note: note.trim(),
       });
+      // Đủ 3 khoản BE trả: hoàn công, tiền đền, và tiền bảo đảm khai giá chuyển cho vườn (nếu có).
+      const forfeit = Number(result.declaredForfeitAmount || 0);
       message.success(
-        `Đã phân xử đơn #${dispute.order.orderCode}: hoàn ${formatVnd(result.refundAmount)}, đền ${formatVnd(result.compensationAmount)}.`
+        `Đã phân xử đơn #${dispute.order.orderCode}: hoàn ${formatVnd(result.refundAmount)}, đền ${formatVnd(result.compensationAmount)}` +
+          (forfeit > 0 ? `, tiền bảo đảm khai giá chuyển cho vườn ${formatVnd(forfeit)}.` : '.'),
+        6
       );
       setConfirmOpen(false);
       await fetchDetail();
@@ -455,12 +473,14 @@ export default function AdminDisputeDetailPage() {
                     value={note}
                     onChange={(e) => setNote(e.target.value)}
                     maxLength={NOTE_MAX}
-                    showCount
                     autoSize={{ minRows: 3, maxRows: 8 }}
                     placeholder="VD: Biên bản nhận ghi cây khỏe, không cờ rủi ro; báo cáo kỳ 3–4 không có ảnh cây. Kết luận vườn làm chết cây."
                   />
+                  <div className="text-right text-xs text-[#8B86A4] tabular-nums">
+                    {note.length} / {NOTE_MAX}
+                  </div>
                 </div>
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <div className="flex flex-wrap items-center justify-between gap-2 mt-1 pt-3.5 border-t border-[#ECE7FA]">
                   <span className="text-xs text-[#6E6A8A]">
                     {decidedCount}/{d.plants.length} cây đã có kết luận
                     {decidedCount === d.plants.length && !note.trim() && ' · còn thiếu lý do phân xử'}
@@ -524,6 +544,21 @@ export default function AdminDisputeDetailPage() {
                   {d.order.careStartedAt ? dayjs(d.order.careStartedAt).format('DD/MM/YYYY') : '—'} →{' '}
                   {d.order.careDueAt ? dayjs(d.order.careDueAt).format('DD/MM/YYYY') : '—'}
                 </dd>
+                {d.order.earlyReturn && (
+                  <>
+                    <dt className="text-[#6E6A8A]">Lấy cây về sớm</dt>
+                    <dd className="m-0">
+                      <Tag color="purple" className="!rounded-md !text-[10px] !m-0 !mr-1.5">
+                        {dayjs(d.order.earlyReturn.serviceEndAt).format('DD/MM/YYYY HH:mm')}
+                      </Tag>
+                      Đã chăm <b>{d.order.earlyReturn.usedDays}/{d.order.earlyReturn.durationDays}</b> ngày
+                      <div className="text-[11px] text-[#8B86A4] mt-0.5">
+                        Phần công đã dùng {formatVnd(d.order.earlyReturn.usedAmount)} · mỗi cây lỗi hoàn tối đa{' '}
+                        {formatVnd(d.order.earlyReturn.refundPerPlant)}
+                      </div>
+                    </dd>
+                  </>
+                )}
                 <dt className="text-[#6E6A8A]">Báo cáo chăm</dt>
                 <dd className="m-0">
                   Đã nộp <b>{d.careReports.submittedCount}</b> kỳ
@@ -577,6 +612,7 @@ export default function AdminDisputeDetailPage() {
 
         <Modal
           title={<span className="font-bold text-[#1E1B2E]">Xác nhận phân xử đơn #{d.order.orderCode}?</span>}
+          width={600}
           open={confirmOpen}
           onCancel={() => !submitting && setConfirmOpen(false)}
           onOk={handleResolve}
@@ -596,6 +632,93 @@ export default function AdminDisputeDetailPage() {
                 </li>
               ))}
             </ul>
+            {(() => {
+              // Xem trước số tiền — đúng công thức BE (computeVerdictAmounts + customerReceives).
+              const er = d.order.earlyReturn;
+              const preview = computeVerdictPreview(
+                d.order.basePrice,
+                d.plants.map((p) => ({ verdict: verdicts[p.plantId], compensationCap: p.compensationCap })),
+                er
+                  ? {
+                      usedAmount: er.usedAmount,
+                      refundPerPlant: er.refundPerPlant,
+                      // Cây vườn đã nhận chăm — giống isCaredPlant của BE.
+                      caredPlantCount: d.orderPlants.filter(
+                        (op) => op.handoverDecision === 'ACCEPT' || op.handoverDecision === 'ACCEPT_HIGH_RISK'
+                      ).length,
+                    }
+                  : null
+              );
+              const lostNames = d.plants
+                .filter((p) => verdicts[p.plantId] === 'VALUE_LOST')
+                .map((p) => p.name || 'Cây không rõ tên');
+              // Cây vườn không lỗi mà khách có khai giá → tiền bảo đảm khai giá của cây đó sang vườn.
+              const forfeitNames = d.plants
+                .filter(
+                  (p) =>
+                    verdicts[p.plantId] === 'NOT_AT_FAULT' &&
+                    d.orderPlants.some((op) => op.plantId === p.plantId && op.isValueDeclared)
+                )
+                .map((p) => p.name || 'Cây không rõ tên');
+              const row = (label: React.ReactNode, value: string) => (
+                <div className="flex justify-between gap-3 text-xs">
+                  <span className="text-[#4B4764]">{label}</span>
+                  <span className="font-semibold text-[#1E1B2E] whitespace-nowrap">{formatVnd(value)}</span>
+                </div>
+              );
+              return (
+                <div className="rounded-xl border border-[#DDD6FE] bg-[#FAF8FF] p-3.5 flex flex-col gap-2">
+                  <div className="text-xs font-bold text-[#6027D2]">Số tiền dự kiến (hệ thống tự tính)</div>
+                  {row(
+                    <>
+                      Hoàn tiền công{' '}
+                      <span className="text-[#6E6A8A]">
+                        {preview.refundIsFullUsed
+                          ? '(mọi cây đang chăm đều lỗi → hoàn trọn phần công đã dùng)'
+                          : `(${preview.faultyCount} cây vườn có lỗi × ${formatVnd(preview.refundPerPlant)}${er ? ' phần công đã dùng/cây' : ''})`}
+                      </span>
+                    </>,
+                    preview.refund
+                  )}
+                  {row('Hoàn phí dịch vụ 6% của phần hoàn công', preview.refundFee)}
+                  {row(
+                    <>
+                      Tiền đền
+                      {lostNames.length > 0 && (
+                        <span className="text-[#6E6A8A]"> ({lostNames.join(', ')} — mức đền)</span>
+                      )}
+                    </>,
+                    preview.compensation
+                  )}
+                  <div className="h-px bg-[#E4DDF7]" />
+                  <div className="flex justify-between items-baseline gap-3">
+                    <span className="text-sm font-bold text-[#1E1B2E]">Khách nhận tổng cộng</span>
+                    <span className="text-lg font-bold text-[#6027D2] whitespace-nowrap">
+                      {formatVnd(preview.customerReceives)}
+                    </span>
+                  </div>
+                  {er && (
+                    <div className="text-[11px] text-[#5F5A7A] leading-relaxed">
+                      Khách đã lấy cây về sớm (chăm {er.usedDays}/{er.durationDays} ngày): phần công chưa dùng hệ thống tự
+                      hoàn riêng lúc chia tiền, không tính ở đây. Dòng 6% có thể lệch 1 đồng so với số chốt cuối.
+                    </div>
+                  )}
+                  {forfeitNames.length > 0 && (
+                    <div className="text-xs text-[#4B4764] leading-relaxed bg-white border border-dashed border-[#DDD6FE] rounded-lg px-2.5 py-2">
+                      <b>{forfeitNames.join(', ')}</b> có khai giá: tiền bảo đảm khai giá khách nộp cho{' '}
+                      {forfeitNames.length > 1 ? 'các cây này' : 'cây này'} sẽ <b>chuyển cho nhà vườn</b> (vườn không có
+                      lỗi). Số tiền chính xác hiện sau khi phân xử.
+                    </div>
+                  )}
+                  {Number(preview.compensation) > 0 && (
+                    <div className="text-[11px] text-[#5F5A7A] leading-relaxed">
+                      Tiền đền chỉ trả tối đa bằng tiền bảo đảm nhà vườn đã nộp cho đơn; đơn cũ chưa có tiền bảo đảm thì
+                      tiền đền thực tế có thể thấp hơn.
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
             <Alert
               type="warning"
               showIcon
@@ -608,9 +731,9 @@ export default function AdminDisputeDetailPage() {
   };
 
   return (
-    <div className="min-h-screen bg-[#F8F9FA] flex">
+    <div className="h-screen overflow-hidden bg-[#F8F9FA] flex">
       <AdminSidebar />
-      <div className="flex-1 flex flex-col min-w-0">
+      <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
         <AdminHeader />
         <main className="flex-1 p-6 space-y-5 overflow-y-auto">
           <div className="flex items-center justify-between gap-2">

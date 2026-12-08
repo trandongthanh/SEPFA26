@@ -17,6 +17,8 @@ import {
   HandoverCancelReasonCode,
   providerApi,
 } from '@/lib/provider.api';
+import { readGps } from '@/lib/geo';
+import { getApiErrorCode } from '@/lib/api';
 
 /**
  * Vườn huỷ ở chặng nhận cây — POST /orders/:id/handover/cancel. Luật lấy đúng theo BE
@@ -67,22 +69,6 @@ function remaining(ms: number) {
   const h = Math.floor(totalMin / 60);
   const m = totalMin % 60;
   return h > 0 ? `${h} giờ ${m} phút` : `${m} phút`;
-}
-
-/** Vị trí điện thoại lúc chụp — BE cho phép bỏ trống (tắt định vị, mất sóng). */
-function readGps(): Promise<{ gpsLat?: number; gpsLng?: number }> {
-  return new Promise((resolve) => {
-    if (typeof navigator === 'undefined' || !navigator.geolocation) return resolve({});
-    navigator.geolocation.getCurrentPosition(
-      (pos) =>
-        resolve({
-          gpsLat: Number(pos.coords.latitude.toFixed(6)),
-          gpsLng: Number(pos.coords.longitude.toFixed(6)),
-        }),
-      () => resolve({}),
-      { timeout: 8000, maximumAge: 60000 },
-    );
-  });
 }
 
 const OPTION_TEXT: Record<Choice, { title: string; desc: string; placeholder: string }> = {
@@ -261,7 +247,7 @@ export default function HandoverCancelModal({ orderId, onClose, onCancelled }: P
       const raw = err?.response?.data?.message || err?.message || 'Huỷ đơn thất bại.';
       const text = Array.isArray(raw) ? raw.join(', ') : String(raw);
       message.error(
-        text === 'INVALID_STATE_TRANSITION'
+        getApiErrorCode(err) === 'INVALID_STATE_TRANSITION'
           ? 'Trạng thái đơn vừa thay đổi. Vui lòng tải lại trang rồi thử lại.'
           : text,
       );

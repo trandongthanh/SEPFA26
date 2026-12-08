@@ -3,6 +3,13 @@
 import React, { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import {
+  VIETNAM_PROVINCES_2025,
+  buildProvinceSearchText,
+  formatServiceAreas,
+  normalizeVietnamese,
+  parseServiceAreas,
+} from '@/lib/vietnam-provinces';
+import {
   BankOutlined,
   CameraOutlined,
   CheckCircleFilled,
@@ -123,7 +130,7 @@ export default function ProviderProfilePage() {
         gpsLng: data.gpsLng ? Number(data.gpsLng) : undefined,
         experience: data.experience || '',
         specialties: data.specialties || '',
-        serviceAreas: data.serviceAreas || '',
+        serviceAreas: parseServiceAreas(data.serviceAreas),
         certificates: data.certificates || '',
         bankName: data.bankName || '',
         bankAccount: data.bankAccount || '',
@@ -246,7 +253,7 @@ export default function ProviderProfilePage() {
         gpsLng: values.gpsLng ? Number(values.gpsLng) : undefined,
         experience: values.experience?.trim() || undefined,
         specialties: values.specialties?.trim() || undefined,
-        serviceAreas: values.serviceAreas?.trim() || undefined,
+        serviceAreas: formatServiceAreas(values.serviceAreas),
         certificates: values.certificates?.trim() || undefined,
         bankName: values.bankName?.trim() || undefined,
         bankAccount: values.bankAccount?.trim() || undefined,
@@ -643,11 +650,57 @@ export default function ProviderProfilePage() {
                         name="placeOfOrigin"
                         label={<span className="font-semibold text-xs text-[#4B4764]">Quê quán <span className="text-red-500">*</span></span>}
                         rules={[
-                          { required: true, whitespace: true, message: 'Vui lòng nhập quê quán' },
+                          { required: true, message: 'Vui lòng chọn quê quán' },
                           { max: 255, message: 'Tối đa 255 ký tự' },
                         ]}
                       >
-                        <Input size="large" placeholder="Ví dụ: Bảo Lâm, Lâm Đồng" className="!rounded-xl" />
+                        <Select
+                          size="large"
+                          showSearch
+                          allowClear
+                          placeholder="Chọn tỉnh / thành phố (34 tỉnh sau sáp nhập)"
+                          className="w-full"
+                          optionFilterProp="searchText"
+                          filterOption={(input, option) =>
+                            String((option as any)?.searchText || '').includes(
+                              normalizeVietnamese(input),
+                            )
+                          }
+                          optionRender={(option) => {
+                            const merged = (option.data as any)?.mergedText as string | undefined;
+                            return (
+                              <div className="flex flex-col leading-tight py-0.5">
+                                <span className="font-medium text-[#1E1B2E]">{option.label}</span>
+                                {merged && (
+                                  <span className="text-[11px] text-[#8B86A4]">Gồm: {merged}</span>
+                                )}
+                              </div>
+                            );
+                          }}
+                          options={(() => {
+                            const base = VIETNAM_PROVINCES_2025.map((p) => ({
+                              value: p.name,
+                              label: p.name,
+                              mergedText: p.mergedFrom
+                                ?.filter((m) => m !== 'TPHCM' && m !== 'Sài Gòn')
+                                .join(', '),
+                              searchText: buildProvinceSearchText(p),
+                            }));
+                            // Giữ lại giá trị cũ nếu hồ sơ đã lưu tên địa phương trước sáp nhập
+                            if (
+                              profile?.placeOfOrigin &&
+                              !base.some((o) => o.value === profile.placeOfOrigin)
+                            ) {
+                              base.unshift({
+                                value: profile.placeOfOrigin,
+                                label: profile.placeOfOrigin,
+                                mergedText: 'Giá trị đã lưu trước đó',
+                                searchText: normalizeVietnamese(profile.placeOfOrigin),
+                              });
+                            }
+                            return base;
+                          })()}
+                        />
                       </Form.Item>
                     </Col>
                   </Row>
@@ -703,10 +756,39 @@ export default function ProviderProfilePage() {
                         name="serviceAreas"
                         label={<span className="font-semibold text-xs text-[#4B4764]">Khu vực phục vụ</span>}
                       >
-                        <Input
+                        <Select
+                          mode="multiple"
                           size="large"
-                          placeholder="Ví dụ: TP.HCM, Bình Dương"
-                          className="!rounded-xl"
+                          showSearch
+                          allowClear
+                          maxTagCount="responsive"
+                          placeholder="Chọn 1 hoặc nhiều tỉnh / thành phố..."
+                          className="w-full"
+                          optionFilterProp="searchText"
+                          filterOption={(input, option) =>
+                            String((option as any)?.searchText || '').includes(
+                              normalizeVietnamese(input),
+                            )
+                          }
+                          optionRender={(option) => {
+                            const merged = (option.data as any)?.mergedText as string | undefined;
+                            return (
+                              <div className="flex flex-col leading-tight py-0.5">
+                                <span className="font-medium text-[#1E1B2E]">{option.label}</span>
+                                {merged && (
+                                  <span className="text-[11px] text-[#8B86A4]">Gồm: {merged}</span>
+                                )}
+                              </div>
+                            );
+                          }}
+                          options={VIETNAM_PROVINCES_2025.map((p) => ({
+                            value: p.name,
+                            label: p.name,
+                            mergedText: p.mergedFrom
+                              ?.filter((m) => m !== 'TPHCM' && m !== 'Sài Gòn')
+                              .join(', '),
+                            searchText: buildProvinceSearchText(p),
+                          }))}
                         />
                       </Form.Item>
                     </Col>

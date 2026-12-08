@@ -22,6 +22,9 @@ import { EkycModule } from './ekyc/ekyc.module';
 import { NotificationsModule } from './notifications/notifications.module';
 import { BanksModule } from './banks/banks.module';
 import { OrchidPricesModule } from './orchid-prices/orchid-prices.module';
+import { LegalDocumentsModule } from './legal-documents/legal-documents.module';
+import { OrchidSpeciesModule } from './orchid-species/orchid-species.module';
+import { ExpertChatsModule } from './expert-chats/expert-chats.module';
 @Module({
   imports: [
     ConfigModule.forRoot({
@@ -59,6 +62,9 @@ import { OrchidPricesModule } from './orchid-prices/orchid-prices.module';
     EkycModule,
     BanksModule,
     OrchidPricesModule,
+    LegalDocumentsModule,
+    OrchidSpeciesModule,
+    ExpertChatsModule,
   ],
   providers: [
     // Thứ tự guard = thứ tự khai báo: rate limit chạy TRƯỚC xác thực.

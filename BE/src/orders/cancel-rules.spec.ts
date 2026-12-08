@@ -5,11 +5,14 @@ import {
   freeCancelUntil,
   haversineMeters,
   isDeclineOpen,
+  isOrderOverdue,
   isPastDue,
   isPickupTooSoon,
   noShowAutoCancelAt,
   noShowFrom,
   waitDueAt,
+  waitTimeoutOf,
+  type OverdueFacts,
 } from './cancel-rules';
 import { ORDER_STATUSES, type OrderStatus } from './order-status';
 
@@ -246,5 +249,163 @@ describe('cancel-rules', () => {
         ),
       ).toBe(0);
     });
+  });
+});
+
+describe('waitTimeoutOf — bấm vào đơn đã quá hạn chờ', () => {
+  const DUE = at('15:00');
+  const order = (status: OrderStatus, due: Date | null) => ({
+    status,
+    providerRespondDueAt: status === 'PENDING_PROVIDER' ? due : null,
+    agreementDueAt: status === 'AGREEMENT_PENDING' ? due : null,
+    paymentDueAt: status === 'AWAITING_PAYMENT' ? due : null,
+  });
+
+  it.each([
+    ['PENDING_PROVIDER', 'EXPIRED'],
+    ['AGREEMENT_PENDING', 'SIGN_TIMEOUT'],
+    ['AWAITING_PAYMENT', 'PAYMENT_TIMEOUT'],
+  ] as const)(
+    '%s: trước hạn 1 ms → null, đúng mốc → %s, hạn rỗng → null',
+    (status, code) => {
+      expect(
+        waitTimeoutOf(order(status, DUE), new Date(DUE.getTime() - 1)),
+      ).toBeNull();
+      expect(waitTimeoutOf(order(status, DUE), DUE)).toBe(code);
+      expect(waitTimeoutOf(order(status, null), at('23:00'))).toBeNull();
+    },
+  );
+
+  it('trạng thái khác (kể cả còn sót cột hạn cũ) → null', () => {
+    for (const status of ORDER_STATUSES.filter(
+      (s) =>
+        !['PENDING_PROVIDER', 'AGREEMENT_PENDING', 'AWAITING_PAYMENT'].includes(
+          s,
+        ),
+    )) {
+      expect(
+        waitTimeoutOf(
+          {
+            status,
+            providerRespondDueAt: DUE,
+            agreementDueAt: DUE,
+            paymentDueAt: DUE,
+          },
+          at('23:00'),
+        ),
+      ).toBeNull();
+    }
+  });
+});
+
+describe('isOrderOverdue — cờ "đã hết hạn, đang chờ hệ thống xử lý"', () => {
+  const DUE = at('15:00');
+  const BEFORE = new Date(DUE.getTime() - 1);
+  const base = (
+    status: OrderStatus,
+    extra: Partial<OverdueFacts> = {},
+  ): OverdueFacts => ({
+    status,
+    scheduledPickupAt: PICKUP,
+    providerRespondDueAt: null,
+    agreementDueAt: null,
+    paymentDueAt: null,
+    ...extra,
+  });
+
+  it('ba hạn chờ: trước mốc false, đúng mốc true', () => {
+    for (const [status, column] of [
+      ['PENDING_PROVIDER', 'providerRespondDueAt'],
+      ['AGREEMENT_PENDING', 'agreementDueAt'],
+      ['AWAITING_PAYMENT', 'paymentDueAt'],
+    ] as const) {
+      const facts = base(status, { [column]: DUE });
+      expect(isOrderOverdue(facts, BEFORE)).toBe(false);
+      expect(isOrderOverdue(facts, DUE)).toBe(true);
+    }
+  });
+
+  it('PAID / HANDOVER_IN_PROGRESS: tới giờ hẹn + 24 giờ mới true, không cần payment_due_at', () => {
+    const cutoff = noShowAutoCancelAt(PICKUP);
+    for (const status of ['PAID', 'HANDOVER_IN_PROGRESS'] as const) {
+      expect(isOrderOverdue(base(status), new Date(cutoff.getTime() - 1))).toBe(
+        false,
+      );
+      expect(isOrderOverdue(base(status), cutoff)).toBe(true);
+    }
+  });
+
+  it('biên bản nhận cây: phiên AWAITING_CUSTOMER quá hạn 2 giờ → true; thiếu phiên → false', () => {
+    const facts = base('HANDOVER_AWAITING_CONFIRM', {
+      inHandover: { status: 'AWAITING_CUSTOMER', customerConfirmDueAt: DUE },
+    });
+    expect(isOrderOverdue(facts, BEFORE)).toBe(false);
+    expect(isOrderOverdue(facts, DUE)).toBe(true);
+    expect(isOrderOverdue(base('HANDOVER_AWAITING_CONFIRM'), at('23:00'))).toBe(
+      false,
+    );
+  });
+
+  it('khách đã đồng ý biên bản (AWAITING_DEPOSIT): hạn 2 giờ cũ trôi qua không tính; tiền bảo đảm quá hạn mới true', () => {
+    const inHandover = {
+      status: 'AWAITING_DEPOSIT' as const,
+      customerConfirmDueAt: at('10:00'),
+    };
+    const pending = base('HANDOVER_AWAITING_CONFIRM', {
+      inHandover,
+      securityDeposit: { status: 'PENDING', dueAt: DUE },
+    });
+    expect(isOrderOverdue(pending, BEFORE)).toBe(false);
+    expect(isOrderOverdue(pending, DUE)).toBe(true);
+    const paid = base('HANDOVER_AWAITING_CONFIRM', {
+      inHandover,
+      securityDeposit: { status: 'PAID', dueAt: DUE },
+    });
+    expect(isOrderOverdue(paid, at('23:00'))).toBe(false);
+  });
+
+  it('chờ khách nhận lại cây: chỉ xét phiên OUT AWAITING_CUSTOMER', () => {
+    const facts = base('RETURN_AWAITING_CONFIRM', {
+      inHandover: { status: 'CONFIRMED', customerConfirmDueAt: at('10:00') },
+      outHandover: { status: 'AWAITING_CUSTOMER', customerConfirmDueAt: DUE },
+    });
+    expect(isOrderOverdue(facts, BEFORE)).toBe(false);
+    expect(isOrderOverdue(facts, DUE)).toBe(true);
+    expect(isOrderOverdue(base('RETURN_AWAITING_CONFIRM'), at('23:00'))).toBe(
+      false,
+    );
+  });
+
+  it('tranh chấp: chỉ NEGOTIATING quá hạn mới true; ADMIN_REVIEW quá hạn → false', () => {
+    const negotiating = base('DISPUTED', {
+      dispute: { status: 'NEGOTIATING', negotiationDueAt: DUE },
+    });
+    expect(isOrderOverdue(negotiating, BEFORE)).toBe(false);
+    expect(isOrderOverdue(negotiating, DUE)).toBe(true);
+    const review = base('DISPUTED', {
+      dispute: { status: 'ADMIN_REVIEW', negotiationDueAt: DUE },
+    });
+    expect(isOrderOverdue(review, at('23:00'))).toBe(false);
+  });
+
+  it('trạng thái không có hạn tự chạy → luôn false', () => {
+    for (const status of [
+      'DRAFT',
+      'IN_CARE',
+      'COMPLETED',
+      'CANCELLED',
+      'EXPIRED',
+    ] as const) {
+      expect(
+        isOrderOverdue(
+          base(status, {
+            providerRespondDueAt: DUE,
+            agreementDueAt: DUE,
+            paymentDueAt: DUE,
+          }),
+          at('23:00', '20'),
+        ),
+      ).toBe(false);
+    }
   });
 });

@@ -3,6 +3,7 @@
 import React from 'react';
 import { CloseCircleOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
+import { TransferStatus, type ProviderDisbursement } from './ProviderPayoutStatus';
 
 /**
  * Khối "Đơn đã huỷ" cho vườn — vì sao huỷ, ai huỷ, có tính lỗi cho vườn không, tiền đi đâu.
@@ -78,15 +79,8 @@ export interface CancelledOrderSource {
     refundAmount?: string;
     declaredDepositReturned?: string;
   } | null;
-  customerDisbursements?: Array<{
-    id: string;
-    type: string;
-    amount: string;
-    status: string;
-    eligibleAt?: string | Date;
-    paidAt?: string | Date | null;
-    receiptUrl?: string | null;
-  }> | null;
+  // Lệnh chi trả về vườn (BE providerDisbursements) — lấy lệnh PAYOUT = phí lấy cây vườn giữ.
+  providerDisbursements?: ProviderDisbursement[] | null;
 }
 
 export default function CancelledOrderInfo({ order }: { order: CancelledOrderSource }) {
@@ -98,7 +92,6 @@ export default function CancelledOrderInfo({ order }: { order: CancelledOrderSou
   const meta = [
     order.cancelledAt ? dayjs(order.cancelledAt).format('HH:mm DD/MM/YYYY') : null,
     order.cancelledBy ? WHO[order.cancelledBy] : null,
-    code || null,
   ].filter(Boolean);
   // Câu hệ thống ghi đã có trong tiêu đề → chỉ hiện ghi chú người bấm huỷ tự gõ.
   const note = order.cancelledBy && order.cancelledBy !== 'SYSTEM' ? order.cancelReason?.trim() : null;
@@ -109,6 +102,7 @@ export default function CancelledOrderInfo({ order }: { order: CancelledOrderSou
   const refund = num(s?.refundAmount);
   const customerBack = refund + num(s?.declaredDepositReturned);
   const kept = Math.max(0, num(s?.packageAmount) + num(s?.customerFee) + num(s?.pickupFee) - refund);
+  const payoutLine = order.providerDisbursements?.find((d) => d.type === 'PAYOUT') ?? null;
 
   return (
     <div className="rounded-2xl border border-[#E2E8F0] bg-white overflow-hidden shadow-xs">
@@ -157,34 +151,9 @@ export default function CancelledOrderInfo({ order }: { order: CancelledOrderSou
               </div>
             </div>
             {kept > 0 && (
-              <span className="text-[11px] text-[#8B86A4]">Phí lấy cây được chuyển cho vườn sau 3 ngày đối soát.</span>
-            )}
-            {order.customerDisbursements && order.customerDisbursements.length > 0 && (
-              <div className="rounded-xl bg-[#F0FDF4] border border-[#BBF7D0] p-2.5 flex flex-col gap-1.5 mt-1">
-                <span className="font-bold text-[11px] text-[#166534]">Trạng thái chuyển tiền hoàn cho khách</span>
-                {order.customerDisbursements.map((d) => {
-                  const isPaid = d.status === 'PAID';
-                  const typeLabel =
-                    d.type === 'DECLARED_RETURN'
-                      ? 'Tiền khai giá'
-                      : d.type === 'COMPENSATION'
-                      ? 'Tiền bồi thường'
-                      : d.type === 'OVERPAY_RETURN'
-                      ? 'Tiền chuyển dư'
-                      : 'Tiền hoàn đơn';
-                  return (
-                    <div key={d.id} className="flex items-center justify-between gap-2 border-t border-[#DCFCE7] pt-1 text-[11px]">
-                      <span className="text-[#1E293B] font-medium">
-                        {typeLabel}: <b className="text-[#059669]">{vnd(num(d.amount))}</b>
-                      </span>
-                      <span className={isPaid ? 'text-[#059669] font-medium' : 'text-[#D97706] font-medium'}>
-                        {isPaid
-                          ? `Đã chuyển lúc ${d.paidAt ? dayjs(d.paidAt).format('HH:mm DD/MM/YYYY') : ''}`
-                          : 'Đang chờ chuyển'}
-                      </span>
-                    </div>
-                  );
-                })}
+              // Trạng thái thật của lệnh chi phí lấy cây (chờ đối soát / đã chuyển + biên lai).
+              <div className="flex items-center gap-2 flex-wrap">
+                <TransferStatus payout={payoutLine} label="phí lấy cây" />
               </div>
             )}
           </div>

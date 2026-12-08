@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -63,7 +63,19 @@ const TONES = {
 interface Props {
   order: OrderItem;
   onChanged: () => void;
+  /** Tăng số này để mở hộp từ nơi khác (vd nút "Không giao cây" trong biên bản nhận cây). */
+  openSignal?: number;
+  /**
+   * Cách hiện nút (hộp xác nhận và API giống nhau ở mọi kiểu):
+   *  - card (mặc định): thẻ trắng có câu nhắc + nút đỏ nhạt, như trước;
+   *  - bar: chỉ nút viền đỏ, đặt trong thanh nút ghim đáy màn chi tiết đơn;
+   *  - link: chữ đỏ, đặt trong thẻ trạng thái (đơn đã thanh toán).
+   */
+  trigger?: 'card' | 'bar' | 'link';
 }
+
+/** Khách đang được rút / huỷ / không giao cây không — để màn chi tiết biết có chừa chỗ cho nút hay không. */
+export const customerCancelKind = (order: OrderItem): Kind | null => kindOf(order);
 
 const kindOf = (order: OrderItem): Kind | null => {
   if (CUSTOMER_WITHDRAW_STATUSES.includes(order.status)) return 'withdraw';
@@ -83,13 +95,17 @@ const kindOf = (order: OrderItem): Kind | null => {
   return null;
 };
 
-export const CustomerCancelSection: React.FC<Props> = ({ order, onChanged }) => {
+export const CustomerCancelSection: React.FC<Props> = ({ order, onChanged, openSignal, trigger = 'card' }) => {
   const [visible, setVisible] = useState(false);
   const [opening, setOpening] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [reason, setReason] = useState('');
   const [preview, setPreview] = useState<CancelPreview | null>(order.cancelPreview ?? null);
   const [declinePrev, setDeclinePrev] = useState<DeclinePreview | null>(order.declinePreview ?? null);
+  const openRef = useRef<() => void>(() => {});
+  useEffect(() => {
+    if (openSignal) openRef.current();
+  }, [openSignal]);
 
   const kind = kindOf(order);
   if (!kind) return null;
@@ -121,6 +137,7 @@ export const CustomerCancelSection: React.FC<Props> = ({ order, onChanged }) => 
     }
     setVisible(true);
   };
+  openRef.current = open;
 
   const submit = async () => {
     const trimmed = reason.trim();
@@ -137,13 +154,23 @@ export const CustomerCancelSection: React.FC<Props> = ({ order, onChanged }) => 
       setVisible(false);
       const refund = toNumber(res.refundAmount);
       const declared = toNumber(res.declaredDepositReturned);
+      // Đơn đã quá hạn chờ: BE đóng như bộ quét (status EXPIRED / cancelCode *_TIMEOUT), không phải bạn rút.
+      const code = 'cancelCode' in res ? res.cancelCode : undefined;
       let msg = kind === 'withdraw' ? 'Đã rút đơn.' : 'Đã huỷ đơn.';
+      const timedOut = res.status === 'EXPIRED' || code === 'SIGN_TIMEOUT' || code === 'PAYMENT_TIMEOUT';
+      if (res.status === 'EXPIRED') {
+        msg = 'Đơn đã quá hạn chờ vườn trả lời nên tự chuyển sang Hết hạn. Bạn không mất tiền.';
+      } else if (code === 'SIGN_TIMEOUT') {
+        msg = 'Đơn đã quá hạn ký hợp đồng nên hệ thống đã huỷ. Bạn không mất tiền.';
+      } else if (code === 'PAYMENT_TIMEOUT') {
+        msg = 'Đơn đã quá hạn thanh toán nên hệ thống đã huỷ. Bạn không mất tiền.';
+      }
       if (refund > 0 || declared > 0) {
         msg += `\nBạn nhận lại ${formatVnd(refund)}`;
         if (declared > 0) msg += ` và ${formatVnd(declared)} tiền bảo đảm khai giá`;
         msg += '.';
       }
-      Alert.alert('Thành công', msg);
+      Alert.alert(timedOut ? 'Đơn đã quá hạn' : 'Thành công', msg);
       onChanged();
     } catch (err: any) {
       const m = err?.response?.data?.message || err?.message || 'Không huỷ được đơn.';
@@ -157,22 +184,8 @@ export const CustomerCancelSection: React.FC<Props> = ({ order, onChanged }) => 
   let hint: React.ReactNode = null;
   if (kind === 'withdraw') {
     hint = <Text style={styles.note}>Bạn chưa thanh toán nên rút đơn không mất tiền.</Text>;
-  } else if (kind === 'paid') {
-    const code = order.cancelPreview?.cancelCode;
-    if (code === 'CUSTOMER_CANCELLED_LATE') {
-      hint = (
-        <Box tone="warn">
-          Đã qua {formatDateTime(order.deadlines?.freeCancelUntil)}. Huỷ lúc này vườn giữ phí lấy cây.
-        </Box>
-      );
-    } else if (code === 'PROVIDER_NO_SHOW') {
-      hint = <Box tone="bad">Đã quá giờ hẹn 30 phút mà vườn chưa bắt đầu nhận cây.</Box>;
-    } else if (order.deadlines?.freeCancelUntil) {
-      hint = (
-        <Text style={styles.note}>Huỷ miễn phí tới {formatDateTime(order.deadlines.freeCancelUntil)}.</Text>
-      );
-    }
-  } else {
+  } else if (kind === 'decline') {
+    // Đơn đã thanh toán: giờ hẹn, mốc huỷ miễn phí, hạn tự huỷ nằm ở thẻ "Lịch lấy cây" (PickupScheduleNotice).
     hint = order.handover?.customerConfirmDueAt ? (
       <Text style={styles.note}>
         Hạn trả lời biên bản: {formatDateTime(order.handover.customerConfirmDueAt)}. Không giao cây thì vườn giữ
@@ -251,19 +264,64 @@ export const CustomerCancelSection: React.FC<Props> = ({ order, onChanged }) => 
           ? 'Mô tả ngắn'
           : 'Lý do huỷ';
 
-  return (
-    <View style={styles.card}>
-      {hint}
-      <TouchableOpacity style={styles.dangerBtn} onPress={open} disabled={opening} activeOpacity={0.85}>
+  let triggerEl: React.ReactNode;
+  if (trigger === 'bar') {
+    triggerEl = (
+      <TouchableOpacity
+        style={styles.barBtn}
+        onPress={open}
+        disabled={opening}
+        activeOpacity={0.85}
+        accessibilityRole="button"
+      >
         {opening ? (
           <ActivityIndicator size="small" color="#C2410C" />
         ) : (
-          <>
-            <Ionicons name="close-circle-outline" size={18} color="#C2410C" />
-            <Text style={styles.dangerBtnText}>{buttonLabel}</Text>
-          </>
+          <Text style={styles.barBtnText} numberOfLines={1} maxFontSizeMultiplier={1.3}>
+            {buttonLabel}
+          </Text>
         )}
       </TouchableOpacity>
+    );
+  } else if (trigger === 'link') {
+    triggerEl = (
+      <TouchableOpacity
+        onPress={open}
+        disabled={opening}
+        activeOpacity={0.7}
+        accessibilityRole="button"
+        hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+      >
+        {opening ? (
+          <ActivityIndicator size="small" color="#C2410C" />
+        ) : (
+          <Text style={styles.linkText} numberOfLines={1} maxFontSizeMultiplier={1.3}>
+            {buttonLabel}
+          </Text>
+        )}
+      </TouchableOpacity>
+    );
+  } else {
+    triggerEl = (
+      <>
+        {hint}
+        <TouchableOpacity style={styles.dangerBtn} onPress={open} disabled={opening} activeOpacity={0.85}>
+          {opening ? (
+            <ActivityIndicator size="small" color="#C2410C" />
+          ) : (
+            <>
+              <Ionicons name="close-circle-outline" size={18} color="#C2410C" />
+              <Text style={styles.dangerBtnText}>{buttonLabel}</Text>
+            </>
+          )}
+        </TouchableOpacity>
+      </>
+    );
+  }
+
+  return (
+    <View style={trigger === 'card' ? styles.card : trigger === 'bar' ? styles.barWrap : undefined}>
+      {triggerEl}
 
       <Modal visible={visible} transparent animationType="slide" onRequestClose={() => setVisible(false)}>
         <KeyboardAvoidingView
@@ -357,6 +415,19 @@ const styles = StyleSheet.create({
     backgroundColor: '#FDEEE7',
   },
   dangerBtnText: { color: '#C2410C', fontWeight: '700', fontSize: 14 },
+  barWrap: { flexShrink: 0 },
+  barBtn: {
+    height: 48,
+    paddingHorizontal: 16,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#F3CDBE',
+    backgroundColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  barBtnText: { color: '#C2410C', fontWeight: '700', fontSize: 14 },
+  linkText: { color: '#C2410C', fontWeight: '700', fontSize: 13.5 },
   overlay: { flex: 1, backgroundColor: 'rgba(15,23,42,0.45)', justifyContent: 'flex-end' },
   sheet: {
     backgroundColor: '#FFFFFF',

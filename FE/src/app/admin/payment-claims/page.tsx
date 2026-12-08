@@ -42,6 +42,25 @@ const STATUS_TAGS: Record<PaymentClaimStatus, { color: string; label: string; ic
   REJECTED: { color: 'red', label: 'Đã từ chối', icon: <CloseCircleOutlined /> },
 };
 
+// Trạng thái đơn (service_orders.status) — cùng nhãn với web nhà vườn, không hiện mã.
+const ORDER_STATUS_LABELS: Record<string, string> = {
+  DRAFT: 'Bản nháp',
+  PENDING_PROVIDER: 'Chờ duyệt đặt lịch',
+  AGREEMENT_PENDING: 'Chờ ký hợp đồng',
+  AWAITING_PAYMENT: 'Chờ khách thanh toán',
+  PAID: 'Đã thanh toán',
+  HANDOVER_IN_PROGRESS: 'Đang bàn giao cây',
+  HANDOVER_AWAITING_CONFIRM: 'Chờ khách xác nhận bàn giao',
+  IN_CARE: 'Đang chăm sóc',
+  RETURN_IN_PROGRESS: 'Đang bàn giao trả cây',
+  RETURN_AWAITING_CONFIRM: 'Chờ khách nghiệm thu cây',
+  COMPLETED: 'Hoàn thành',
+  REJECTED: 'Đã từ chối',
+  EXPIRED: 'Quá hạn phản hồi',
+  CANCELLED: 'Đã hủy',
+  DISPUTED: 'Đang tranh chấp',
+};
+
 export default function AdminPaymentClaimsPage() {
   const router = useRouter();
   const { message } = App.useApp();
@@ -125,7 +144,9 @@ export default function AdminPaymentClaimsPage() {
             <span className="text-xs text-[#8B86A4]">Không rõ đơn</span>
           )}
           {r.orderStatus && (
-            <span className="block text-[11px] text-[#8B86A4]">{r.orderStatus}</span>
+            <span className="block text-[11px] text-[#8B86A4]">
+              {ORDER_STATUS_LABELS[r.orderStatus] ?? 'Đang cập nhật'}
+            </span>
           )}
         </div>
       ),
@@ -288,7 +309,7 @@ export default function AdminPaymentClaimsPage() {
       <AdminSidebar />
 
       <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
-        <AdminHeader searchPlaceholder="Tìm kiếm giao dịch, người dùng..." />
+        <AdminHeader />
 
         <main className="flex-1 overflow-y-auto p-4 lg:p-6 space-y-4">
           {/* Header Title */}

@@ -1,3 +1,5 @@
+import type { CareEnvironment, CareTask, CommittedMetric, SuitableSpecies } from './carePlan';
+
 export type ProviderType = 'NURSERY' | 'EXPERT';
 
 export interface ProviderItem {
@@ -45,6 +47,14 @@ export interface ServicePackage {
   isActive: boolean;
   approvalStatus: string;
   imageUrl?: string;
+  // Gói chi tiết (PR #108) — gói cũ = null hết.
+  careSchedule?: CareTask[] | null;
+  inclusions?: string[] | null;
+  exclusions?: string[] | null;
+  acceptanceConditions?: string[] | null;
+  careEnvironment?: CareEnvironment | null;
+  committedMetrics?: CommittedMetric[] | null;
+  suitableSpecies?: SuitableSpecies[] | null;
 }
 
 export interface ProviderDetail extends ProviderItem {

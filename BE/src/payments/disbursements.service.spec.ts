@@ -3,6 +3,7 @@ import {
   DisbursementsService,
   disbursementAddInfo,
   disbursementQrUrl,
+  disbursementTransferContent,
 } from './disbursements.service';
 import type { Disbursement } from './entities/disbursement.entity';
 
@@ -323,6 +324,7 @@ describe('disbursementQrUrl', () => {
     type: 'REFUND' as const,
     amount: '530000',
     orderCode: 'LCH2611ABC123',
+    payoutCode: null as string | null,
     bank: {
       bankName: 'MBBank',
       bankAccount: '0901234567',
@@ -343,5 +345,29 @@ describe('disbursementQrUrl', () => {
       disbursementQrUrl({ ...input, bank: { ...input.bank, bankBin: null } }),
     ).toBeNull();
     expect(disbursementQrUrl({ ...input, isEligible: false })).toBeNull();
+  });
+
+  it('lệnh có mã → nội dung CK là "<mã lệnh> <NHÃN>" (mã đầu chuỗi); lệnh cũ không mã → nội dung cũ', () => {
+    expect(
+      disbursementQrUrl({ ...input, payoutCode: 'GIAINGAN5E6F7A8B' }),
+    ).toContain('addInfo=GIAINGAN5E6F7A8B%20HOAN%20TIEN');
+    expect(disbursementQrUrl(input)).toContain(
+      'addInfo=LCH2611ABC123%20HOAN%20TIEN',
+    );
+  });
+});
+
+describe('disbursementTransferContent', () => {
+  it('có mã → mã + nhãn; không mã → mã đơn + nhãn như cũ', () => {
+    expect(
+      disbursementTransferContent(
+        'PAYOUT',
+        'GIAINGAN5E6F7A8B',
+        'LANCARE7A2B9C1D',
+      ),
+    ).toBe('GIAINGAN5E6F7A8B TIEN CONG');
+    expect(disbursementTransferContent('PAYOUT', null, 'LANCARE7A2B9C1D')).toBe(
+      'LANCARE7A2B9C1D TIEN CONG',
+    );
   });
 });

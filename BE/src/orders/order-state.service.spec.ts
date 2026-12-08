@@ -72,7 +72,8 @@ describe('OrderStateService', () => {
   it('trạng thái nguồn khớp nhưng bảng chuyển cấm → 409', async () => {
     findOne.mockResolvedValue(order('IN_CARE'));
     await expect(
-      service.transition(manager, 'order-1', 'IN_CARE', 'COMPLETED'),
+      // IN_CARE → COMPLETED nay hợp lệ (Admin chốt bỏ cây) → dùng cặp vẫn cấm: tranh chấp chỉ mở sau khi trả.
+      service.transition(manager, 'order-1', 'IN_CARE', 'DISPUTED'),
     ).rejects.toThrow(ConflictException);
     expect(save).not.toHaveBeenCalled();
   });

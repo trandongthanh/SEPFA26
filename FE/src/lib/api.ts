@@ -1,6 +1,7 @@
 import axios from 'axios';
 import type { AxiosError, InternalAxiosRequestConfig } from 'axios';
 import { useAuthStore } from './auth.store';
+import { emitOrderChanged, orderIdFromUrl } from './order-events';
 
 // ===== Kiểu dữ liệu khớp với BE DTO =====
 
@@ -162,14 +163,14 @@ const FE_ERROR_CODE_MAP: Record<string, string> = {
   PROVIDER_BANK_INFO_MISSING: 'Nhà vườn chưa khai tài khoản ngân hàng nên chưa thể xác nhận đã chuyển. Nhắc nhà vườn bổ sung ở trang Hồ sơ rồi thử lại.',
   PROFILE_NOT_FOUND: 'Vui lòng hoàn thiện và lưu Hồ sơ nhà vườn trước khi thực hiện thao tác này.',
   PROFILE_NOT_APPROVED: 'Chỉ nhà vườn đã được Admin phê duyệt hồ sơ mới có thể thực hiện thao tác này.',
-  GPS_PAIR_REQUIRED: 'Vui lòng nhập đầy đủ cả Vĩ độ (Latitude) và Kinh độ (Longitude).',
+  GPS_PAIR_REQUIRED: 'Vui lòng nhập đầy đủ cả vĩ độ và kinh độ.',
   DECLARED_VALUE_RANGE_INVALID: 'Giá trị khai báo tối thiểu phải nhỏ hơn hoặc bằng giá trị tối đa.',
   // Vườn huỷ ở chặng nhận cây (POST /orders/:id/handover/cancel)
   CUSTOMER_ABSENT_TOO_EARLY: 'Chưa tới giờ được báo khách vắng nhà (giờ hẹn + 30 phút). Vui lòng chờ thêm rồi thử lại.',
   ABSENCE_PHOTO_REQUIRED: 'Vui lòng chụp ít nhất 1 ảnh tại chỗ để báo khách vắng nhà.',
   REASON_CODE_REQUIRED: 'Vui lòng chọn lý do huỷ.',
   SECURITY_DEPOSIT_NOT_PENDING: 'Không còn gì để huỷ ở bước này: tiền bảo đảm vừa được nộp hoặc đơn đã được huỷ. Vui lòng tải lại trang.',
-  ESCROW_BALANCE_INSUFFICIENT: 'Sổ tiền của đơn đang lệch nên chưa huỷ được. Vui lòng liên hệ Ban quản trị LanCare.',
+  ESCROW_BALANCE_INSUFFICIENT: 'Sổ tiền của đơn đang lệch nên chưa chia tiền được. Vui lòng liên hệ Ban quản trị LanCare.',
   UNASSESSED_PLANTS:'Vui lòng thẩm định đầy đủ tất cả các chậu cây trước khi hoàn tất bàn giao.',
   ALL_PLANTS_REJECTED: 'Không thể hoàn tất bàn giao khi tất cả chậu cây đều bị từ chối.',
   FINAL_TOTAL_REQUIRED: 'Vui lòng nhập tổng chi phí điều chỉnh cuối cùng.',
@@ -178,11 +179,25 @@ const FE_ERROR_CODE_MAP: Record<string, string> = {
   SERVICE_ORDER_NOT_FOUND: 'Không tìm thấy thông tin đơn hàng.',
   ORDER_NOT_IN_CARE: 'Chỉ có thể gửi báo cáo cho đơn hàng đang trong giai đoạn chăm sóc.',
   CARE_NOT_DUE: 'Gói chăm sóc chưa đến hạn trả cây.',
+  // Báo cáo kỳ theo cửa sổ (PR #108)
+  FINAL_REPORT_REQUIRED: 'Cần nộp báo cáo kỳ cuối trước khi trả cây.',
+  REPORT_WINDOW_NOT_OPEN: 'Hôm nay không nằm trong cửa sổ nộp báo cáo của kỳ nào.',
+  PERIOD_ALREADY_SUBMITTED: 'Kỳ này đã nộp báo cáo rồi.',
+  REPORT_METRIC_REQUIRED: 'Mỗi cây phải có đủ các chỉ số gói đã cam kết đo.',
   // Add-on chặn bắt đầu trả cây / vườn trả lại add-on
-  ADDON_OPEN: 'Còn add-on khách đã thanh toán. Hãy báo hoàn tất hoặc trả lại tiền add-on đó trước khi trả cây.',
-  ADDON_AWAITING_PAYMENT: 'Còn add-on khách đã đồng ý và đang trong 24 giờ thanh toán. Chờ khách thanh toán hoặc hết hạn rồi mới trả cây.',
-  ADDON_INVALID_STATE: 'Add-on này không còn ở trạng thái thực hiện được thao tác này. Vui lòng tải lại trang.',
-  ADDON_NOT_FOUND: 'Không tìm thấy add-on này. Vui lòng tải lại trang.',
+  ADDON_OPEN: 'Còn dịch vụ thêm khách đã thanh toán. Hãy báo hoàn tất hoặc trả lại tiền dịch vụ đó trước khi trả cây.',
+  ADDON_AWAITING_PAYMENT: 'Còn dịch vụ thêm khách đã đồng ý và đang trong 24 giờ thanh toán. Chờ khách thanh toán hoặc hết hạn rồi mới trả cây.',
+  ADDON_INVALID_STATE: 'Dịch vụ thêm này không còn ở trạng thái thực hiện được thao tác này. Vui lòng tải lại trang.',
+  ADDON_BLOCKED_RETURNING: 'Khách đã bấm lấy cây về sớm hoặc vườn đã báo khách vắng, không đề xuất thêm dịch vụ được nữa.',
+  // Trả cây: khách vắng / chờ khách chọn giờ / chờ Admin (handover.service — return/start, return/cancel)
+  AWAITING_REDELIVERY_TIME: 'Khách vắng 1 lần và chưa chọn giờ giao lại. Chờ khách chọn giờ rồi mới bắt đầu trả cây.',
+  AWAITING_ADMIN_REVIEW: 'Đơn đang chờ Admin xét "khách bỏ cây", chưa bắt đầu trả cây được.',
+  ABSENCE_GPS_TOO_FAR: 'Không ảnh nào chụp gần nhà khách (trong 500 m). Hãy bật định vị và chụp lại tại địa chỉ khách.',
+  CUSTOMER_ABSENT_OUTSIDE_WINDOW: 'Chưa tới giờ giao lại khách đã chọn nên chưa báo vắng lần 2 được.',
+  ABSENCE_LIMIT_REACHED: 'Khách đã vắng đủ 2 lần, đơn đang chờ Admin xét.',
+  NOT_ABANDONED: 'Đơn này không phải đơn khách bỏ cây.',
+  ALREADY_COLLECTED: 'Đã ghi nhận khách lấy cây trước đó.',
+  ADDON_NOT_FOUND: 'Không tìm thấy dịch vụ thêm này. Vui lòng tải lại trang.',
   // Admin hoàn tiền chưa khớp (POST /admin/unmatched-transactions/:id/refund)
   REFUND_BANK_INFO_REQUIRED: 'Chưa có tài khoản nhận tiền. Hãy nhập ngân hàng, số tài khoản và chủ tài khoản.',
   RESOLUTION_NOTE_REQUIRED: 'Cần ghi chú bằng chứng khi hoàn khoản không gắn đơn hoặc khi đổi tài khoản nhận.',
@@ -191,7 +206,7 @@ const FE_ERROR_CODE_MAP: Record<string, string> = {
   UNMATCHED_TRANSACTION_NOT_FOUND: 'Không tìm thấy khoản tiền chưa khớp này.',
   PLANT_NOT_IN_CARE: 'Chậu cây này không thuộc danh sách đang chăm sóc.',
   REPORT_PLANTS_MISMATCH: 'Danh sách cây trong báo cáo không khớp với các cây đang chăm sóc của đơn hàng.',
-  PLANT_PHOTO_REQUIRED: 'Mỗi cây cần ảnh toàn cảnh (OVERVIEW); bộ phận đánh giá Kém hoặc có sâu bệnh cần thêm ảnh cận tương ứng.',
+  PLANT_PHOTO_REQUIRED: 'Mỗi cây cần ảnh toàn cảnh; bộ phận đánh giá Kém hoặc có sâu bệnh cần thêm ảnh cận tương ứng.',
   CARE_ACTIVITY_INVALID: 'Vui lòng nhập đầy đủ lượng nước khi đã tưới hoặc loại phân khi đã bón.',
   REPORT_PERIOD_NOT_STARTED: 'Kỳ báo cáo kế tiếp chưa bắt đầu nên chưa thể nộp.',
   ALL_PERIODS_SUBMITTED: 'Đơn hàng này đã hoàn tất nộp đủ tất cả các kỳ báo cáo.',
@@ -213,20 +228,48 @@ const FE_ERROR_CODE_MAP: Record<string, string> = {
   EKYC_AI_SERVICE_TIMEOUT: 'Hệ thống nhận diện đang xử lý lâu hơn bình thường. Vui lòng thử lại sau giây lát.',
   SHIPPING_RATE_NOT_CONFIGURED: 'Hệ thống chưa cấu hình bảng phí lấy cây. Vui lòng thử lại sau hoặc liên hệ quản trị viên.',
   PICKUP_TOO_FAR: 'Địa chỉ lấy cây vượt quá phạm vi khoảng cách hỗ trợ.',
+  PICKUP_TIME_IN_PAST: 'Thời gian hẹn lấy cây phải lớn hơn thời điểm hiện tại.',
+  PICKUP_TOO_SOON: 'Thời gian hẹn lấy cây phải cách hiện tại hơn 3 giờ.',
+  ORDER_DEADLINE_PASSED: 'Đơn hàng đã quá hạn xử lý. Hệ thống sẽ tự động cập nhật trạng thái đơn này.',
   SHIPPING_RATE_NO_ACTIVE_TIER: 'Bảng phí phải có ít nhất một bậc đang bật.',
   SHIPPING_RATE_MUST_START_AT_ZERO: 'Bậc đầu tiên đang bật phải bắt đầu từ 0 km.',
+  INVALID_STATE_TRANSITION: 'Trạng thái đơn vừa thay đổi. Vui lòng tải lại trang rồi thử lại.',
+  // Tranh chấp (disputes.service)
+  DISPUTE_WINDOW_CLOSED: 'Đã hết 48 giờ kiểm cây nên không mở khiếu nại được nữa.',
+  DISPUTE_NOT_FOUND: 'Không tìm thấy tranh chấp của đơn này. Vui lòng tải lại trang.',
+  DISPUTE_CLOSED: 'Tranh chấp đã kết thúc nên không nộp thêm ảnh được nữa.',
+  DISPUTE_NOT_NEGOTIATING: 'Tranh chấp đã hết thời gian thương lượng hoặc đã chuyển Admin phân xử.',
+  DISPUTE_NOT_IN_REVIEW: 'Tranh chấp không còn ở bước chờ Admin phân xử. Vui lòng tải lại trang.',
+  DISPUTE_VERDICT_INCOMPLETE: 'Cần chọn kết luận cho đủ mọi cây bị khiếu nại.',
+  OFFER_INVALID: 'Số tiền đề nghị không hợp lệ.',
+  OFFER_EMPTY: 'Tiền hoàn công và tiền đền không thể cùng bằng 0.',
+  OFFER_EXCEEDS_CAP: 'Số tiền đề nghị vượt trần cho phép của tranh chấp này.',
+  OFFER_NOT_FOUND: 'Không tìm thấy đề nghị này. Vui lòng tải lại trang.',
+  OFFER_OWN: 'Không thể tự đồng ý đề nghị do chính mình gửi.',
+  OFFER_NOT_PENDING: 'Đề nghị này đã bị thay bằng đề nghị mới hơn hoặc đã hết hạn thương lượng.',
 };
+
+// Lỗi kiểm tra dữ liệu của BE (class-validator) trả câu tiếng Anh, vd "reason should not be empty".
+const VALIDATION_EN_PATTERN =
+  /\b(should not be empty|must be|must contain|must not|must match|should not exist|is not allowed|each value in)\b/i;
 
 function sanitizeFeErrorMessage(raw: unknown): string {
   if (!raw) return 'Hệ thống đang bận, vui lòng thử lại sau.';
   const text = Array.isArray(raw) ? raw.join(', ') : String(raw).trim();
 
-  // Giữ nguyên các mã cần xử lý nhánh riêng ở UI (như GOOGLE_ACCOUNT_NOT_REGISTERED, INVALID_STATE_TRANSITION)
-  if (text === 'GOOGLE_ACCOUNT_NOT_REGISTERED' || text === 'INVALID_STATE_TRANSITION') {
+  // Giữ nguyên mã cần xử lý nhánh riêng ở UI. Các mã khác (cả INVALID_STATE_TRANSITION) được dịch;
+  // mã gốc nằm ở data.rawCode — so mã bằng getApiErrorCode().
+  if (text === 'GOOGLE_ACCOUNT_NOT_REGISTERED') {
     return text;
   }
 
   if (FE_ERROR_CODE_MAP[text]) return FE_ERROR_CODE_MAP[text];
+  if (/\b(photos|evidence) must contain at least\b/i.test(text)) {
+    return 'Cần ít nhất 1 ảnh. Vui lòng chụp hoặc tải ảnh lên rồi thử lại.';
+  }
+  if (VALIDATION_EN_PATTERN.test(text) && !/[À-ỹ]/.test(text)) {
+    return 'Thông tin gửi lên chưa hợp lệ. Vui lòng kiểm tra lại các ô đã nhập.';
+  }
 
   const ocrHttp400Match = text.match(/^AI Service OCR lỗi HTTP 400:\s*(.+)$/i);
   if (ocrHttp400Match) {
@@ -284,11 +327,36 @@ function sanitizeFeErrorMessage(raw: unknown): string {
   return text;
 }
 
+/**
+ * BE trả cùng mã ORDER_DEADLINE_PASSED cho nhiều bước (orders.service / handover.service / payments.service) —
+ * đoán bước theo API vừa gọi để nói rõ quá hạn gì, hệ thống sẽ làm gì, tiền ra sao (web nhà vườn).
+ */
+function deadlinePassedMessage(url = ''): string {
+  if (/\/negotiation\/respond/.test(url)) {
+    return 'Đã quá hạn trả lời đơn. Đơn sẽ tự chuyển sang Hết hạn trong khoảng 1 phút, không tính lỗi cho vườn.';
+  }
+  if (/\/agreement\/sign/.test(url)) {
+    return 'Đã quá hạn ký hợp đồng. Hệ thống sẽ tự huỷ đơn trong khoảng 1 phút. Không ai mất tiền và không tính lỗi cho vườn.';
+  }
+  if (/\/handover\/cancel/.test(url)) {
+    return 'Đã quá giờ hẹn 24 giờ nên không báo khách vắng được nữa. Hệ thống sẽ tự huỷ đơn: hoàn khách 100%, vườn bị tính 1 lần bỏ đơn.';
+  }
+  if (/\/handover\/(start|complete|plants\/)/.test(url)) {
+    return 'Đã quá giờ hẹn 24 giờ nên không bàn giao được nữa. Hệ thống sẽ tự huỷ đơn: hoàn khách 100%, vườn bị tính 1 lần bỏ đơn.';
+  }
+  return 'Đơn đã quá hạn ở bước này. Hệ thống sẽ tự cập nhật trong khoảng 1 phút. Tải lại trang để xem trạng thái mới.';
+}
+
 function attachFriendlyError(error: AxiosError): AxiosError {
   const data = error.response?.data as Record<string, any> | undefined;
   if (data && typeof data === 'object' && data.message) {
     const rawMsg = data.message;
-    if (rawMsg !== 'GOOGLE_ACCOUNT_NOT_REGISTERED' && rawMsg !== 'INVALID_STATE_TRANSITION') {
+    if (rawMsg === 'ORDER_DEADLINE_PASSED') {
+      data.rawCode = rawMsg;
+      data.message = deadlinePassedMessage(error.config?.url);
+      // Màn đơn đang mở tự tải lại để hiện nhãn "Đã quá hạn · Hệ thống đang tự xử lý" và khoá nút.
+      emitOrderChanged(orderIdFromUrl(error.config?.url));
+    } else if (rawMsg !== 'GOOGLE_ACCOUNT_NOT_REGISTERED') {
       data.rawCode = rawMsg;
       data.message = sanitizeFeErrorMessage(rawMsg);
     }

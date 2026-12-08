@@ -1,6 +1,8 @@
 import { InternalServerErrorException } from '@nestjs/common';
-import { EntityManager } from 'typeorm';
+import type { ConfigService } from '@nestjs/config';
+import { EntityManager, In } from 'typeorm';
 import { CustomerProfile } from '../customers/entities/customer-profile.entity';
+import { earlyReturnRefundForOrder } from '../orders/early-return';
 import { ServiceOrder } from '../orders/entities/service-order.entity';
 import { ProviderProfile } from '../providers/entities/provider-profile.entity';
 import { Disbursement } from './entities/disbursement.entity';
@@ -8,16 +10,31 @@ import { type EscrowBook, EscrowLedger } from './entities/escrow-ledger.entity';
 import { PaymentComponent } from './entities/payment-component.entity';
 import { escrowBalance } from './escrow-balance';
 import { returnOverpay } from './overpay';
-import { computeDisputeSettlement } from './settlement';
+import { newPayoutCode } from './payout-code';
+import {
+  computeDisputeSettlement,
+  type OrderSettlementInput,
+} from './settlement';
 
-// Lệnh chi cho vườn chờ 3 ngày để admin đối soát sổ với tài khoản ngân hàng trước khi chuyển.
+// Lệnh chi cho vườn chờ một khoảng để admin đối soát sổ với tài khoản ngân hàng trước khi chuyển
+// (env DISBURSE_HOLD_MINUTES, mặc định 4320 phút = 3 ngày; máy demo đặt vài phút hoặc 0).
 // KHÔNG phải cửa sổ khiếu nại: khách chỉ khiếu nại được trong 48 giờ sau khi vườn chốt trả cây,
 // tức là TRƯỚC khi đơn COMPLETED — tới đây thì không ai mở tranh chấp được nữa.
-export const DISBURSE_HOLD_DAYS = 3;
-const DAY_MS = 24 * 60 * 60 * 1000;
+// Lệnh cho khách luôn chi được ngay, không dùng khoảng chờ này.
+export const DEFAULT_DISBURSE_HOLD_MINUTES = 4320;
+const MINUTE_MS = 60 * 1000;
+
+/** Khoảng chờ (ms) đọc từ env. Dùng `??` để giá trị 0 (máy demo chi ngay) không bị đổi thành mặc định. */
+export function disburseHoldMs(config: ConfigService): number {
+  const minutes =
+    config.get<number>('DISBURSE_HOLD_MINUTES') ??
+    DEFAULT_DISBURSE_HOLD_MINUTES;
+  return Number(minutes) * MINUTE_MS;
+}
 
 export interface SettleOrderOptions {
   // R — tiền công hoàn cho khách (thoả thuận / admin phân xử). Mặc định 0.
+  // Đơn khách lấy cây về sớm: đây là phần hoàn THÊM, `settleOrder` tự cộng phần công chưa dùng vào.
   refund?: bigint;
   // C — tiền đền từ sổ bảo đảm. Mặc định 0.
   compensation?: bigint;
@@ -26,38 +43,29 @@ export interface SettleOrderOptions {
   declaredForfeit?: bigint;
 }
 
+// Nguồn số của một lần chia tiền — đọc MỘT chỗ để màn xem trước (early-return-view.ts) và lần chia thật
+// (`settleOrder`) luôn cùng đầu vào.
+export interface OrderSettlementSource {
+  // Dòng gói (PACKAGE_PRICE); đơn rất cũ có thể không có.
+  packageComponent: PaymentComponent | undefined;
+  // Các dòng add-on khách đã trả, cùng thứ tự với `input.addons`.
+  addonComponents: PaymentComponent[];
+  // Đầu vào của `computeDisputeSettlement`, CHƯA có refund / compensation (nơi gọi tự thêm).
+  input: OrderSettlementInput & { securityBalance: bigint };
+}
+
 /**
- * Chia tiền khi đơn kết thúc — gọi BÊN TRONG transaction đã khoá dòng đơn
- * (khách xác nhận nhận lại cây; sau này tác vụ tự xác nhận 48 giờ và tranh chấp gọi lại đúng hàm này).
- * Chỉ dùng `manager` (không DI) để chạy cùng transaction với việc đổi trạng thái.
- * Công thức ở `computeDisputeSettlement` (settlement.ts); đơn bình thường là R = 0, C = 0.
- *
- * Đơn mẫu 2 cây × 200.000, phí lấy cây 60.000: sổ 484.000 → PLATFORM_FEE −72.000,
- * PAYOUT −412.000 → 0; hoá đơn RELEASED; 1 lệnh chi PAYOUT 412.000 sau 3 ngày.
- * Có add-on 100.000 đã làm xong: sổ 590.000 → PLATFORM_FEE −90.000, PAYOUT −500.000 → 0.
- * 1 cây bị từ chối lúc nhận: REFUND −212.000 (200.000 + 6%), PLATFORM_FEE −36.000,
- * PAYOUT −236.000 → 0; thêm 1 lệnh chi REFUND 212.000 cho khách, chi được ngay.
- * Sổ bảo đảm (đơn có tiền bảo đảm 3.400.000): không tranh chấp → SECURITY_RETURN −3.400.000 → 0,
- * 1 lệnh chi SECURITY_RETURN cho vườn sau 3 ngày. Có đền C = 3.000.000 → COMPENSATION −3.000.000,
- * SECURITY_RETURN −400.000 → 0; lệnh chi COMPENSATION cho khách chi được ngay.
- * Đơn cũ không có tiền bảo đảm: số dư sổ bảo đảm = 0 → không ghi dòng nào ở sổ đó, chia như trước.
- * Sổ bảo đảm khai giá (đơn mẫu khách nộp 300.000 cho cây A): bình thường DECLARED_RETURN −300.000 → 0,
- * lệnh chi DECLARED_RETURN cho khách chi được ngay. Admin phán cây A vườn không lỗi (declaredForfeit
- * 300.000) → DECLARED_FORFEIT −300.000 → 0, lệnh chi DECLARED_FORFEIT cho vườn sau 3 ngày.
- * Sổ không khớp tiền để chia → 500 ESCROW_BALANCE_INSUFFICIENT, cả transaction huỷ.
- * Cố ý KHÔNG trả về số nào: nơi gọi là route của khách, phần của vườn (phí 12%, số vườn nhận)
- * không được lọt vào response — màn hình đọc qua customer-settlement.ts / chi tiết đơn.
+ * Đọc hoá đơn + số dư sổ bảo đảm của đơn thành đầu vào chia tiền. `statuses` mặc định ['PAID'] (dòng khách
+ * đã trả, chưa chia); màn hình đọc lại sau khi đơn đã chia thì truyền thêm 'RELEASED'.
+ * Dòng add-on vườn đã trả lại (REFUNDED) không bao giờ vào đây.
  */
-export async function settleOrder(
+export async function loadSettlementSource(
   manager: EntityManager,
   order: ServiceOrder,
-  now: Date,
-  opts: SettleOrderOptions = {},
-): Promise<void> {
-  // Mọi dòng hoá đơn khách đã trả. Add-on lúc này đều đã làm xong: còn add-on dở thì vườn chưa
-  // bắt đầu trả cây được.
+  statuses: readonly PaymentComponent['status'][] = ['PAID'],
+): Promise<OrderSettlementSource> {
   const components = await manager.find(PaymentComponent, {
-    where: { serviceOrderId: order.id, status: 'PAID' },
+    where: { serviceOrderId: order.id, status: In([...statuses]) },
   });
   const packageComponent = components.find(
     (component) => component.componentType === 'PACKAGE_PRICE',
@@ -68,21 +76,75 @@ export async function settleOrder(
   const finalTotal = BigInt(order.finalTotal ?? order.provisionalTotal);
   // Số dư sổ bảo đảm = tiền vườn đã nộp lúc nhận cây (đơn cũ chưa có tiền bảo đảm → 0).
   const securityBalance = await escrowBalance(manager, order.id, 'SECURITY');
+  return {
+    packageComponent,
+    addonComponents,
+    input: {
+      // Đơn không có dòng gói (dữ liệu rất cũ) → coi như khách trả đúng giá chốt, không có phần chênh.
+      packagePaid: packageComponent
+        ? BigInt(packageComponent.amount)
+        : finalTotal,
+      packageFeeCollected: BigInt(packageComponent?.customerFee ?? '0'),
+      finalTotal,
+      addons: addonComponents.map((component) => ({
+        amount: BigInt(component.amount),
+        customerFee: BigInt(component.customerFee),
+      })),
+      pickupFee: BigInt(order.pickupFeeSnapshot),
+      securityBalance,
+    },
+  };
+}
+
+/**
+ * Chia tiền khi đơn kết thúc — gọi BÊN TRONG transaction đã khoá dòng đơn
+ * (khách xác nhận nhận lại cây; sau này tác vụ tự xác nhận 48 giờ và tranh chấp gọi lại đúng hàm này).
+ * Chỉ dùng `manager` (không DI) để chạy cùng transaction với việc đổi trạng thái.
+ * Công thức ở `computeDisputeSettlement` (settlement.ts); đơn bình thường là R = 0, C = 0.
+ *
+ * Đơn mẫu 2 cây × 200.000, phí lấy cây 60.000: sổ 484.000 → PLATFORM_FEE −72.000,
+ * PAYOUT −412.000 → 0; hoá đơn RELEASED; 1 lệnh chi PAYOUT 412.000 chờ đối soát (`holdMs`).
+ * Có add-on 100.000 đã làm xong: sổ 590.000 → PLATFORM_FEE −90.000, PAYOUT −500.000 → 0.
+ * 1 cây bị từ chối lúc nhận: REFUND −212.000 (200.000 + 6%), PLATFORM_FEE −36.000,
+ * PAYOUT −236.000 → 0; thêm 1 lệnh chi REFUND 212.000 cho khách, chi được ngay.
+ * Sổ bảo đảm (đơn có tiền bảo đảm 3.400.000): không tranh chấp → SECURITY_RETURN −3.400.000 → 0,
+ * 1 lệnh chi SECURITY_RETURN cho vườn chờ đối soát. Có đền C = 3.000.000 → COMPENSATION −3.000.000,
+ * SECURITY_RETURN −400.000 → 0; lệnh chi COMPENSATION cho khách chi được ngay.
+ * Đơn cũ không có tiền bảo đảm: số dư sổ bảo đảm = 0 → không ghi dòng nào ở sổ đó, chia như trước.
+ * Sổ bảo đảm khai giá (đơn mẫu khách nộp 300.000 cho cây A): bình thường DECLARED_RETURN −300.000 → 0,
+ * lệnh chi DECLARED_RETURN cho khách chi được ngay. Admin phán cây A vườn không lỗi (declaredForfeit
+ * 300.000) → DECLARED_FORFEIT −300.000 → 0, lệnh chi DECLARED_FORFEIT cho vườn chờ đối soát.
+ * Khách lấy cây về sớm (`order.serviceEndAt` có giá trị): hàm TỰ cộng phần công chưa dùng vào tiền hoàn
+ * (early-return.ts) — nơi gọi không truyền gì thêm. Đơn mẫu bấm ngày 10/30: phần chưa dùng 266.667 →
+ * REFUND −282.667 (266.667 + 6%), PLATFORM_FEE −24.000, PAYOUT −177.333 → 0. Có thêm tranh chấp thì
+ * `opts.refund` cộng lên trên: admin xử cây A lỗi (66.666) → REFUND −353.333, PLATFORM_FEE −12.000,
+ * PAYOUT −118.667 → 0. Admin chốt "khách bỏ cây" cũng đi đúng đường này.
+ * Sổ không khớp tiền để chia → 500 ESCROW_BALANCE_INSUFFICIENT, cả transaction huỷ.
+ * Cố ý KHÔNG trả về số nào: nơi gọi là route của khách, phần của vườn (phí 12%, số vườn nhận)
+ * không được lọt vào response — màn hình đọc qua customer-settlement.ts / chi tiết đơn.
+ */
+export async function settleOrder(
+  manager: EntityManager,
+  order: ServiceOrder,
+  now: Date,
+  // Khoảng chờ đối soát của lệnh chi cho vườn — nơi gọi lấy từ `disburseHoldMs(config)`.
+  holdMs: number,
+  opts: SettleOrderOptions = {},
+): Promise<void> {
+  // Mọi dòng hoá đơn khách đã trả. Add-on lúc này đều đã làm xong: còn add-on dở thì vườn chưa
+  // bắt đầu trả cây được (đơn trả sớm / bỏ cây: add-on dở đã được hoàn riêng trước khi tới đây).
+  const { addonComponents, input } = await loadSettlementSource(manager, order);
+  const { securityBalance } = input;
+  // Tiền công hoàn THỰC = phần nơi gọi yêu cầu (thoả thuận / admin phân xử; đơn thường 0)
+  //                     + phần công CHƯA DÙNG khi khách lấy cây về sớm (đơn thường 0).
+  // Cộng ở đây để mọi đường kết thúc đơn (khách xác nhận, tự xác nhận 48 giờ, tranh chấp, Admin chốt bỏ cây)
+  // đều hoàn phần chưa dùng mà không nơi gọi nào phải nhớ truyền.
+  const earlyReturnRefund = earlyReturnRefundForOrder(order);
+  const refund = (opts.refund ?? 0n) + earlyReturnRefund;
   const settlement = computeDisputeSettlement({
-    // Đơn không có dòng gói (dữ liệu rất cũ) → coi như khách trả đúng giá chốt, không có phần chênh.
-    packagePaid: packageComponent
-      ? BigInt(packageComponent.amount)
-      : finalTotal,
-    packageFeeCollected: BigInt(packageComponent?.customerFee ?? '0'),
-    finalTotal,
-    addons: addonComponents.map((component) => ({
-      amount: BigInt(component.amount),
-      customerFee: BigInt(component.customerFee),
-    })),
-    pickupFee: BigInt(order.pickupFeeSnapshot),
-    refund: opts.refund,
+    ...input,
+    refund,
     compensation: opts.compensation,
-    securityBalance,
   });
   const { customerRefund, platformFee, providerReceives } = settlement;
 
@@ -102,7 +164,7 @@ export async function settleOrder(
       {
         type: 'REFUND',
         amount: customerRefund,
-        note: `Hoàn khách đơn ${order.orderCode}: tiền công ${settlement.rejectedAmount + (opts.refund ?? 0n)}đ + phí 6% tương ứng ${settlement.customerFeeRefund}đ`,
+        note: `Hoàn khách đơn ${order.orderCode}: tiền công ${settlement.rejectedAmount + refund}đ${earlyReturnRefund > 0n ? ` (gồm ${earlyReturnRefund}đ phần chưa dùng do khách lấy cây về sớm)` : ''} + phí 6% tương ứng ${settlement.customerFeeRefund}đ`,
       },
       {
         type: 'PLATFORM_FEE',
@@ -112,7 +174,7 @@ export async function settleOrder(
       {
         type: 'PAYOUT',
         amount: providerReceives,
-        note: `Phải trả vườn cho đơn ${order.orderCode}, chi sau ${DISBURSE_HOLD_DAYS} ngày`,
+        note: `Phải trả vườn cho đơn ${order.orderCode}, chờ đối soát trước khi chi`,
       },
     ],
   );
@@ -137,7 +199,7 @@ export async function settleOrder(
     {
       type: 'SECURITY_RETURN',
       amount: settlement.securityReturn,
-      note: `Trả lại tiền bảo đảm cho vườn đơn ${order.orderCode}, chi sau ${DISBURSE_HOLD_DAYS} ngày`,
+      note: `Trả lại tiền bảo đảm cho vườn đơn ${order.orderCode}, chờ đối soát trước khi chi`,
     },
   ]);
 
@@ -154,7 +216,7 @@ export async function settleOrder(
     {
       type: 'DECLARED_FORFEIT',
       amount: declaredForfeit,
-      note: `Tiền bảo đảm khai giá sang vườn đơn ${order.orderCode} (admin phán vườn không lỗi), chi sau ${DISBURSE_HOLD_DAYS} ngày`,
+      note: `Tiền bảo đảm khai giá sang vườn đơn ${order.orderCode} (admin phán vườn không lỗi), chờ đối soát trước khi chi`,
     },
     {
       type: 'DECLARED_RETURN',
@@ -163,18 +225,18 @@ export async function settleOrder(
     },
   ]);
 
-  const eligibleAt = new Date(now.getTime() + DISBURSE_HOLD_DAYS * DAY_MS);
+  const eligibleAt = new Date(now.getTime() + holdMs);
   await manager.update(
     PaymentComponent,
     { serviceOrderId: order.id, status: 'PAID' },
-    { status: 'RELEASED', disburseBufferUntilAt: eligibleAt },
+    { status: 'RELEASED' },
   );
   // Dòng tiền bảo đảm khai giá trả đủ cho khách thì là REFUNDED (không có gì chờ chi cho vườn).
   if (declaredForfeit === 0n) {
     await manager.update(
       PaymentComponent,
       { serviceOrderId: order.id, componentType: 'DECLARED_DEPOSIT' },
-      { status: 'REFUNDED', disburseBufferUntilAt: null },
+      { status: 'REFUNDED' },
     );
   }
   // Phí vườn 12% chỉ tính trên giá dịch vụ → ghi vào dòng PACKAGE_PRICE (dòng gói có cây bị từ chối
@@ -191,8 +253,8 @@ export async function settleOrder(
     });
   }
 
-  // Mỗi sổ một dòng lệnh chi để đối soát rõ sổ nào ra sổ đó. Khách được chi ngay (không chờ 3 ngày);
-  // vườn chờ 3 ngày admin đối soát. Dòng 0đ không tạo.
+  // Mỗi sổ một dòng lệnh chi để đối soát rõ sổ nào ra sổ đó. Khách được chi ngay (không chờ đối soát);
+  // vườn chờ `holdMs` để admin đối soát. Dòng 0đ không tạo.
   await createCustomerDisbursement(
     manager,
     order,
@@ -297,6 +359,7 @@ export async function createCustomerDisbursement(
       type,
       amount: amount.toString(),
       eligibleAt,
+      payoutCode: await newPayoutCode(manager),
       bankName: customer?.bankName ?? null,
       bankAccount: customer?.bankAccount ?? null,
       bankHolder: customer?.bankHolder ?? null,
@@ -329,6 +392,7 @@ export async function createProviderDisbursement(
       type,
       amount: amount.toString(),
       eligibleAt,
+      payoutCode: await newPayoutCode(manager),
       bankName: provider?.bankName ?? null,
       bankAccount: provider?.bankAccount ?? null,
       bankHolder: provider?.bankHolder ?? null,

@@ -23,6 +23,8 @@ import {
   message,
 } from 'antd';
 import { useAuthStore } from '@/lib/auth.store';
+import { COMMITTED_METRICS, COMMITTED_METRIC_LABELS, CommittedMetric, PackageCarePlan } from '@/lib/care-plan';
+import { OrderCareCalendar, ddmm, getOrderCareCalendar } from '@/lib/order-care-calendar';
 import {
   CareEvidenceType,
   CareReportSchedule,
@@ -64,7 +66,22 @@ interface PlantFormDraft {
   flowerSpikeCount?: number;
   budCount?: number;
   flowerCount?: number;
-  photos: Record<CareEvidenceType, string>;
+  photos: Record<CareEvidenceType, string[]>;
+}
+
+/** BE CareReportPlantDto.photos: 1–8 ảnh mỗi cây, mỗi loại được nhiều ảnh. */
+const MAX_PHOTOS_PER_PLANT = 8;
+const photoCount = (d: PlantFormDraft) => Object.values(d.photos).reduce((n, list) => n + list.length, 0);
+
+/** Khoảng gói cam kết dưới ô đo; ngoài khoảng tô đỏ (BE gắn cờ environmentCheck khi đọc báo cáo). */
+function EnvHint({ value, min, max, unit }: { value?: number | null; min: number; max: number; unit: string }) {
+  const out = value != null && (Number(value) < min || Number(value) > max);
+  const fmt = (n: number) => n.toLocaleString('vi-VN');
+  return (
+    <span className={`text-[11px] ${out ? 'text-rose-600 font-semibold' : 'text-[#8B86A4]'}`}>
+      Gói cam kết {fmt(min)}–{fmt(max)} {unit}{out ? ' · ngoài khoảng' : ''}
+    </span>
+  );
 }
 
 function createInitialPlantDraft(plant: OrderPlantSummary): PlantFormDraft {
@@ -80,10 +97,10 @@ function createInitialPlantDraft(plant: OrderPlantSummary): PlantFormDraft {
     overallHealth: 'GOOD',
     note: '',
     photos: {
-      OVERVIEW: '',
-      LEAF: '',
-      STEM: '',
-      ROOT: '',
+      OVERVIEW: [],
+      LEAF: [],
+      STEM: [],
+      ROOT: [],
     },
   };
 }
@@ -100,11 +117,19 @@ function NewReportPageContent() {
   const [inCareOrders, setInCareOrders] = useState<OrderItem[]>([]);
   const [selectedOrderSchedule, setSelectedOrderSchedule] = useState<CareReportSchedule | null>(null);
   const [plantDrafts, setPlantDrafts] = useState<PlantFormDraft[]>([]);
+  // Gói chi tiết của đơn (bản chụp lúc đặt) + lịch kỳ báo cáo — null với đơn cũ.
+  const [carePlan, setCarePlan] = useState<PackageCarePlan | null>(null);
+  const [calendar, setCalendar] = useState<OrderCareCalendar | null>(null);
+  const [showMetricErrors, setShowMetricErrors] = useState(false);
+  const committed: CommittedMetric[] = carePlan?.committedMetrics ?? [];
   const [uploadingPhotoKey, setUploadingPhotoKey] = useState<string | null>(null);
 
   const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
   const [form] = Form.useForm();
   const watered = Form.useWatch('watered', form);
+  const airTemperature = Form.useWatch('airTemperature', form);
+  const airHumidity = Form.useWatch('airHumidity', form);
+  const lightIntensity = Form.useWatch('lightIntensity', form);
   const fertilized = Form.useWatch('fertilized', form);
 
   useEffect(() => {
@@ -122,6 +147,8 @@ function NewReportPageContent() {
     if (!orderId) {
       setPlantDrafts([]);
       setSelectedOrderSchedule(null);
+      setCarePlan(null);
+      setCalendar(null);
       return;
     }
     setLoadingOrderDetail(true);
@@ -131,6 +158,9 @@ function NewReportPageContent() {
       const activePlants = rawPlants.filter((p) => p.handoverDecision !== 'REJECT');
       setPlantDrafts(activePlants.map(createInitialPlantDraft));
       setSelectedOrderSchedule(detail?.careReportSchedule ?? null);
+      setCarePlan((detail as any)?.packageSnapshot ?? null);
+      setCalendar((detail as any)?.packageSnapshot ? await getOrderCareCalendar(orderId).catch(() => null) : null);
+      setShowMetricErrors(false);
     } catch {
       message.error('Không thể tải danh sách cây của đơn hàng.');
       setPlantDrafts([]);
@@ -171,22 +201,33 @@ function NewReportPageContent() {
     setPlantDrafts((prev) => prev.map((item, idx) => (idx === index ? { ...item, ...patch } : item)));
   };
 
-  const updatePlantPhoto = (index: number, type: CareEvidenceType, url: string) => {
+  const removePlantPhoto = (index: number, type: CareEvidenceType, at: number) => {
     setPlantDrafts((prev) =>
       prev.map((item, idx) =>
-        idx === index ? { ...item, photos: { ...item.photos, [type]: url } } : item
+        idx === index ? { ...item, photos: { ...item.photos, [type]: item.photos[type].filter((_, i) => i !== at) } } : item
       )
     );
   };
 
-  const handleUploadPlantPhoto = async (index: number, type: CareEvidenceType, file?: File) => {
-    if (!file) return;
-    const key = `${index}-${type}`;
-    setUploadingPhotoKey(key);
+  const handleUploadPlantPhotos = async (index: number, type: CareEvidenceType, fileList?: FileList | null) => {
+    const files = Array.from(fileList ?? []);
+    if (files.length === 0) return;
+    const room = MAX_PHOTOS_PER_PLANT - photoCount(plantDrafts[index]);
+    if (room <= 0) return;
+    const picked = files.slice(0, room);
+    if (files.length > room) message.warning(`Mỗi cây tối đa ${MAX_PHOTOS_PER_PLANT} ảnh, chỉ tải ${room} ảnh đầu.`);
+    setUploadingPhotoKey(`${index}-${type}`);
     try {
-      const uploaded = await providerApi.uploadDocument(file);
-      updatePlantPhoto(index, type, uploaded.url);
-      message.success(`Đã tải ${EVIDENCE_LABELS[type].toLowerCase()} thành công`);
+      for (const file of picked) {
+        const uploaded = await providerApi.uploadDocument(file);
+        setPlantDrafts((prev) =>
+          prev.map((item, idx) =>
+            idx === index && photoCount(item) < MAX_PHOTOS_PER_PLANT
+              ? { ...item, photos: { ...item.photos, [type]: [...item.photos[type], uploaded.url] } }
+              : item
+          )
+        );
+      }
     } catch (err: any) {
       const msg = err?.response?.data?.message || err?.message || 'Không thể tải ảnh lên.';
       message.error(msg);
@@ -201,29 +242,34 @@ function NewReportPageContent() {
       return;
     }
 
+    // Gói cam kết đo số nào thì mỗi cây phải có số đó (0 vẫn hợp lệ) — khớp BE checkCommittedMetrics.
+    const missingMetric = plantDrafts.find((d) => committed.some((m) => (d as any)[m] === undefined || (d as any)[m] === null));
+    if (missingMetric) {
+      setShowMetricErrors(true);
+      message.error(`Cây "${missingMetric.plantName}" còn thiếu chỉ số gói đã cam kết đo.`);
+      return;
+    }
+
     for (const draft of plantDrafts) {
-      const overviewUrl = draft.photos.OVERVIEW?.trim();
-      if (!overviewUrl || !overviewUrl.startsWith('https://')) {
+      if (draft.photos.OVERVIEW.length === 0) {
         message.error(`Cây "${draft.plantName}" bắt buộc có Ảnh toàn cảnh.`);
         return;
       }
-      if (draft.leafCondition === 'POOR' && !draft.photos.LEAF?.trim()) {
+      if (draft.leafCondition === 'POOR' && draft.photos.LEAF.length === 0) {
         message.error(`Cây "${draft.plantName}" có lá chấm Xấu — bắt buộc tải Ảnh cận lá.`);
         return;
       }
-      if (draft.stemCondition === 'POOR' && !draft.photos.STEM?.trim()) {
+      if (draft.stemCondition === 'POOR' && draft.photos.STEM.length === 0) {
         message.error(`Cây "${draft.plantName}" có thân chấm Xấu — bắt buộc tải Ảnh cận thân.`);
         return;
       }
-      if (draft.rootCondition === 'POOR' && !draft.photos.ROOT?.trim()) {
+      if (draft.rootCondition === 'POOR' && draft.photos.ROOT.length === 0) {
         message.error(`Cây "${draft.plantName}" có rễ chấm Xấu — bắt buộc tải Ảnh cận rễ.`);
         return;
       }
       if (
         draft.hasPestDisease &&
-        !draft.photos.LEAF?.trim() &&
-        !draft.photos.STEM?.trim() &&
-        !draft.photos.ROOT?.trim()
+        draft.photos.LEAF.length + draft.photos.STEM.length + draft.photos.ROOT.length === 0
       ) {
         message.error(`Cây "${draft.plantName}" có sâu bệnh — cần ít nhất 1 ảnh cận (Lá, Thân hoặc Rễ).`);
         return;
@@ -247,13 +293,13 @@ function NewReportPageContent() {
         plants: plantDrafts.map((draft) => {
           const photos: CreateCareReportPhotoPayload[] = (
             ['OVERVIEW', 'LEAF', 'STEM', 'ROOT'] as CareEvidenceType[]
-          )
-            .filter((t) => draft.photos[t]?.trim())
-            .map((t) => ({
+          ).flatMap((t) =>
+            draft.photos[t].map((url, i, list) => ({
               evidenceType: t,
-              photoUrl: draft.photos[t].trim(),
-              caption: `${EVIDENCE_LABELS[t]} - ${draft.plantName}`,
-            }));
+              photoUrl: url,
+              caption: `${EVIDENCE_LABELS[t]}${list.length > 1 ? ` ${i + 1}` : ''} - ${draft.plantName}`,
+            }))
+          );
 
           return {
             plantId: draft.plantId,
@@ -364,7 +410,32 @@ function NewReportPageContent() {
                     />
                   </Form.Item>
 
-                  {selectedOrderSchedule && (
+                  {selectedOrderSchedule && carePlan && calendar && (() => {
+                    // Đơn có gói chi tiết: kỳ = cửa sổ ±1 ngày chứa hôm nay (BE tự xác định khi nộp).
+                    const periods = calendar.days.filter((d) => d.report).map((d) => d.report!);
+                    const open = periods.find((p) => p.status === 'OPEN');
+                    const next = periods.find((p) => p.status === 'UPCOMING');
+                    const missed = selectedOrderSchedule.missedCount ?? 0;
+                    // Cửa sổ 1 ngày (tần suất ≤ 2 ngày) ghi "vào ngày", nhiều ngày ghi "từ … đến …".
+                    const when = (p: { openDate: string | null; closeDate: string | null }) =>
+                      p.openDate === p.closeDate ? `vào ngày ${ddmm(p.closeDate)}` : `từ ${ddmm(p.openDate)} đến ${ddmm(p.closeDate)}`;
+                    return (
+                      <Alert
+                        type={open ? 'success' : 'info'}
+                        showIcon
+                        icon={<ClockCircleOutlined />}
+                        message={
+                          open
+                            ? `Đang nộp được báo cáo kỳ ${open.periodIndex}. Nộp ${when(open)}.`
+                            : next
+                              ? `Chưa tới ngày nộp báo cáo kỳ ${next.periodIndex}. Nộp ${when(next)}.`
+                              : 'Đã hết các kỳ báo cáo của gói.'
+                        }
+                        description={`Đã nộp ${selectedOrderSchedule.submittedCount} trên ${selectedOrderSchedule.totalPeriods} báo cáo${missed > 0 ? ` · Bỏ lỡ ${missed} kỳ, không nộp bù được` : ''}`}
+                      />
+                    );
+                  })()}
+                  {selectedOrderSchedule && !carePlan && (
                     <Alert
                       type={selectedOrderSchedule.isReportOverdue ? 'warning' : 'info'}
                       showIcon
@@ -391,8 +462,9 @@ function NewReportPageContent() {
                       label={<span className="font-semibold text-xs text-[#4B4764]">Nhiệt độ (°C)</span>}
                       rules={[{ required: true, message: 'Nhập nhiệt độ' }]}
                       className="!mb-0"
+                      extra={carePlan && <EnvHint value={airTemperature} min={carePlan.careEnvironment.tempMinC} max={carePlan.careEnvironment.tempMaxC} unit="°C" />}
                     >
-                      <InputNumber min={-10} max={60} step={0.5} className="w-full !rounded-xl" />
+                      <InputNumber min={-10} max={60} step={0.5} precision={1} className="w-full !rounded-xl" />
                     </Form.Item>
 
                     <Form.Item
@@ -400,8 +472,9 @@ function NewReportPageContent() {
                       label={<span className="font-semibold text-xs text-[#4B4764]">Độ ẩm không khí (%)</span>}
                       rules={[{ required: true, message: 'Nhập độ ẩm' }]}
                       className="!mb-0"
+                      extra={carePlan && <EnvHint value={airHumidity} min={carePlan.careEnvironment.humidityMinPct} max={carePlan.careEnvironment.humidityMaxPct} unit="%" />}
                     >
-                      <InputNumber min={0} max={100} step={1} className="w-full !rounded-xl" />
+                      <InputNumber min={0} max={100} step={1} precision={1} className="w-full !rounded-xl" />
                     </Form.Item>
 
                     <Form.Item
@@ -409,8 +482,9 @@ function NewReportPageContent() {
                       label={<span className="font-semibold text-xs text-[#4B4764]">Ánh sáng (Lux)</span>}
                       rules={[{ required: true, message: 'Nhập cường độ ánh sáng' }]}
                       className="!mb-0"
+                      extra={carePlan && <EnvHint value={lightIntensity} min={carePlan.careEnvironment.lightMinLux} max={carePlan.careEnvironment.lightMaxLux} unit="lux" />}
                     >
-                      <InputNumber min={0} max={200000} step={500} className="w-full !rounded-xl" />
+                      <InputNumber min={0} max={200000} step={500} precision={0} className="w-full !rounded-xl" />
                     </Form.Item>
                   </div>
 
@@ -596,54 +670,32 @@ function NewReportPageContent() {
                             </div>
                           </div>
 
-                          {/* Chỉ số đo tùy chọn */}
+                          {/* Chỉ số đo: đủ 7 số của BE; số gói đã cam kết là bắt buộc (BE 400 REPORT_METRIC_REQUIRED) */}
                           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                            <div>
-                              <label className="block text-[11px] font-medium text-[#6E6A8A] mb-1">Dài lá (cm)</label>
-                              <InputNumber
-                                min={0}
-                                max={200}
-                                step={0.5}
-                                placeholder="VD: 18.5"
-                                className="w-full"
-                                value={draft.leafLengthCm}
-                                onChange={(v) => updatePlantDraft(idx, { leafLengthCm: v ?? undefined })}
-                              />
-                            </div>
-                            <div>
-                              <label className="block text-[11px] font-medium text-[#6E6A8A] mb-1">Số lá</label>
-                              <InputNumber
-                                min={0}
-                                max={1000}
-                                placeholder="VD: 6"
-                                className="w-full"
-                                value={draft.leafCount}
-                                onChange={(v) => updatePlantDraft(idx, { leafCount: v ?? undefined })}
-                              />
-                            </div>
-                            <div>
-                              <label className="block text-[11px] font-medium text-[#6E6A8A] mb-1">Dài rễ mới (cm)</label>
-                              <InputNumber
-                                min={0}
-                                max={200}
-                                step={0.5}
-                                placeholder="VD: 3"
-                                className="w-full"
-                                value={draft.newRootLengthCm}
-                                onChange={(v) => updatePlantDraft(idx, { newRootLengthCm: v ?? undefined })}
-                              />
-                            </div>
-                            <div>
-                              <label className="block text-[11px] font-medium text-[#6E6A8A] mb-1">Số chồi mới</label>
-                              <InputNumber
-                                min={0}
-                                max={1000}
-                                placeholder="VD: 1"
-                                className="w-full"
-                                value={draft.newShootCount}
-                                onChange={(v) => updatePlantDraft(idx, { newShootCount: v ?? undefined })}
-                              />
-                            </div>
+                            {COMMITTED_METRICS.map((m) => {
+                              const required = committed.includes(m);
+                              const isLen = m === 'leafLengthCm' || m === 'newRootLengthCm';
+                              const example: Record<string, string> = { leafLengthCm: '18.5', leafCount: '6', newRootLengthCm: '3', newShootCount: '1', flowerSpikeCount: '1', budCount: '4', flowerCount: '3' };
+                              return (
+                                <div key={m}>
+                                  <label className="block text-[11px] font-medium text-[#6E6A8A] mb-1 whitespace-nowrap">
+                                    {COMMITTED_METRIC_LABELS[m]}
+                                    {required && <span className="text-red-500"> *</span>}
+                                  </label>
+                                  <InputNumber
+                                    min={0}
+                                    max={isLen ? 200 : 1000}
+                                    step={isLen ? 0.5 : 1}
+                                    precision={isLen ? 1 : 0}
+                                    placeholder={`VD: ${example[m]}`}
+                                    status={required && showMetricErrors && (draft as any)[m] == null ? 'error' : undefined}
+                                    className="w-full"
+                                    value={(draft as any)[m]}
+                                    onChange={(v) => updatePlantDraft(idx, { [m]: v ?? undefined } as any)}
+                                  />
+                                </div>
+                              );
+                            })}
                           </div>
 
                           <div>
@@ -662,9 +714,7 @@ function NewReportPageContent() {
                           <div className="p-4 rounded-xl bg-[#F6F4FC] border border-[#ECE7FA] space-y-3">
                             <div className="flex items-center gap-2 text-xs font-bold text-[#6027D2]">
                               <CameraOutlined />
-                              <span>
-                                Ảnh minh chứng (Bắt buộc Ảnh toàn cảnh; thêm ảnh cận nếu chấm Xấu hoặc có sâu bệnh)
-                              </span>
+                              <span>Ảnh minh chứng</span>
                             </div>
 
                             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
@@ -675,51 +725,55 @@ function NewReportPageContent() {
                                   (type === 'STEM' && draft.stemCondition === 'POOR') ||
                                   (type === 'ROOT' && draft.rootCondition === 'POOR');
                                 const uploading = uploadingPhotoKey === `${idx}-${type}`;
-                                const currentUrl = draft.photos[type];
+                                const urls = draft.photos[type];
+                                const full = photoCount(draft) >= MAX_PHOTOS_PER_PLANT;
 
                                 return (
                                   <div
                                     key={type}
-                                    className="bg-white rounded-xl border border-[#ECE7FA] p-3 flex flex-col justify-between gap-2.5"
+                                    className="bg-white rounded-xl border border-[#ECE7FA] p-3 flex flex-col gap-2.5"
                                   >
-                                    <div className="flex items-center justify-between">
-                                      <span className="text-xs font-bold text-[#1E1B2E]">
-                                        {EVIDENCE_LABELS[type]}
-                                        {isRequired ? <span className="text-red-500"> *</span> : null}
-                                      </span>
-                                      {currentUrl && (
-                                        <button
-                                          type="button"
-                                          onClick={() => updatePlantPhoto(idx, type, '')}
-                                          className="text-red-500 hover:text-red-700 text-xs"
-                                          title="Xóa ảnh"
-                                        >
-                                          <DeleteOutlined />
-                                        </button>
-                                      )}
-                                    </div>
+                                    <span className="text-xs font-bold text-[#1E1B2E] whitespace-nowrap">
+                                      {EVIDENCE_LABELS[type]}
+                                      {isRequired ? <span className="text-red-500"> *</span> : null}
+                                    </span>
 
-                                    {currentUrl ? (
-                                      <img
-                                        src={currentUrl}
-                                        alt={EVIDENCE_LABELS[type]}
-                                        className="w-full h-28 rounded-lg object-cover border border-[#ECE7FA]"
-                                      />
+                                    {urls.length > 0 ? (
+                                      <div className="grid grid-cols-2 gap-1.5">
+                                        {urls.map((url, i) => (
+                                          <div key={url + i} className="relative">
+                                            <img src={url} alt={`${EVIDENCE_LABELS[type]} ${i + 1}`} className="w-full h-20 rounded-lg object-cover border border-[#ECE7FA]" />
+                                            <button
+                                              type="button"
+                                              onClick={() => removePlantPhoto(idx, type, i)}
+                                              className="absolute top-1 right-1 w-6 h-6 rounded-full bg-white/90 text-red-500 hover:text-red-700 flex items-center justify-center shadow"
+                                              title="Xóa ảnh"
+                                              aria-label="Xóa ảnh"
+                                            >
+                                              <DeleteOutlined />
+                                            </button>
+                                          </div>
+                                        ))}
+                                      </div>
                                     ) : (
-                                      <div className="w-full h-28 rounded-lg bg-[#F8F6FE] border border-dashed border-[#DDD6FE] flex flex-col items-center justify-center text-[#8B86A4] gap-1">
+                                      <div className="w-full h-20 rounded-lg bg-[#F8F6FE] border border-dashed border-[#DDD6FE] flex items-center justify-center text-[#8B86A4]">
                                         <CameraOutlined className="text-lg" />
-                                        <span className="text-[11px]">Chưa có ảnh</span>
                                       </div>
                                     )}
 
-                                    <label className="w-full cursor-pointer inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#F6F4FC] border border-[#DDD6FE] text-xs font-semibold text-[#6027D2] hover:bg-[#EDE9FE]">
+                                    <label className={`w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-semibold whitespace-nowrap ${full ? 'bg-gray-50 border-gray-200 text-gray-400 cursor-not-allowed' : 'cursor-pointer bg-[#F6F4FC] border-[#DDD6FE] text-[#6027D2] hover:bg-[#EDE9FE]'}`}>
                                       {uploading ? <Spin size="small" /> : <UploadOutlined />}
-                                      <span>{currentUrl ? 'Đổi ảnh' : 'Tải ảnh lên'}</span>
+                                      <span>{full ? 'Đủ 8 ảnh' : 'Thêm ảnh'}</span>
                                       <input
                                         type="file"
+                                        multiple
+                                        disabled={full || uploading}
                                         accept="image/jpeg,image/png,image/webp"
                                         style={{ display: 'none' }}
-                                        onChange={(e) => handleUploadPlantPhoto(idx, type, e.target.files?.[0])}
+                                        onChange={(e) => {
+                                          handleUploadPlantPhotos(idx, type, e.target.files);
+                                          e.target.value = '';
+                                        }}
                                       />
                                     </label>
                                   </div>
@@ -748,7 +802,7 @@ function NewReportPageContent() {
                     htmlType="submit"
                     icon={<SendOutlined />}
                     loading={submitting}
-                    disabled={plantDrafts.length === 0}
+                    disabled={plantDrafts.length === 0 || (!!carePlan && !calendar?.days.some((d) => d.report?.status === 'OPEN'))}
                     className="!rounded-xl !px-8 !bg-[#6027D2] hover:!bg-[#4E1BA8] !font-semibold shadow-sm"
                   >
                     Nộp báo cáo

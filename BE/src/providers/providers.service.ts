@@ -7,7 +7,7 @@ import {
   Optional,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { DataSource, Repository } from 'typeorm';
+import { DataSource, In, Repository } from 'typeorm';
 import { applyBankPatch, hasBankInfo } from '../common/bank-info';
 import { assertGpsPair } from '../common/gps';
 import {
@@ -17,6 +17,13 @@ import {
   sha256Hex,
 } from '../common/identity';
 import { NotificationsService } from '../notifications/notifications.service';
+import { OrchidSpecies } from '../orchid-species/entities/orchid-species.entity';
+import {
+  CareCalendar,
+  SuitableSpecies,
+  checkCarePlan,
+  expandCareCalendar,
+} from './care-plan';
 import { ProviderProfile } from './entities/provider-profile.entity';
 import { ServicePackage } from './entities/service-package.entity';
 import { Account } from '../accounts/entities/account.entity';
@@ -38,10 +45,10 @@ import {
 function hasCompleteIdentity(profile: ProviderProfile): boolean {
   return Boolean(
     profile.account?.fullName &&
-      profile.account?.phone &&
-      profile.address &&
-      profile.dateOfBirth &&
-      profile.placeOfOrigin,
+    profile.account?.phone &&
+    profile.address &&
+    profile.dateOfBirth &&
+    profile.placeOfOrigin,
   );
 }
 
@@ -66,6 +73,8 @@ export class ProvidersService {
     private readonly crypto: CryptoService,
     private readonly passwords: PasswordService,
     private readonly dataSource: DataSource,
+    @InjectRepository(OrchidSpecies)
+    private readonly speciesRepo: Repository<OrchidSpecies>,
     @Optional() private readonly notifications?: NotificationsService,
   ) {}
 
@@ -219,12 +228,16 @@ export class ProvidersService {
     const {
       account,
       cancelledOrderCount,
+      lateReturnCount,
+      missedReportCount,
       ...rest
     } = profile;
     const summary = account ? toAccountSummary(account, this.crypto) : null;
     return {
       ...rest,
-      ...(forAdmin ? { cancelledOrderCount } : {}),
+      ...(forAdmin
+        ? { cancelledOrderCount, lateReturnCount, missedReportCount }
+        : {}),
       account: summary,
       phone: summary?.phone ?? null,
     };
@@ -237,8 +250,10 @@ export class ProvidersService {
   ): void {
     if (dto.providerType !== undefined) profile.providerType = dto.providerType;
     if (dto.displayName !== undefined) profile.displayName = dto.displayName;
-    if (dto.dateOfBirth !== undefined) profile.dateOfBirth = dto.dateOfBirth || null;
-    if (dto.placeOfOrigin !== undefined) profile.placeOfOrigin = dto.placeOfOrigin || null;
+    if (dto.dateOfBirth !== undefined)
+      profile.dateOfBirth = dto.dateOfBirth || null;
+    if (dto.placeOfOrigin !== undefined)
+      profile.placeOfOrigin = dto.placeOfOrigin || null;
     if (dto.bio !== undefined) profile.bio = dto.bio;
     if (dto.licenseInfo !== undefined) profile.licenseInfo = dto.licenseInfo;
     if (dto.portfolioUrl !== undefined) profile.portfolioUrl = dto.portfolioUrl;
@@ -573,6 +588,7 @@ export class ProvidersService {
     const profile = await this.getApprovedProfileOrThrow(accountId);
 
     this.validateDeclaredValueRange(dto);
+    const carePlan = await this.buildCarePlan(dto);
 
     const created = this.packageRepo.create({
       providerId: profile.id,
@@ -584,6 +600,7 @@ export class ProvidersService {
       basePrice: String(dto.basePrice),
       minDeclaredValue: String(dto.minDeclaredValue),
       maxDeclaredValue: String(dto.maxDeclaredValue),
+      ...carePlan,
       // Package luôn chờ admin duyệt; chỉ admin được phép bật isActive.
       isActive: false,
       approvalStatus: 'PENDING',
@@ -601,12 +618,25 @@ export class ProvidersService {
     });
   }
 
+  // Vườn xem gói của mình kèm lịch dự kiến (xem trước cả khi gói còn chờ duyệt).
   async getMyPackage(
     accountId: string,
     packageId: string,
-  ): Promise<ServicePackage> {
+  ): Promise<ServicePackage & { careCalendar: CareCalendar }> {
     const profile = await this.getProfileOrThrow(accountId);
-    return this.getOwnedPackageOrThrow(packageId, profile.id);
+    const pkg = await this.getOwnedPackageOrThrow(packageId, profile.id);
+    return Object.assign(pkg, { careCalendar: expandCareCalendar(pkg) });
+  }
+
+  // Public: lịch dự kiến từng ngày của 1 gói đang bán (APPROVED + đang mở). Gói cũ chưa khai → configured=false.
+  async getPublicCareCalendar(packageId: string): Promise<CareCalendar> {
+    const pkg = await this.packageRepo.findOne({
+      where: { id: packageId, isActive: true, approvalStatus: 'APPROVED' },
+    });
+    if (!pkg) {
+      throw new NotFoundException('PACKAGE_NOT_FOUND');
+    }
+    return expandCareCalendar(pkg);
   }
 
   async updatePackage(
@@ -618,6 +648,8 @@ export class ProvidersService {
     const profile = await this.getProfileOrThrow(accountIdOrId);
     const pkg = await this.getOwnedPackageOrThrow(packageId, profile.id);
     this.validateDeclaredValueRange(dto);
+    // Sửa gói cũ (chưa có lộ trình) cũng phải khai đủ → DTO bắt buộc, ghi đè cả khối.
+    const carePlan = await this.buildCarePlan(dto);
 
     // C15: MERGE — chỉ cập nhật field client gửi; nhất quán với PUT hồ sơ (C1).
     if (dto.name !== undefined) pkg.name = dto.name;
@@ -631,6 +663,7 @@ export class ProvidersService {
       pkg.minDeclaredValue = String(dto.minDeclaredValue);
     if (dto.maxDeclaredValue !== undefined)
       pkg.maxDeclaredValue = String(dto.maxDeclaredValue);
+    Object.assign(pkg, carePlan);
     // Provider không được tự duyệt/kích hoạt package.
     pkg.isActive = false;
     pkg.approvalStatus = 'PENDING';
@@ -776,6 +809,87 @@ export class ProvidersService {
       },
       order: { createdAt: 'DESC' },
     });
+  }
+
+  // Gói chi tiết: kiểm luật chéo (ngày trong gói, min<max) + đổi mã loại lan sang tên danh mục.
+  // Trả đúng 7 cột để gán thẳng vào entity (tạo mới / sửa ghi đè cả khối).
+  private async buildCarePlan(
+    dto: UpsertPackageDto,
+  ): Promise<
+    Pick<
+      ServicePackage,
+      | 'careSchedule'
+      | 'inclusions'
+      | 'exclusions'
+      | 'acceptanceConditions'
+      | 'careEnvironment'
+      | 'committedMetrics'
+      | 'suitableSpecies'
+    >
+  > {
+    const careSchedule = dto.careSchedule.map((task) => ({
+      category: task.category,
+      everyDays: task.everyDays ?? null,
+      startDay: task.startDay,
+      detail: task.detail,
+    }));
+    const careEnvironment = {
+      tempMinC: dto.careEnvironment.tempMinC,
+      tempMaxC: dto.careEnvironment.tempMaxC,
+      humidityMinPct: dto.careEnvironment.humidityMinPct,
+      humidityMaxPct: dto.careEnvironment.humidityMaxPct,
+      lightMinLux: dto.careEnvironment.lightMinLux,
+      lightMaxLux: dto.careEnvironment.lightMaxLux,
+    };
+    const error = checkCarePlan({
+      durationDays: dto.durationDays,
+      reportFrequencyDays: dto.reportFrequencyDays,
+      careSchedule,
+      careEnvironment,
+    });
+    if (error) {
+      throw new BadRequestException(error);
+    }
+    return {
+      careSchedule,
+      inclusions: dto.inclusions,
+      exclusions: dto.exclusions?.length ? dto.exclusions : null,
+      acceptanceConditions: dto.acceptanceConditions,
+      careEnvironment,
+      committedMetrics: dto.committedMetrics ?? [],
+      suitableSpecies: await this.resolveSuitableSpecies(dto),
+    };
+  }
+
+  // Mã lan phải có trong danh mục và đang dùng; tên lấy từ danh mục (vườn không tự đặt tên cho mã).
+  // Tên tự nhập lưu code = null. Không khai gì → null (FE không hiện cảnh báo loại lan).
+  private async resolveSuitableSpecies(
+    dto: UpsertPackageDto,
+  ): Promise<SuitableSpecies[] | null> {
+    const codes = dto.suitableSpeciesCodes ?? [];
+    const customNames = dto.customSpeciesNames ?? [];
+    if (codes.length === 0 && customNames.length === 0) {
+      return null;
+    }
+    let fromCatalog: SuitableSpecies[] = [];
+    if (codes.length > 0) {
+      const rows = await this.speciesRepo.find({
+        where: { code: In(codes), isActive: true },
+        select: { code: true, vietnameseName: true },
+      });
+      const nameByCode = new Map(rows.map((r) => [r.code, r.vietnameseName]));
+      if (codes.some((code) => !nameByCode.has(code))) {
+        throw new BadRequestException('ORCHID_SPECIES_NOT_FOUND');
+      }
+      fromCatalog = codes.map((code) => ({
+        code,
+        name: nameByCode.get(code)!,
+      }));
+    }
+    return [
+      ...fromCatalog,
+      ...customNames.map((name) => ({ code: null, name })),
+    ];
   }
 
   // basePrice đã chặn >=0 ở DTO; ở đây kiểm quan hệ min<max khi cả 2 cùng có mặt.

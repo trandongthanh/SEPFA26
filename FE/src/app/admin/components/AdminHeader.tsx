@@ -2,19 +2,16 @@
 
 import { useEffect, useState } from 'react';
 import { usePathname } from 'next/navigation';
-import { App, Avatar, Drawer, Input } from 'antd';
-import { MenuOutlined, SearchOutlined } from '@ant-design/icons';
+import { Avatar, Drawer } from 'antd';
+import { MenuOutlined } from '@ant-design/icons';
 import NotificationBell from '@/features/notifications/NotificationBell';
 import { useAuthStore } from '@/lib/auth.store';
 import AdminSidebar from './AdminSidebar';
 
-interface AdminHeaderProps {
-  searchPlaceholder?: string;
-}
-
-export default function AdminHeader({ searchPlaceholder = 'Tìm kiếm giao dịch, người dùng...' }: AdminHeaderProps) {
+// Header chỉ còn nút menu (màn hình nhỏ), chuông và avatar. Ô tìm kiếm nằm trong khung danh sách
+// của từng trang (AdminSearchBar) vì mỗi trang tìm trên dữ liệu riêng.
+export default function AdminHeader() {
   const user = useAuthStore((state) => state.user);
-  const { message } = App.useApp();
   const pathname = usePathname();
   const [menuOpen, setMenuOpen] = useState(false);
 
@@ -35,15 +32,6 @@ export default function AdminHeader({ searchPlaceholder = 'Tìm kiếm giao dị
         >
           <MenuOutlined className="text-lg" />
         </button>
-
-        {/* Search Bar */}
-        <div className="hidden md:block md:w-72 lg:w-96">
-          <Input
-            prefix={<SearchOutlined className="text-[#A098C2] mr-1" />}
-            placeholder={searchPlaceholder}
-            className="!rounded-xl !bg-[#F6F4FC] !border-none !py-2 text-sm text-[#1E1B2E]"
-          />
-        </div>
       </div>
 
       {/* Right Controls */}

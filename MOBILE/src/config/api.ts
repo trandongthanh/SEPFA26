@@ -2,6 +2,7 @@ import axios from 'axios';
 import { Platform } from 'react-native';
 import { storage, onTokenChange } from '../utils/storage';
 import { navigationRef } from '../navigation/navigationRef';
+import { emitOrderChanged, orderIdFromUrl } from '../services/orderEvents';
 
 // @ts-ignore
 import Constants from 'expo-constants';
@@ -148,6 +149,7 @@ const ERROR_CODE_MAP: Record<string, string> = {
   SHIPPING_RATE_NOT_CONFIGURED: 'Hệ thống chưa cấu hình bảng phí lấy cây. Vui lòng thử lại sau hoặc liên hệ hỗ trợ.',
   PICKUP_TOO_FAR: 'Địa chỉ lấy cây vượt quá phạm vi khoảng cách hỗ trợ. Vui lòng chọn địa chỉ gần hơn hoặc nhà vườn khác.',
   PICKUP_TIME_IN_PAST: 'Thời gian hẹn lấy cây phải lớn hơn thời điểm hiện tại.',
+  PICKUP_TOO_SOON: 'Thời gian hẹn lấy cây phải cách hiện tại hơn 3 giờ.',
   PLANT_COUNT_EXCEEDS_PACKAGE: 'Số lượng chậu cây vượt quá giới hạn tối đa của gói dịch vụ.',
   MISSING_INITIAL_PHOTO: 'Vui lòng chụp ít nhất 1 ảnh hiện trạng ban đầu cho mỗi chậu cây.',
   DECLARED_VALUE_REQUIRED: 'Vui lòng nhập giá trị khai báo cho chậu cây.',
@@ -155,12 +157,25 @@ const ERROR_CODE_MAP: Record<string, string> = {
   DECLARED_VALUE_RANGE_INVALID: 'Khoảng giá trị khai báo tối thiểu và tối đa chưa hợp lệ.',
   INVALID_STATE_TRANSITION: 'Trạng thái đơn hàng vừa được cập nhật. Vui lòng tải lại trang.',
   ORDER_NOT_FOUND: 'Không tìm thấy thông tin đơn hàng.',
-  ORDER_DEADLINE_PASSED: 'Đã quá hạn trả lời biên bản nhận cây. Hệ thống sẽ tự xử lý đơn này.',
+  ORDER_DEADLINE_PASSED: 'Đơn hàng đã quá hạn xử lý. Hệ thống sẽ tự động cập nhật trạng thái đơn này.',
   ESCROW_BALANCE_INSUFFICIENT: 'Hệ thống chưa đối soát xong tiền của đơn. Vui lòng thử lại sau hoặc liên hệ hỗ trợ.',
   SERVICE_ORDER_NOT_FOUND: 'Không tìm thấy thông tin đơn hàng.',
   ORDER_NOT_EDITABLE: 'Đơn hàng đã gửi nên không thể chỉnh sửa thêm.',
   ORDER_NOT_IN_CARE: 'Chỉ có thể thực hiện thao tác này khi đơn hàng đang trong giai đoạn chăm sóc.',
   CARE_NOT_DUE: 'Gói chăm sóc chưa đến hạn trả cây.',
+  // Lấy cây về sớm (POST /orders/:id/early-return)
+  ADDON_DECISION_REQUIRED: 'Vui lòng chọn Giữ hoặc Huỷ cho từng dịch vụ thêm đã thanh toán. Danh sách có thể vừa thay đổi, hãy tải lại đơn.',
+  EARLY_RETURN_ALREADY_REQUESTED: 'Bạn đã yêu cầu lấy cây về sớm cho đơn này rồi.',
+  CARE_ALREADY_DUE: 'Gói chăm sóc đã tới hạn. Nhà vườn sẽ trả cây theo lịch bình thường.',
+  RETURN_ABSENCE_PENDING: 'Nhà vườn đã báo không gặp được bạn khi trả cây. Hãy chọn giờ giao lại thay vì lấy sớm.',
+  // Chọn giờ giao lại (POST /orders/:id/return/reschedule)
+  REDELIVERY_TOO_SOON: 'Giờ giao lại phải cách hiện tại ít nhất 3 giờ. Vui lòng chọn giờ muộn hơn.',
+  REDELIVERY_TOO_LATE: 'Giờ giao lại phải trong vòng 48 giờ kể từ lúc nhà vườn báo vắng. Vui lòng chọn giờ sớm hơn.',
+  RESCHEDULE_NOT_AVAILABLE: 'Đơn này hiện không cần chọn giờ giao lại.',
+  RESCHEDULE_ALREADY_USED: 'Bạn đã chọn giờ giao lại rồi (mỗi đơn chỉ chọn được 1 lần).',
+  RESCHEDULE_WINDOW_CLOSED: 'Đã quá hạn chọn giờ giao lại. Đơn đang chờ quản trị viên xử lý.',
+  // Add-on bị chặn vì đã lấy sớm / bị báo vắng
+  ADDON_BLOCKED_RETURNING: 'Cây đang chuẩn bị trả về nên không đồng ý thêm dịch vụ được nữa.',
   // Add-on vừa đổi trạng thái (vd vườn đã trả lại, đã hết hạn trả tiền) trong lúc bạn đang thao tác.
   ADDON_INVALID_STATE: 'Dịch vụ thêm này vừa thay đổi trạng thái. Vui lòng tải lại đơn hàng.',
   ADDON_NOT_FOUND: 'Không tìm thấy dịch vụ thêm này. Vui lòng tải lại đơn hàng.',
@@ -189,7 +204,20 @@ const ERROR_CODE_MAP: Record<string, string> = {
   DISPUTE_WINDOW_CLOSED: 'Đã quá thời hạn 48 giờ để mở khiếu nại tranh chấp.',
   PLANT_NOT_IN_CARE: 'Chậu cây được chọn không nằm trong danh sách chăm sóc của đơn hàng.',
   DISPUTE_ALREADY_OPENED: 'Đơn hàng này đã mở khiếu nại trước đó.',
+  DISPUTE_NOT_FOUND: 'Không tìm thấy tranh chấp của đơn này. Vui lòng tải lại đơn.',
+  DISPUTE_CLOSED: 'Tranh chấp đã kết thúc nên không nộp thêm ảnh được nữa.',
+  DISPUTE_NOT_NEGOTIATING: 'Tranh chấp đã hết thời gian thương lượng hoặc đã chuyển quản trị viên phân xử.',
+  OFFER_INVALID: 'Số tiền đề nghị không hợp lệ.',
+  OFFER_EMPTY: 'Tiền hoàn công và tiền bồi thường không thể cùng bằng 0.',
+  OFFER_EXCEEDS_CAP: 'Số tiền đề nghị vượt trần cho phép của tranh chấp này.',
+  OFFER_NOT_FOUND: 'Không tìm thấy đề nghị này. Vui lòng tải lại đơn.',
+  OFFER_OWN: 'Bạn không thể tự đồng ý đề nghị do chính mình gửi.',
+  OFFER_NOT_PENDING: 'Đề nghị này đã bị thay bằng đề nghị mới hơn hoặc đã hết hạn thương lượng.',
 };
+
+// Lỗi kiểm tra dữ liệu của BE (class-validator) trả câu tiếng Anh, vd "reason should not be empty".
+const VALIDATION_EN_PATTERN =
+  /\b(should not be empty|must be|must contain|must not|must match|should not exist|is not allowed|each value in)\b/i;
 
 export function toFriendlyUserMessage(raw: unknown): string {
   if (!raw) return 'Hệ thống đang bận, vui lòng thử lại sau.';
@@ -199,6 +227,12 @@ export function toFriendlyUserMessage(raw: unknown): string {
   if (text === 'GOOGLE_ACCOUNT_NOT_REGISTERED') return text;
 
   if (ERROR_CODE_MAP[text]) return ERROR_CODE_MAP[text];
+  if (/\b(photos|evidence) must contain at least\b/i.test(text)) {
+    return 'Cần ít nhất 1 ảnh. Vui lòng chụp hoặc tải ảnh lên rồi thử lại.';
+  }
+  if (VALIDATION_EN_PATTERN.test(text) && !/[À-ỹ]/.test(text)) {
+    return 'Thông tin gửi lên chưa hợp lệ. Vui lòng kiểm tra lại các ô đã nhập.';
+  }
 
   // Nếu là lỗi nghiệp vụ từ AI (ví dụ: chụp nhầm mặt sau CCCD, không phát hiện được khuôn mặt), bỏ tiền tố kỹ thuật và giữ nguyên thông báo tiếng Việt
   const ocrHttp400Match = text.match(/^AI Service OCR lỗi HTTP 400:\s*(.+)$/i);
@@ -264,6 +298,23 @@ export function toFriendlyUserMessage(raw: unknown): string {
   return text;
 }
 
+/**
+ * BE trả cùng mã ORDER_DEADLINE_PASSED cho nhiều bước — đoán bước theo API vừa gọi để nói rõ quá hạn gì,
+ * hệ thống sẽ làm gì, tiền ra sao (app khách).
+ */
+function deadlinePassedMessage(url = ''): string {
+  if (/\/agreement\/sign/.test(url)) {
+    return 'Đã quá hạn ký hợp đồng. Hệ thống sẽ tự huỷ đơn trong khoảng 1 phút. Bạn chưa thanh toán nên không mất tiền.';
+  }
+  if (/\/orders\/[^/]+\/payment\/qr/.test(url)) {
+    return 'Đã quá hạn thanh toán. Hệ thống sẽ tự huỷ đơn trong khoảng 1 phút. Đừng chuyển khoản vào đơn này. Nếu đã lỡ chuyển, hãy gửi phiếu báo chuyển tiền để admin hoàn lại.';
+  }
+  if (/\/handover\/(confirm|decline)/.test(url)) {
+    return 'Đã quá 2 giờ để trả lời biên bản nhận cây. Hệ thống sẽ tự huỷ đơn: vườn giữ phí lấy cây, phần còn lại hoàn cho bạn.';
+  }
+  return 'Đơn đã quá hạn ở bước này. Hệ thống sẽ tự cập nhật trong khoảng 1 phút. Kéo xuống để làm mới.';
+}
+
 apiClient.interceptors.response.use(
   (response) => response,
   async (error) => {
@@ -309,7 +360,12 @@ apiClient.interceptors.response.use(
     // Làm sạch thông báo lỗi trước khi trả về cho các màn hình hiển thị
     if (error?.response?.data && typeof error.response.data === 'object') {
       const rawMsg = error.response.data.message;
-      if (rawMsg && rawMsg !== 'GOOGLE_ACCOUNT_NOT_REGISTERED') {
+      if (rawMsg === 'ORDER_DEADLINE_PASSED') {
+        error.response.data.rawCode = rawMsg;
+        error.response.data.message = deadlinePassedMessage(originalRequest?.url);
+        // Màn đơn đang mở tự tải lại để hiện trạng thái quá hạn và ẩn nút.
+        emitOrderChanged(orderIdFromUrl(originalRequest?.url));
+      } else if (rawMsg && rawMsg !== 'GOOGLE_ACCOUNT_NOT_REGISTERED') {
         error.response.data.rawCode = rawMsg;
         error.response.data.message = toFriendlyUserMessage(rawMsg);
       }

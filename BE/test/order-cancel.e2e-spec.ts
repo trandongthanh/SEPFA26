@@ -1,5 +1,6 @@
 import request from 'supertest';
 import type { App } from 'supertest/types';
+import type { QueryRunner } from 'typeorm';
 import { OrderDeadlinesService } from '../src/orders/order-deadlines.service';
 import { createAuthTestApp, type AuthTestApp } from './auth-test-app';
 import {
@@ -185,6 +186,47 @@ describe('Huỷ đơn trước khi nhận cây + các hạn tự chạy (e2e)', 
         [provider.profileId],
       )
     )[0].cancelled_order_count as number;
+
+  // Tua một cột hạn của đơn về 1 phút trước (bộ quét chưa chạy).
+  const expire = (column: string, orderId: string) =>
+    sql(
+      `UPDATE service_orders SET ${column} = now() - interval '1 minute' WHERE id = $1`,
+      [orderId],
+    );
+
+  // Giữ khoá dòng đơn trong một transaction riêng để dựng đúng thời điểm chạy đua. FOR NO KEY UPDATE
+  // (không phải FOR UPDATE): webhook ghi payment_webhook_logs.matched_order_id có FK tới đơn, FOR UPDATE
+  // sẽ chặn nó ngay ở bước đó — trước cả kiểm nhanh — và ca test không còn chứng minh được gì.
+  const holdOrder = async (orderId: string) => {
+    const runner = ctx.dataSource.createQueryRunner();
+    await runner.connect();
+    await runner.startTransaction();
+    await runner.query(
+      'SELECT id FROM service_orders WHERE id = $1 FOR NO KEY UPDATE',
+      [orderId],
+    );
+    return runner;
+  };
+
+  // Chờ tới khi có một request đang đứng đợi đúng khoá mà `runner` giữ (pg_blocking_pids) — không dựa vào
+  // chữ trong câu SQL vì pg_stat_activity cắt câu dài. 3 giây không thấy → ca đỏ (không pass rỗng).
+  const waitUntilBlocked = async (runner: QueryRunner) => {
+    const [{ pid }] = (await runner.query(
+      'SELECT pg_backend_pid() AS pid',
+    )) as {
+      pid: number;
+    }[];
+    for (let i = 0; i < 120; i++) {
+      const [row] = await sql(
+        `SELECT count(*)::int AS n FROM pg_stat_activity
+          WHERE datname = current_database() AND $1 = ANY(pg_blocking_pids(pid))`,
+        [pid],
+      );
+      if (row.n > 0) return;
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    throw new Error('Không có request nào đang chờ khoá dòng đơn');
+  };
 
   // Sau mọi nhánh có tiền: hai sổ về đúng 0 (không còn đồng nào treo).
   const expectBooksEmpty = async (orderId: string) => {
@@ -731,8 +773,27 @@ describe('Huỷ đơn trước khi nhận cây + các hạn tự chạy (e2e)', 
         cancelled_by: 'PROVIDER',
         cancel_code: 'DEPOSIT_UNPAID',
       });
+      // Đơn huỷ thì hợp đồng cũng huỷ (trước đây còn SIGNED).
+      expect(await agreementStatus(c.id)).toBe('CANCELLED');
       await expectFullRefund(c);
       expect(await cancelCount(c.provider)).toBe(1);
+    });
+
+    it('bộ quét hết 2 giờ vườn chưa nộp tiền bảo đảm → DEPOSIT_UNPAID do SYSTEM, hợp đồng cũng CANCELLED', async () => {
+      const c = await to('HANDOVER_AWAITING_CONFIRM');
+      await post(`${c.id}/handover/confirm`, c.customer.auth).expect(200);
+      await sql(
+        `UPDATE security_deposits SET due_at = now() - interval '1 minute' WHERE service_order_id = $1`,
+        [c.id],
+      );
+      expect(await deadlines.expireUnpaidDeposits()).toBe(1);
+      expect(await orderRow(c.id)).toMatchObject({
+        status: 'CANCELLED',
+        cancelled_by: 'SYSTEM',
+        cancel_code: 'DEPOSIT_UNPAID',
+      });
+      expect(await agreementStatus(c.id)).toBe('CANCELLED');
+      await expectFullRefund(c);
     });
 
     it('nhánh cũ: khách không giao cây → mã CUSTOMER_DECLINED, tiền như cũ', async () => {
@@ -756,12 +817,6 @@ describe('Huỷ đơn trước khi nhận cây + các hạn tự chạy (e2e)', 
   });
 
   describe('bộ quét: ba hạn trước thanh toán', () => {
-    const expire = (column: string, orderId: string) =>
-      sql(
-        `UPDATE service_orders SET ${column} = now() - interval '1 minute' WHERE id = $1`,
-        [orderId],
-      );
-
     it('vườn không trả lời: chưa tới hạn thì bỏ qua; quá hạn → EXPIRED, không ghi ai huỷ, không tính lần huỷ', async () => {
       const c = await to('PENDING_PROVIDER');
       expect(await deadlines.expireUnansweredOrders()).toBe(0);
@@ -873,16 +928,43 @@ describe('Huỷ đơn trước khi nhận cây + các hạn tự chạy (e2e)', 
       },
     );
 
-    it('đơn cũ (thanh toán trước khi có luật hạn, không có hạn thanh toán) không bị tự huỷ', async () => {
+    // Trước 03/12 hai bộ quét dưới đây bỏ qua đơn thiếu payment_due_at (cột hạn thanh toán bị mượn làm dấu
+    // "đơn đời mới") → đơn kẹt mãi. Nay mọi đơn đều được xử.
+    it('đơn thiếu hạn thanh toán (payment_due_at rỗng) vẫn bị tự huỷ khi quá giờ hẹn 24 giờ', async () => {
       const c = await to('PAID');
       await sql(
         `UPDATE service_orders SET payment_due_at = NULL WHERE id = $1`,
         [c.id],
       );
       await setPickup(c.id, -10 * DAY_MS);
-      expect(await deadlines.cancelProviderNoShows()).toBe(0);
-      expect((await orderRow(c.id)).status).toBe('PAID');
-      expect(await balance(c.id, 'ORDER')).toBe('484000');
+      expect(await deadlines.cancelProviderNoShows()).toBe(1);
+      expect(await orderRow(c.id)).toMatchObject({
+        status: 'CANCELLED',
+        cancelled_by: 'SYSTEM',
+        cancel_code: 'PROVIDER_NO_SHOW',
+      });
+      await expectFullRefund(c);
+      expect(await cancelCount(c.provider)).toBe(1);
+    });
+
+    it('đơn thiếu hạn thanh toán: khách im lặng với biên bản quá 2 giờ vẫn bị huỷ CONFIRM_TIMEOUT', async () => {
+      const c = await to('HANDOVER_AWAITING_CONFIRM');
+      await sql(
+        `UPDATE service_orders SET payment_due_at = NULL WHERE id = $1`,
+        [c.id],
+      );
+      await sql(
+        `UPDATE handovers SET customer_confirm_due_at = now() - interval '1 minute'
+          WHERE service_order_id = $1 AND handover_type = 'IN'`,
+        [c.id],
+      );
+      expect(await deadlines.cancelUnconfirmedHandovers()).toBe(1);
+      expect(await orderRow(c.id)).toMatchObject({
+        status: 'CANCELLED',
+        cancelled_by: 'SYSTEM',
+        cancel_code: 'CONFIRM_TIMEOUT',
+      });
+      await expectPickupFeeKept(c);
     });
 
     it('vườn chốt biên bản: khách có đúng 2 giờ; quá hạn → huỷ như khách không giao cây (SYSTEM, CONFIRM_TIMEOUT)', async () => {
@@ -951,6 +1033,10 @@ describe('Huỷ đơn trước khi nhận cây + các hạn tự chạy (e2e)', 
         cancelledUnpaid: 1,
         cancelledNoShows: 1,
         cancelledUnconfirmed: 0,
+        remindedReturns: 0,
+        lateReturns: 0,
+        abandonReviews: 0,
+        missedReports: 0,
       });
       expect(await deadlines.sweep()).toMatchObject({
         expiredOrders: 0,
@@ -995,6 +1081,470 @@ describe('Huỷ đơn trước khi nhận cây + các hạn tự chạy (e2e)', 
       expect((await orderRow(c.id)).cancel_code).toBe('PROVIDER_NO_SHOW');
       await expectFullRefund(c);
       expect(await cancelCount(c.provider)).toBe(1);
+    });
+  });
+
+  describe('chạy đua: ký hợp đồng và tiền về (khoá đơn trước, kiểm hạn sau khoá)', () => {
+    const signatureCount = async (orderId: string) =>
+      (
+        await sql(
+          `SELECT COUNT(*)::int AS n FROM agreement_signatures s
+             JOIN service_agreements a ON a.id = s.agreement_id
+            WHERE a.service_order_id = $1`,
+          [orderId],
+        )
+      )[0].n as number;
+
+    it('chữ ký thứ hai đứng chờ khoá ĐƠN, chưa cầm khoá hợp đồng; đơn bị huỷ trong lúc chờ → 409, không chữ ký mồ côi', async () => {
+      const c = await to('AGREEMENT_PENDING');
+      await post(`${c.id}/agreement/sign`, c.customer.auth).expect(200);
+      const runner = await holdOrder(c.id);
+      try {
+        const signing = post(`${c.id}/agreement/sign`, c.provider.auth).then(
+          (res) => res,
+        );
+        await waitUntilBlocked(runner);
+        // Code cũ khoá hợp đồng trước rồi mới tới đơn → NOWAIT ở đây ném 55P03 (thứ tự khoá ngược với huỷ đơn).
+        await runner.query(
+          `SELECT id FROM service_agreements WHERE service_order_id = $1 FOR UPDATE NOWAIT`,
+          [c.id],
+        );
+        await runner.query(
+          `UPDATE service_orders SET status = 'CANCELLED' WHERE id = $1`,
+          [c.id],
+        );
+        await runner.commitTransaction();
+        const res = await signing;
+        expect(res.status).toBe(409);
+        expect(res.body.message).toBe('INVALID_STATE_TRANSITION');
+      } finally {
+        if (runner.isTransactionActive) await runner.rollbackTransaction();
+        await runner.release();
+      }
+      expect(await signatureCount(c.id)).toBe(1);
+      expect(await components(c.id)).toEqual([]);
+    });
+
+    it('chữ ký thứ nhất cũng xếp hàng trên khoá đơn → đơn bị huỷ trong lúc chờ thì 409, không có chữ ký nào', async () => {
+      const c = await to('AGREEMENT_PENDING');
+      const runner = await holdOrder(c.id);
+      try {
+        const signing = post(`${c.id}/agreement/sign`, c.customer.auth).then(
+          (res) => res,
+        );
+        await waitUntilBlocked(runner);
+        await runner.query(
+          `UPDATE service_orders SET status = 'CANCELLED' WHERE id = $1`,
+          [c.id],
+        );
+        await runner.commitTransaction();
+        expect((await signing).status).toBe(409);
+      } finally {
+        if (runner.isTransactionActive) await runner.rollbackTransaction();
+        await runner.release();
+      }
+      expect(await signatureCount(c.id)).toBe(0);
+    });
+
+    it('hạn ký trôi qua trong lúc chờ khoá → 409 ORDER_DEADLINE_PASSED, không sinh khoản phải trả', async () => {
+      const c = await to('AGREEMENT_PENDING');
+      await post(`${c.id}/agreement/sign`, c.customer.auth).expect(200);
+      const runner = await holdOrder(c.id);
+      try {
+        const signing = post(`${c.id}/agreement/sign`, c.provider.auth).then(
+          (res) => res,
+        );
+        await waitUntilBlocked(runner);
+        await runner.query(
+          `UPDATE service_orders SET agreement_due_at = now() - interval '1 second' WHERE id = $1`,
+          [c.id],
+        );
+        await runner.commitTransaction();
+        const res = await signing;
+        expect(res.status).toBe(409);
+        expect(res.body.message).toBe('ORDER_DEADLINE_PASSED');
+      } finally {
+        if (runner.isTransactionActive) await runner.rollbackTransaction();
+        await runner.release();
+      }
+      const row = await orderRow(c.id);
+      expect(row.status).toBe('AGREEMENT_PENDING');
+      expect(row.payment_due_at).toBeNull();
+      expect(await components(c.id)).toEqual([]);
+      expect(await signatureCount(c.id)).toBe(1);
+    });
+
+    it('tiền về lọt kiểm nhanh nhưng hạn thanh toán trôi qua trong lúc chờ khoá → không ghi nhận, tiền nằm chờ admin', async () => {
+      const c = await to('AWAITING_PAYMENT');
+      const runner = await holdOrder(c.id);
+      try {
+        const paying = seed
+          .webhook(c.order.orderCode, c.order.amountDue)
+          .then((res) => res);
+        await waitUntilBlocked(runner);
+        await runner.query(
+          `UPDATE service_orders SET payment_due_at = now() - interval '1 second' WHERE id = $1`,
+          [c.id],
+        );
+        await runner.commitTransaction();
+        const res = await paying;
+        expect(res.status).toBe(200);
+        expect(res.body.ignored).toBe('PAYMENT_DEADLINE_PASSED');
+      } finally {
+        if (runner.isTransactionActive) await runner.rollbackTransaction();
+        await runner.release();
+      }
+      const row = (
+        await sql(`SELECT status, paid_at FROM service_orders WHERE id = $1`, [
+          c.id,
+        ])
+      )[0];
+      expect(row).toEqual({ status: 'AWAITING_PAYMENT', paid_at: null });
+      expect(await ledgerCount(c.id)).toBe(0);
+      expect((await components(c.id)).map((r) => r.status)).toEqual([
+        'PENDING',
+        'PENDING',
+      ]);
+      expect(
+        await sql(
+          `SELECT status, unmatched_reason FROM transactions WHERE service_order_id = $1`,
+          [c.id],
+        ),
+      ).toEqual([
+        { status: 'PENDING', unmatched_reason: 'PAYMENT_DEADLINE_PASSED' },
+      ]);
+    });
+  });
+
+  describe('bấm huỷ đơn đã quá hạn chờ (bộ quét chưa chạy) → đóng như bộ quét', () => {
+    const cancel = (c: Ctx, auth: Auth) =>
+      post(`${c.id}/cancel`, auth, { reason: 'Không muốn chờ nữa' });
+
+    it('khách huỷ đơn quá hạn vườn trả lời → EXPIRED, không ghi ai huỷ; bộ quét sau đó không còn gì làm', async () => {
+      const c = await to('PENDING_PROVIDER');
+      await expire('provider_respond_due_at', c.id);
+      const res = await cancel(c, c.customer.auth).expect(200);
+      expect(res.body).toEqual({
+        status: 'EXPIRED',
+        cancelCode: null,
+        refundAmount: '0',
+        declaredDepositReturned: '0',
+      });
+      expect(await orderRow(c.id)).toMatchObject({
+        status: 'EXPIRED',
+        cancelled_by: null,
+        cancel_code: null,
+        cancelled_at: null,
+      });
+      expect(await deadlines.expireUnansweredOrders()).toBe(0);
+      expect(await cancelCount(c.provider)).toBe(0);
+    });
+
+    it('vườn bấm huỷ đơn chờ mình trả lời (kể cả đã quá hạn) → vẫn 409 như cũ, đơn không đổi', async () => {
+      const c = await to('PENDING_PROVIDER');
+      await expire('provider_respond_due_at', c.id);
+      const res = await cancel(c, c.provider.auth).expect(409);
+      expect(res.body.message).toBe('INVALID_STATE_TRANSITION');
+      expect((await orderRow(c.id)).status).toBe('PENDING_PROVIDER');
+    });
+
+    it('vườn huỷ đơn quá hạn ký → SIGN_TIMEOUT do SYSTEM, hợp đồng huỷ, vườn KHÔNG bị +1', async () => {
+      const c = await to('AGREEMENT_PENDING');
+      await expire('agreement_due_at', c.id);
+      const res = await cancel(c, c.provider.auth).expect(200);
+      expect(res.body).toEqual({
+        status: 'CANCELLED',
+        cancelCode: 'SIGN_TIMEOUT',
+      });
+      const row = await orderRow(c.id);
+      expect(row).toMatchObject({
+        status: 'CANCELLED',
+        cancelled_by: 'SYSTEM',
+        cancel_code: 'SIGN_TIMEOUT',
+      });
+      expect(row.cancel_reason).toContain('Quá hạn ký');
+      expect(await agreementStatus(c.id)).toBe('CANCELLED');
+      expect(await cancelCount(c.provider)).toBe(0);
+      expect(await deadlines.cancelUnsignedOrders()).toBe(0);
+      // Hai bên nhận đúng thông báo "hệ thống tự huỷ" như bộ quét, không kèm thông báo "vườn đã huỷ".
+      const notices = await sql(
+        `SELECT title, metadata FROM notifications
+          WHERE ref_id = $1 AND type = 'ORDER_CANCELLED' ORDER BY created_at`,
+        [c.id],
+      );
+      expect(notices).toHaveLength(2);
+      for (const notice of notices) {
+        expect(notice.title).toContain('đã tự động huỷ');
+        expect(notice.metadata).toMatchObject({
+          cancelCode: 'SIGN_TIMEOUT',
+          cancelledBy: 'SYSTEM',
+        });
+      }
+    });
+
+    it('khách huỷ đơn quá hạn ký → cũng SIGN_TIMEOUT do SYSTEM (trước đây ra CUSTOMER_WITHDREW), không tiền', async () => {
+      const c = await to('AGREEMENT_PENDING');
+      await expire('agreement_due_at', c.id);
+      expect((await cancel(c, c.customer.auth).expect(200)).body).toEqual({
+        status: 'CANCELLED',
+        cancelCode: 'SIGN_TIMEOUT',
+        refundAmount: '0',
+        declaredDepositReturned: '0',
+      });
+      expect(await orderRow(c.id)).toMatchObject({
+        cancelled_by: 'SYSTEM',
+        cancel_code: 'SIGN_TIMEOUT',
+      });
+      expect(await agreementStatus(c.id)).toBe('CANCELLED');
+      expect(await cancelCount(c.provider)).toBe(0);
+    });
+
+    it('quá hạn thanh toán: vườn bấm hay khách bấm đều ra PAYMENT_TIMEOUT, không tiền, vườn không +1', async () => {
+      const byProvider = await to('AWAITING_PAYMENT');
+      await expire('payment_due_at', byProvider.id);
+      expect(
+        (await cancel(byProvider, byProvider.provider.auth).expect(200)).body,
+      ).toEqual({ status: 'CANCELLED', cancelCode: 'PAYMENT_TIMEOUT' });
+
+      const byCustomer = await to('AWAITING_PAYMENT');
+      await expire('payment_due_at', byCustomer.id);
+      // Trước đây khách bấm ra CUSTOMER_WITHDREW (rút đơn) dù đơn đã hết hạn.
+      expect(
+        (await cancel(byCustomer, byCustomer.customer.auth).expect(200)).body,
+      ).toEqual({
+        status: 'CANCELLED',
+        cancelCode: 'PAYMENT_TIMEOUT',
+        refundAmount: '0',
+        declaredDepositReturned: '0',
+      });
+
+      for (const c of [byProvider, byCustomer]) {
+        expect(await orderRow(c.id)).toMatchObject({
+          status: 'CANCELLED',
+          cancelled_by: 'SYSTEM',
+          cancel_code: 'PAYMENT_TIMEOUT',
+        });
+        expect((await components(c.id)).map((r) => r.status)).toEqual([
+          'CANCELLED',
+          'CANCELLED',
+        ]);
+        expect(await ledgerCount(c.id)).toBe(0);
+        expect(await cancelCount(c.provider)).toBe(0);
+      }
+    });
+
+    it('còn hạn → như cũ: vườn huỷ đơn chờ thanh toán là PROVIDER_CANCELLED, vườn +1', async () => {
+      const c = await to('AWAITING_PAYMENT');
+      expect((await cancel(c, c.provider.auth).expect(200)).body).toEqual({
+        status: 'CANCELLED',
+        cancelCode: 'PROVIDER_CANCELLED',
+      });
+      expect(await cancelCount(c.provider)).toBe(1);
+    });
+  });
+
+  describe('quá giờ hẹn 24 giờ: vườn không thao tác nhận cây được nữa (đơn thuộc về bộ quét)', () => {
+    const assess = (c: Ctx, plantId: string) =>
+      post(`${c.id}/handover/plants/${plantId}/assess`, c.provider.auth, {
+        checklist: { leaf: 'xanh' },
+        decision: 'ACCEPT',
+        isHighRisk: false,
+        photos: [{ photoUrl: 'https://example.com/in.jpg' }],
+      });
+    const assessmentCount = async (c: Ctx) =>
+      (
+        await sql(
+          `SELECT COUNT(*)::int AS n FROM plant_assessments pa
+             JOIN plants p ON p.id = pa.plant_id WHERE p.service_order_id = $1`,
+          [c.id],
+        )
+      )[0].n as number;
+
+    it('đơn đã thanh toán quá 24 giờ: mở phiên → 409 ORDER_DEADLINE_PASSED; còn 23 giờ thì mở được', async () => {
+      const late = await to('PAID');
+      await setPickup(late.id, -25 * HOUR_MS);
+      const res = await post(
+        `${late.id}/handover/start`,
+        late.provider.auth,
+      ).expect(409);
+      expect(res.body.message).toBe('ORDER_DEADLINE_PASSED');
+      expect((await orderRow(late.id)).status).toBe('PAID');
+      expect(await handoverRow(late.id)).toBeUndefined();
+
+      const inTime = await to('PAID');
+      await setPickup(inTime.id, -23 * HOUR_MS);
+      await post(`${inTime.id}/handover/start`, inTime.provider.auth).expect(
+        201,
+      );
+    });
+
+    it('đang mở phiên mà quá 24 giờ: khám cây và chốt biên bản đều 409; bộ quét huỷ PROVIDER_NO_SHOW, hoàn 100%', async () => {
+      const c = await to('HANDOVER_IN_PROGRESS');
+      for (const plantId of c.order.plantIds) {
+        await assess(c, plantId).expect(201);
+      }
+      const before = await assessmentCount(c);
+      await setPickup(c.id, -25 * HOUR_MS);
+
+      const lateAssess = await assess(c, c.order.plantIds[0]).expect(409);
+      expect(lateAssess.body.message).toBe('ORDER_DEADLINE_PASSED');
+      expect(await assessmentCount(c)).toBe(before);
+      const lateComplete = await post(
+        `${c.id}/handover/complete`,
+        c.provider.auth,
+      ).expect(409);
+      expect(lateComplete.body.message).toBe('ORDER_DEADLINE_PASSED');
+      expect((await orderRow(c.id)).status).toBe('HANDOVER_IN_PROGRESS');
+
+      expect(await deadlines.cancelProviderNoShows()).toBe(1);
+      expect(await orderRow(c.id)).toMatchObject({
+        status: 'CANCELLED',
+        cancel_code: 'PROVIDER_NO_SHOW',
+      });
+      await expectFullRefund(c);
+      expect(await cancelCount(c.provider)).toBe(1);
+    });
+
+    it('quá 24 giờ: báo "khách vắng" để giữ phí lấy cây → 409, đơn và sổ không đổi', async () => {
+      const c = await to('HANDOVER_IN_PROGRESS');
+      await setPickup(c.id, -25 * HOUR_MS);
+      const res = await post(`${c.id}/handover/cancel`, c.provider.auth, {
+        reason: 'Khách vắng',
+        reasonCode: 'CUSTOMER_ABSENT',
+        photos: [{ photoUrl: 'https://example.com/cong.jpg' }],
+      }).expect(409);
+      expect(res.body.message).toBe('ORDER_DEADLINE_PASSED');
+      expect((await orderRow(c.id)).status).toBe('HANDOVER_IN_PROGRESS');
+      expect(await balance(c.id, 'ORDER')).toBe('484000');
+    });
+  });
+
+  describe('cờ isOverdue: đơn đã qua hạn mà bộ quét chưa kịp xử (chỉ đọc, GET không ghi DB)', () => {
+    // Cờ ở danh sách của một vai (mỗi Ctx có khách + vườn riêng nên danh sách chỉ có đơn này).
+    const listed = async (orderId: string, auth: Auth) => {
+      const res = await request(http)
+        .get(`${API}/orders?limit=50`)
+        .set(auth)
+        .expect(200);
+      const row = (res.body.data as Record<string, any>[]).find(
+        (order) => order.id === orderId,
+      );
+      expect(row).toBeDefined();
+      return row!.isOverdue as boolean;
+    };
+    // Cờ ở cả chi tiết + danh sách, cả hai vai — phải cùng một giá trị.
+    const overdueEverywhere = async (c: Ctx) => {
+      const flags = [
+        (await detail(c.id, c.customer.auth)).isOverdue,
+        (await detail(c.id, c.provider.auth)).isOverdue,
+        await listed(c.id, c.customer.auth),
+        await listed(c.id, c.provider.auth),
+      ];
+      expect(new Set(flags).size).toBe(1);
+      return flags[0] as boolean;
+    };
+
+    it('quá hạn thanh toán chưa quét → true ở cả hai vai, DB không đổi; bộ quét xong → false', async () => {
+      const c = await to('AWAITING_PAYMENT');
+      expect(await overdueEverywhere(c)).toBe(false);
+      await expire('payment_due_at', c.id);
+      expect(await overdueEverywhere(c)).toBe(true);
+      expect(await orderRow(c.id)).toMatchObject({
+        status: 'AWAITING_PAYMENT',
+        cancel_code: null,
+      });
+      expect(await deadlines.cancelUnpaidOrders()).toBe(1);
+      expect(await overdueEverywhere(c)).toBe(false);
+    });
+
+    it('đã thanh toán: giờ hẹn qua 23 giờ → false, qua 25 giờ → true', async () => {
+      const c = await to('PAID');
+      await setPickup(c.id, -23 * HOUR_MS);
+      expect(await overdueEverywhere(c)).toBe(false);
+      await setPickup(c.id, -25 * HOUR_MS);
+      expect(await overdueEverywhere(c)).toBe(true);
+    });
+
+    it('biên bản nhận cây: khách im lặng quá 2 giờ → true', async () => {
+      const c = await to('HANDOVER_AWAITING_CONFIRM');
+      expect(await overdueEverywhere(c)).toBe(false);
+      await sql(
+        `UPDATE handovers SET customer_confirm_due_at = now() - interval '1 minute'
+          WHERE service_order_id = $1 AND handover_type = 'IN'`,
+        [c.id],
+      );
+      expect(await overdueEverywhere(c)).toBe(true);
+    });
+
+    it('khách đã đồng ý biên bản: hạn biên bản cũ trôi → false; vườn quá hạn nộp tiền bảo đảm → true; khách vẫn không thấy securityDeposit', async () => {
+      const c = await to('HANDOVER_AWAITING_CONFIRM');
+      await post(`${c.id}/handover/confirm`, c.customer.auth).expect(200);
+      await sql(
+        `UPDATE handovers SET customer_confirm_due_at = now() - interval '1 hour'
+          WHERE service_order_id = $1 AND handover_type = 'IN'`,
+        [c.id],
+      );
+      expect(await overdueEverywhere(c)).toBe(false);
+      await sql(
+        `UPDATE security_deposits SET due_at = now() - interval '1 minute' WHERE service_order_id = $1`,
+        [c.id],
+      );
+      expect(await overdueEverywhere(c)).toBe(true);
+      expect(await detail(c.id, c.customer.auth)).not.toHaveProperty(
+        'securityDeposit',
+      );
+      expect((await detail(c.id, c.provider.auth)).securityDeposit.status).toBe(
+        'PENDING',
+      );
+    });
+
+    it('chờ khách xác nhận nhận lại cây (phiên trả dựng bằng SQL): quá hạn → true', async () => {
+      const c = await to('PAID');
+      await sql(
+        `UPDATE service_orders SET status = 'RETURN_AWAITING_CONFIRM' WHERE id = $1`,
+        [c.id],
+      );
+      const [out] = await sql(
+        `INSERT INTO handovers (service_order_id, handover_type, status, customer_confirm_due_at)
+         VALUES ($1, 'OUT', 'AWAITING_CUSTOMER', now() + interval '1 hour') RETURNING id`,
+        [c.id],
+      );
+      expect(await overdueEverywhere(c)).toBe(false);
+      await sql(
+        `UPDATE handovers SET customer_confirm_due_at = now() - interval '1 minute' WHERE id = $1`,
+        [out.id],
+      );
+      expect(await overdueEverywhere(c)).toBe(true);
+    });
+
+    it('tranh chấp (dựng bằng SQL): đang thương lượng quá hạn → true; đã chuyển admin → false', async () => {
+      const c = await to('PAID');
+      await sql(`UPDATE service_orders SET status = 'DISPUTED' WHERE id = $1`, [
+        c.id,
+      ]);
+      const [dispute] = await sql(
+        `INSERT INTO disputes (service_order_id, opened_by_account_id, reason, description, negotiation_due_at)
+         SELECT o.id, cp.account_id, 'PLANT_DAMAGED', 'Cây héo', now() - interval '1 minute'
+           FROM service_orders o JOIN customer_profiles cp ON cp.id = o.customer_id
+          WHERE o.id = $1 RETURNING id`,
+        [c.id],
+      );
+      expect(await overdueEverywhere(c)).toBe(true);
+      await sql(
+        `UPDATE disputes SET status = 'ADMIN_REVIEW', escalated_at = now(),
+                admin_due_at = now() - interval '1 minute' WHERE id = $1`,
+        [dispute.id],
+      );
+      expect(await overdueEverywhere(c)).toBe(false);
+    });
+
+    it('đơn đã kết thúc (huỷ) → false dù giờ hẹn đã qua lâu', async () => {
+      const c = await to('PAID');
+      await post(`${c.id}/cancel`, c.customer.auth, { reason: 'Đổi ý' }).expect(
+        200,
+      );
+      await setPickup(c.id, -10 * DAY_MS);
+      expect(await overdueEverywhere(c)).toBe(false);
     });
   });
 });

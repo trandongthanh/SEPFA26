@@ -9,6 +9,12 @@ import {
 } from 'typeorm';
 import { BaseEntity } from '../../common/entities/base.entity';
 import { ProviderProfile } from './provider-profile.entity';
+import type {
+  CareEnvironment,
+  CareTask,
+  CommittedMetric,
+  SuitableSpecies,
+} from '../care-plan';
 
 @Entity({ name: 'service_packages' })
 // Chặn giá trị vô lý ngay ở DB (số ngày/cây/giá không được âm hoặc <= 0).
@@ -57,9 +63,45 @@ export class ServicePackage extends BaseEntity {
   @Column({ type: 'boolean', name: 'is_active', default: true })
   isActive!: boolean;
 
-  @Column({ type: 'varchar', length: 20, name: 'approval_status', default: 'PENDING' })
+  @Column({
+    type: 'varchar',
+    length: 20,
+    name: 'approval_status',
+    default: 'PENDING',
+  })
   approvalStatus!: 'PENDING' | 'APPROVED' | 'REJECTED';
 
   @Column({ type: 'text', name: 'rejection_reason', nullable: true })
   rejectionReason!: string | null;
+
+  // ── Gói chi tiết (mentor 07/12). Gói cũ = null hết = "vườn chưa khai lộ trình", vẫn bán được;
+  // gói tạo mới / vườn sửa thì DTO bắt khai (xem care-plan.ts). jsonb vì luôn đọc/ghi nguyên khối, ≤15 dòng.
+
+  // Lộ trình lặp: [{ category, everyDays (null = 1 lần), startDay, detail }].
+  @Column({ type: 'jsonb', name: 'care_schedule', nullable: true })
+  careSchedule!: CareTask[] | null;
+
+  // Gói gồm những gì (≥1 dòng khi khai).
+  @Column({ type: 'jsonb', nullable: true })
+  inclusions!: string[] | null;
+
+  // Không gồm (tuỳ chọn).
+  @Column({ type: 'jsonb', nullable: true })
+  exclusions!: string[] | null;
+
+  // Điều kiện vườn nhận cây (≥1 dòng khi khai) — vườn nêu khi từ chối cây lúc nhận.
+  @Column({ type: 'jsonb', name: 'acceptance_conditions', nullable: true })
+  acceptanceConditions!: string[] | null;
+
+  // Khoảng môi trường cam kết (°C, %, lux) — so với số đo trong báo cáo kỳ.
+  @Column({ type: 'jsonb', name: 'care_environment', nullable: true })
+  careEnvironment!: CareEnvironment | null;
+
+  // 0–7 số đo sinh trưởng gói cam kết đo trong mỗi báo cáo kỳ.
+  @Column({ type: 'jsonb', name: 'committed_metrics', nullable: true })
+  committedMetrics!: CommittedMetric[] | null;
+
+  // Loại lan phù hợp — chỉ tham khảo, KHÔNG chặn khách đặt. code null = vườn tự nhập.
+  @Column({ type: 'jsonb', name: 'suitable_species', nullable: true })
+  suitableSpecies!: SuitableSpecies[] | null;
 }

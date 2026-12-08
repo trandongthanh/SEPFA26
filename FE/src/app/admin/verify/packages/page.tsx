@@ -1,16 +1,16 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { useRouter } from 'next/navigation';
+import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
 import {
   CheckCircleOutlined,
   ClockCircleOutlined,
   CloseCircleOutlined,
   PauseCircleOutlined,
   ReloadOutlined,
-  SearchOutlined,
 } from '@ant-design/icons';
 import { Alert, App, Button, Drawer, Input, Segmented, Spin, Table, Tag } from 'antd';
+import CarePlanAppendix from '@/app/provider/components/CarePlanAppendix';
 import type { ColumnsType } from 'antd/es/table';
 import dayjs from 'dayjs';
 import { useAuthStore } from '@/lib/auth.store';
@@ -18,6 +18,8 @@ import { AdminPackageWithProvider, adminApi } from '@/lib/admin.api';
 import { getApiErrorCode } from '@/lib/api';
 import AdminSidebar from '../../components/AdminSidebar';
 import AdminHeader from '../../components/AdminHeader';
+import AdminSearchBar from '../../components/AdminSearchBar';
+import { matchesQuery } from '@/lib/admin-list';
 
 // Trạng thái hiển thị = approvalStatus + isActive.
 // APPROVED + isActive=false là "Tạm ngưng" (không phải từ chối).
@@ -48,7 +50,22 @@ const declaredRange = (p: AdminPackageWithProvider) =>
 
 type Action = 'approve' | 'reject' | 'pause' | 'resume';
 
+// useSearchParams cần Suspense (giống các trang khác trong dự án).
 export default function AdminPackagesPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="flex h-screen items-center justify-center bg-[#F6F4FC]">
+          <Spin size="large" />
+        </div>
+      }
+    >
+      <AdminPackages />
+    </Suspense>
+  );
+}
+
+function AdminPackages() {
   const router = useRouter();
   const { message } = App.useApp();
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
@@ -92,6 +109,24 @@ export default function AdminPackagesPage() {
     if (isAdmin) fetchPackages();
   }, [isAdmin, fetchPackages]);
 
+  // Mở thẳng một gói: /admin/verify/packages?id=<mã gói> (từ trang hồ sơ nhà vườn hoặc từ thông báo).
+  // Mở mỗi mã một lần sau khi tải xong (kể cả khi đang ở sẵn trang này mà bấm thông báo của gói khác);
+  // chuyển tab lọc sang đúng trạng thái của gói để dòng đó có trong bảng.
+  const urlId = useSearchParams().get('id');
+  const openedId = useRef<string | null>(null);
+  useEffect(() => {
+    if (!urlId || openedId.current === urlId || loading || packages.length === 0) return;
+    const id = urlId;
+    openedId.current = id;
+    const pkg = packages.find((p) => p.id === id);
+    if (pkg) {
+      setFilter(stateOf(pkg));
+      setSelected(pkg);
+    } else {
+      message.warning('Không tìm thấy gói này (có thể đã bị xoá).');
+    }
+  }, [urlId, loading, packages, message]);
+
   const counts = useMemo(() => {
     const c: Record<PackageState, number> = { PENDING: 0, LIVE: 0, PAUSED: 0, REJECTED: 0 };
     packages.forEach((p) => {
@@ -101,11 +136,10 @@ export default function AdminPackagesPage() {
   }, [packages]);
 
   const rows = useMemo(() => {
-    const kw = keyword.trim().toLowerCase();
     return packages.filter(
       (p) =>
         (filter === 'ALL' || stateOf(p) === filter) &&
-        (!kw || `${p.name} ${p.provider?.displayName ?? ''}`.toLowerCase().includes(kw))
+        matchesQuery(keyword, [p.name, p.provider?.displayName])
     );
   }, [packages, filter, keyword]);
 
@@ -119,6 +153,13 @@ export default function AdminPackagesPage() {
     if (busyId) return;
     setSelected(null);
     setRejecting(false);
+    // Đóng gói mở từ đường dẫn thì bỏ ?id= để tải lại trang không tự mở lại.
+    const url = new URL(window.location.href);
+    if (url.searchParams.has('id')) {
+      url.searchParams.delete('id');
+      window.history.replaceState(window.history.state, '', url.toString());
+    }
+    openedId.current = null;
   };
 
   const runAction = async (pkg: AdminPackageWithProvider, action: Action) => {
@@ -286,9 +327,9 @@ export default function AdminPackagesPage() {
   const selBusy = sel ? busyId === sel.id : false;
 
   return (
-    <div className="min-h-screen bg-[#F8F9FA] flex">
+    <div className="h-screen overflow-hidden bg-[#F8F9FA] flex">
       <AdminSidebar />
-      <div className="flex-1 flex flex-col min-w-0">
+      <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
         <AdminHeader />
 
         <main className="flex-1 p-6 space-y-6 overflow-y-auto">
@@ -316,28 +357,23 @@ export default function AdminPackagesPage() {
           </div>
 
           <div className="bg-white rounded-2xl border border-[#ECE7FA] p-5 shadow-xs flex flex-col gap-4">
-            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-              <div className="max-w-full overflow-x-auto">
-                <Segmented
-                  value={filter}
-                  onChange={(v) => setFilter(v as Filter)}
-                  options={[
-                    { label: `Chờ duyệt (${counts.PENDING})`, value: 'PENDING' },
-                    { label: `Đang bán (${counts.LIVE})`, value: 'LIVE' },
-                    { label: `Tạm ngưng (${counts.PAUSED})`, value: 'PAUSED' },
-                    { label: `Từ chối (${counts.REJECTED})`, value: 'REJECTED' },
-                    { label: `Tất cả (${packages.length})`, value: 'ALL' },
-                  ]}
-                  className="!bg-[#F6F4FC] font-semibold text-xs"
-                />
-              </div>
-              <Input
-                allowClear
-                prefix={<SearchOutlined className="text-[#8B86A4]" />}
-                placeholder="Tìm theo tên gói hoặc nhà vườn"
-                value={keyword}
-                onChange={(e) => setKeyword(e.target.value)}
-                className="!rounded-xl lg:!w-72"
+            <AdminSearchBar
+              query={keyword}
+              onQueryChange={setKeyword}
+              placeholder="Tìm theo tên gói hoặc tên nhà vườn"
+            />
+            <div className="max-w-full overflow-x-auto">
+              <Segmented
+                value={filter}
+                onChange={(v) => setFilter(v as Filter)}
+                options={[
+                  { label: `Chờ duyệt (${counts.PENDING})`, value: 'PENDING' },
+                  { label: `Đang bán (${counts.LIVE})`, value: 'LIVE' },
+                  { label: `Tạm ngưng (${counts.PAUSED})`, value: 'PAUSED' },
+                  { label: `Từ chối (${counts.REJECTED})`, value: 'REJECTED' },
+                  { label: `Tất cả (${packages.length})`, value: 'ALL' },
+                ]}
+                className="!bg-[#F6F4FC] font-semibold text-xs"
               />
             </div>
 
@@ -445,7 +481,8 @@ export default function AdminPackagesPage() {
               <dd className="m-0 font-medium">{sel.durationDays} ngày</dd>
               <dt className="text-[#6E6A8A]">Báo cáo</dt>
               <dd className="m-0 font-medium">
-                Mỗi {sel.reportFrequencyDays} ngày (≈ {Math.ceil(sel.durationDays / sel.reportFrequencyDays)} kỳ)
+                {/* Số kỳ đúng như BE: reportDays = ceil(số ngày / tần suất), kỳ cuối rơi vào ngày cuối gói */}
+                Mỗi {sel.reportFrequencyDays} ngày ({Math.ceil(sel.durationDays / sel.reportFrequencyDays)} kỳ)
               </dd>
               <dt className="text-[#6E6A8A]">Số cây tối đa</dt>
               <dd className="m-0 font-medium">{sel.maxPlants} cây</dd>
@@ -456,6 +493,23 @@ export default function AdminPackagesPage() {
               <dt className="text-[#6E6A8A]">Ngày tạo</dt>
               <dd className="m-0 font-medium">{dayjs(sel.createdAt).format('DD/MM/YYYY HH:mm')}</dd>
             </dl>
+            {/* Gói chi tiết (PR #108): admin duyệt cả lộ trình và cam kết; gói cũ chưa khai thì báo rõ */}
+            {sel.careSchedule?.length && sel.careEnvironment ? (
+              <CarePlanAppendix
+                title="LỘ TRÌNH & CAM KẾT CỦA GÓI"
+                plan={{
+                  careSchedule: sel.careSchedule,
+                  inclusions: sel.inclusions ?? [],
+                  exclusions: sel.exclusions ?? null,
+                  acceptanceConditions: sel.acceptanceConditions ?? [],
+                  careEnvironment: sel.careEnvironment,
+                  committedMetrics: sel.committedMetrics ?? [],
+                  suitableSpecies: sel.suitableSpecies ?? null,
+                }}
+              />
+            ) : (
+              <Alert type="info" showIcon message="Gói cũ chưa khai lộ trình chăm sóc." />
+            )}
             {sel.provider && (
               <Button
                 type="link"

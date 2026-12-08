@@ -1,3 +1,4 @@
+import type { CareEnvironment, CareTask, CommittedMetric, PackageCarePlan, SuitableSpecies } from './care-plan';
 import { api } from './api';
 
 export interface ProviderProfileResponse {
@@ -71,6 +72,14 @@ export interface CancelHandoverPayload {
   photos?: { photoUrl: string; gpsLat?: number; gpsLng?: number }[]; // tối đa 5
 }
 
+// Body POST /orders/:id/return/cancel — BE CancelReturnDto.
+export type ReturnCancelReasonCode = 'CUSTOMER_ABSENT' | 'OTHER';
+export interface CancelReturnPayload {
+  reason: string; // bắt buộc, tối đa 500 ký tự
+  reasonCode?: ReturnCancelReasonCode;
+  photos?: { photoUrl: string; gpsLat?: number; gpsLng?: number }[]; // tối đa 5
+}
+
 export type OrderStatus =
   | 'DRAFT'
   | 'PENDING_PROVIDER'
@@ -94,6 +103,10 @@ export interface CareReportSchedule {
   submittedCount: number;
   expectedCount: number;
   totalPeriods: number;
+  /** Đơn có gói chi tiết: số kỳ bỏ lỡ (đã khoá). Đơn cũ = null. */
+  missedCount: number | null;
+  /** Hết hạn chăm mà kỳ cuối còn mở, chưa nộp → BE chặn return/start (409 FINAL_REPORT_REQUIRED). */
+  finalReportRequired: boolean;
 }
 
 export interface OrderPlantSummary {
@@ -115,8 +128,23 @@ export interface OrderItem {
   agreementDueAt?: string | null;
   paymentDueAt?: string | null;
   careDueAt?: string | null;
+  /** Cờ chỉ đọc từ BE: đơn đã quá hạn xử lý, đang chờ bộ quét tự đóng (1 phút/lần). */
+  isOverdue?: boolean;
   careReportSchedule?: CareReportSchedule | null;
+  /** Bản chụp gói chi tiết lúc tạo đơn (PR #108); đơn cũ / gói chưa khai = null. */
+  packageSnapshot?: PackageCarePlan | null;
   handoverStatus?: string | null;
+  // Chặng trả cây (cột của đơn, có trong danh sách): lấy sớm, hạn trả, khách vắng, khách bỏ cây.
+  serviceEndAt?: string | null;
+  returnDueAt?: string | null;
+  returnLateAt?: string | null;
+  customerAbsentCount?: number;
+  absentReportedAt?: string | null;
+  redeliveryAt?: string | null;
+  abandonReviewAt?: string | null;
+  abandonedAt?: string | null;
+  plantHoldUntil?: string | null;
+  plantsCollectedAt?: string | null;
   plants?: OrderPlantSummary[];
   customer?: {
     account?: {
@@ -146,6 +174,14 @@ export interface ServicePackageItem {
   pricePerMonth?: string;
   status?: string;
   createdAt?: string;
+  // Gói chi tiết (PR #108). Gói cũ chưa khai = null hết.
+  careSchedule?: CareTask[] | null;
+  inclusions?: string[] | null;
+  exclusions?: string[] | null;
+  acceptanceConditions?: string[] | null;
+  careEnvironment?: CareEnvironment | null;
+  committedMetrics?: CommittedMetric[] | null;
+  suitableSpecies?: SuitableSpecies[] | null;
 }
 
 export interface CreatePackagePayload {
@@ -158,6 +194,15 @@ export interface CreatePackagePayload {
   minDeclaredValue: number;
   maxDeclaredValue: number;
   // Không gửi isActive: BE bỏ qua, chỉ Admin bật/tắt mở bán (tạo/sửa gói luôn isActive=false).
+  // Gói chi tiết — BẮT BUỘC: careSchedule, inclusions, acceptanceConditions, careEnvironment (thiếu → 400).
+  careSchedule: CareTask[];
+  inclusions: string[];
+  exclusions?: string[];
+  acceptanceConditions: string[];
+  careEnvironment: CareEnvironment;
+  committedMetrics?: CommittedMetric[];
+  suitableSpeciesCodes?: string[];
+  customSpeciesNames?: string[];
 }
 
 export type SubstrateMoisture = 'LOW' | 'MEDIUM' | 'HIGH';
@@ -229,7 +274,12 @@ export interface CareReportPage {
   limit: number;
 }
 
+// BE checkEnvironment: thấp hơn min = LOW, cao hơn max = HIGH, bằng đúng hai đầu vẫn IN_RANGE.
+export type EnvironmentLevel = 'LOW' | 'IN_RANGE' | 'HIGH';
+
 export interface CareReportItem {
+  // So số đo với khoảng môi trường gói cam kết (PR #108); đơn không có bản chụp gói = null.
+  environmentCheck?: { temperature: EnvironmentLevel; humidity: EnvironmentLevel; light: EnvironmentLevel; outOfRange: boolean } | null;
   id: string;
   serviceOrderId: string;
   periodIndex: number;
@@ -499,7 +549,8 @@ export const providerApi = {
   // Vườn huỷ đơn trước khi mở phiên nhận cây (POST /api/v1/orders/:orderId/cancel) — body chỉ { reason },
   // mã lý do và tiền hoàn do BE tự quyết theo trạng thái đơn.
   cancelOrder: async (orderId: string, reason: string) => {
-    const res = await api.post<{ status: 'CANCELLED'; cancelCode: string }>(`/api/v1/orders/${orderId}/cancel`, {
+    // Đơn đã quá hạn chờ mà bộ quét chưa đóng → BE đóng như bộ quét: cancelCode SIGN_TIMEOUT / PAYMENT_TIMEOUT.
+    const res = await api.post<{ status: string; cancelCode: string | null }>(`/api/v1/orders/${orderId}/cancel`, {
       reason,
     });
     return res.data;
@@ -543,8 +594,17 @@ export const providerApi = {
   },
 
   // Huỷ phiên trả để hẹn lại (POST /api/v1/orders/:orderId/return/cancel)
-  cancelReturn: async (orderId: string, reason: string) => {
-    const res = await api.post(`/api/v1/orders/${orderId}/return/cancel`, { reason });
+  // Đơn Admin chốt "khách bỏ cây": vườn ghi khách đã tới lấy cây (409 NOT_ABANDONED | ALREADY_COLLECTED).
+  markPlantsCollected: async (orderId: string) => {
+    const res = await api.post<{ orderId: string; plantsCollectedAt: string }>(
+      `/api/v1/orders/${orderId}/plants-collected`,
+    );
+    return res.data;
+  },
+
+  // reasonCode bỏ trống = OTHER (hẹn lại). CUSTOMER_ABSENT: bắt buộc 1–5 ảnh, ít nhất 1 ảnh cách nhà khách ≤ 500 m.
+  cancelReturn: async (orderId: string, payload: CancelReturnPayload) => {
+    const res = await api.post(`/api/v1/orders/${orderId}/return/cancel`, payload);
     return res.data;
   },
 
@@ -665,7 +725,7 @@ export interface AddonItem {
   customerFee: string;
   amountDue: string;
   status: AddonStatus;
-  respondDueAt: string;
+  respondDueAt: string | null;
   decidedAt: string | null;
   customerNote: string | null;
   paymentDueAt: string | null;
@@ -674,7 +734,7 @@ export interface AddonItem {
   donePhotoUrls: string[] | null;
   doneNote: string | null;
   donePlantHealth?: 'GOOD' | 'AVERAGE' | 'POOR' | null;
-  expiredReason: 'NO_RESPONSE' | 'NOT_PAID' | 'ORDER_RETURNING' | null;
+  expiredReason: 'NO_RESPONSE' | 'NOT_PAID' | 'ORDER_RETURNING' | 'ORDER_CANCELLED' | 'PLANT_REJECTED' | null;
   expiredAt: string | null;
   refundedAt?: string | null;
   refundReason?: string | null;

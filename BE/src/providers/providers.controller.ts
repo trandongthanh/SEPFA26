@@ -78,7 +78,12 @@ export class ProvidersController {
   })
   @ApiResponse({ status: 404, description: 'PROFILE_NOT_FOUND' })
   @ApiResponse({ status: 403, description: 'PROFILE_NOT_APPROVED' })
-  @ApiResponse({ status: 400, description: 'DECLARED_VALUE_RANGE_INVALID' })
+  // Swagger chỉ giữ 1 mô tả cho mỗi mã HTTP → gộp mọi lỗi 400 vào một dòng.
+  @ApiResponse({
+    status: 400,
+    description:
+      'DECLARED_VALUE_RANGE_INVALID | CARE_TASK_DAY_OUT_OF_RANGE | CARE_TASK_INTERVAL_OUT_OF_RANGE | CARE_ENVIRONMENT_RANGE_INVALID | REPORT_FREQUENCY_OUT_OF_RANGE (tần suất báo cáo > số ngày gói) | ORCHID_SPECIES_NOT_FOUND',
+  })
   createPackage(
     @CurrentUser() user: CurrentUserData,
     @Body() dto: UpsertPackageDto,
@@ -110,6 +115,11 @@ export class ProvidersController {
   @Put('me/packages/:packageId')
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Provider sửa gói dịch vụ của mình' })
+  @ApiResponse({
+    status: 400,
+    description:
+      'DECLARED_VALUE_RANGE_INVALID | CARE_TASK_DAY_OUT_OF_RANGE | CARE_TASK_INTERVAL_OUT_OF_RANGE | CARE_ENVIRONMENT_RANGE_INVALID | REPORT_FREQUENCY_OUT_OF_RANGE (tần suất báo cáo > số ngày gói) | ORCHID_SPECIES_NOT_FOUND',
+  })
   updatePackage(
     @CurrentUser() user: CurrentUserData,
     @Param('packageId', ParseUUIDPipe) packageId: string,
@@ -142,6 +152,22 @@ export class ProvidersController {
   @ApiOperation({ summary: 'Khách xem chi tiết 1 provider theo ID' })
   getById(@Param('providerId', ParseUUIDPipe) providerId: string) {
     return this.providersService.getById(providerId);
+  }
+
+  @Public()
+  @Get('packages/:packageId/care-calendar')
+  @ApiOperation({
+    summary:
+      'Khách xem lịch chăm dự kiến từng ngày của 1 gói đang bán (ngày có việc / ngày báo cáo)',
+  })
+  @ApiResponse({
+    status: 200,
+    description:
+      '{ configured, durationDays, reportFrequencyDays, note, days: [{ day, isReportDay, tasks: [{ category, detail }] }] }',
+  })
+  @ApiResponse({ status: 404, description: 'PACKAGE_NOT_FOUND' })
+  getPackageCareCalendar(@Param('packageId', ParseUUIDPipe) packageId: string) {
+    return this.providersService.getPublicCareCalendar(packageId);
   }
 
   @Public()

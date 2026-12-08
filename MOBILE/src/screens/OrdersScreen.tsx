@@ -13,6 +13,8 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
 import { OrderItem, orderService } from '../services/orderService';
+import { useOrderLiveRefresh } from '../hooks/useOrderLiveRefresh';
+import { OrderReturnNotice, returnNoticeOf } from '../components/order/OrderReturnNotice';
 import {
   videoCallService,
   CALLABLE_ORDER_STATUSES,
@@ -57,7 +59,7 @@ const STATUS_MAP: Record<string, { label: string; color: string; bg: string }> =
   COMPLETED: { label: 'Hoàn thành', color: '#2F855A', bg: '#C6F6D5' },
   REJECTED: { label: 'Từ chối', color: '#E53E3E', bg: '#FED7D7' },
   EXPIRED: { label: 'Quá hạn', color: '#718096', bg: '#EDF2F7' },
-  CANCELLED: { label: 'Đã hủy', color: '#A0AEC0', bg: '#E2E8F0' },
+  CANCELLED: { label: 'Đã huỷ', color: '#A0AEC0', bg: '#E2E8F0' },
   DISPUTED: { label: 'Tranh chấp', color: '#C53030', bg: '#FED7D7' },
 };
 
@@ -162,6 +164,9 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({ navigation, route })
     }, [activeTab, route?.params?.initialTab])
   );
 
+  // Đơn nào đổi trạng thái (socket / quá hạn / mở lại app) → tải lại tab đang xem, không cần kéo làm mới.
+  useOrderLiveRefresh(null, () => fetchOrders(activeTab));
+
   const handleTabChange = (tabKey: string) => {
     setActiveTab(tabKey);
     setLoading(true);
@@ -178,10 +183,12 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({ navigation, route })
     // nộp tiền bảo đảm), chỉ phiên nhận cây sang AWAITING_DEPOSIT — giống màn chi tiết (OrderDetailScreen).
     const isAwaitingDeposit =
       item.status === 'HANDOVER_AWAITING_CONFIRM' && item.handoverStatus === 'AWAITING_DEPOSIT';
-    const statusInfo = isAwaitingDeposit
+    const statusInfo = item.isOverdue
+      ? { label: 'Đã quá hạn', color: '#C53030', bg: '#FED7D7' }
+      : isAwaitingDeposit
       ? { label: 'Chờ vườn nộp tiền bảo lãnh', color: '#2563EB', bg: '#EFF6FF' }
       : STATUS_MAP[item.status] || {
-          label: item.status,
+          label: 'Đang cập nhật',
           color: '#4A5568',
           bg: '#EDF2F7',
         };
@@ -190,9 +197,12 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({ navigation, route })
       ? new Date(item.scheduledPickupAt).toLocaleDateString('vi-VN')
       : '';
 
+    // Chặng trả cây: lấy sớm / bị báo vắng / không nhận lại cây (đọc cột của đơn trong danh sách).
+    const returnNotice = returnNoticeOf(item);
+
     return (
       <TouchableOpacity
-        style={styles.orderCard}
+        style={[styles.orderCard, returnNotice?.needsAction && { borderWidth: 1.5, borderColor: '#F59E0B' }]}
         activeOpacity={0.8}
         onPress={() => navigation.navigate('OrderDetail', { orderId: item.id })}
       >
@@ -226,6 +236,8 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({ navigation, route })
             ) : null}
           </View>
         </View>
+
+        <OrderReturnNotice notice={returnNotice} />
 
         {item.status === 'RETURN_AWAITING_CONFIRM' && (
           <View

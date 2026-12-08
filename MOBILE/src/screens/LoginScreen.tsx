@@ -228,6 +228,17 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ navigation }) => {
               </View>
             </View>
 
+            {/* Forgot Password link → ForgotPasswordScreen (luồng OTP 3 bước) */}
+            <TouchableOpacity
+              style={styles.forgotLink}
+              onPress={() =>
+                navigation?.navigate('ForgotPassword', email.trim() ? { email: email.trim() } : undefined)
+              }
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+            >
+              <Text style={styles.forgotLinkText}>Quên mật khẩu?</Text>
+            </TouchableOpacity>
+
             {/* Submit Button */}
             <TouchableOpacity
               activeOpacity={0.88}
@@ -510,6 +521,18 @@ const styles = StyleSheet.create({
     color: '#1C0B3B',
     fontWeight: '500',
     height: '100%',
+  },
+
+  forgotLink: {
+    alignSelf: 'flex-end',
+    marginTop: -6,
+    marginBottom: 4,
+    paddingVertical: 2,
+  },
+  forgotLinkText: {
+    color: '#5F24D0',
+    fontSize: 13,
+    fontWeight: '700',
   },
 
   /* Primary Button */

@@ -15,7 +15,6 @@ import { AddonProposal } from './entities/addon-proposal.entity';
 import { AgreementSignature } from './entities/agreement-signature.entity';
 import { AssessmentPhoto } from './entities/assessment-photo.entity';
 import { Handover } from './entities/handover.entity';
-import { HandoverItem } from './entities/handover-item.entity';
 import { HandoverCancelPhoto } from './entities/handover-cancel-photo.entity';
 import { HandoverObjectionPhoto } from './entities/handover-objection-photo.entity';
 import { InitialPhoto } from './entities/initial-photo.entity';
@@ -30,11 +29,14 @@ import { DisputeEvidence } from './entities/dispute-evidence.entity';
 import { DisputeOffer } from './entities/dispute-offer.entity';
 import { DisputePlant } from './entities/dispute-plant.entity';
 import { AdminDisputesController } from './admin-disputes.controller';
+import { AdminOrdersController } from './admin-orders.controller';
 import { DisputesController } from './disputes.controller';
 import { AdminShippingRatesController } from './admin-shipping-rates.controller';
 import { DisputesService } from './disputes.service';
+import { EarlyReturnService } from './early-return.service';
 import { HandoverService } from './handover.service';
 import { OrdersController } from './orders.controller';
+import { OrderAbandonService } from './order-abandon.service';
 import { OrderCancelService } from './order-cancel.service';
 import { OrderDeadlinesService } from './order-deadlines.service';
 import { OrderStateService } from './order-state.service';
@@ -58,7 +60,6 @@ import { ContractTemplateService } from './contract-template.service';
       ServiceAgreement,
       AgreementSignature,
       Handover,
-      HandoverItem,
       HandoverObjectionPhoto,
       HandoverCancelPhoto,
       PlantAssessment,
@@ -87,10 +88,24 @@ import { ContractTemplateService } from './contract-template.service';
     OrdersController,
     DisputesController,
     AdminDisputesController,
+    AdminOrdersController,
     AdminShippingRatesController,
     AddonsController,
   ],
-  providers: [OrdersService, HandoverService, DistanceService, DisputesService, PlantRecognitionService, ContractTemplateService, OrderStateService, AddonsService, OrderDeadlinesService, OrderCancelService],
+  providers: [
+    OrdersService,
+    HandoverService,
+    DistanceService,
+    DisputesService,
+    PlantRecognitionService,
+    ContractTemplateService,
+    OrderStateService,
+    AddonsService,
+    OrderDeadlinesService,
+    OrderCancelService,
+    EarlyReturnService,
+    OrderAbandonService,
+  ],
   // OrderStateService export sẵn cho module khác (webhook thanh toán chuyển sang dùng ở đợt sau).
   exports: [TypeOrmModule, DistanceService, OrderStateService],
 })

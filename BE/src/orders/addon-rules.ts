@@ -1,5 +1,6 @@
 import { ConflictException } from '@nestjs/common';
 import { randomBytes } from 'crypto';
+import type { ServiceOrder } from './entities/service-order.entity';
 import type { OrderStatus } from './order-status';
 
 /**
@@ -33,12 +34,14 @@ export const ADDON_OPEN_STATUSES: readonly AddonStatus[] = [
 // ORDER_RETURNING: vườn bắt đầu trả cây khi đề xuất còn chưa trả tiền.
 // ORDER_CANCELLED: đơn bị huỷ trước khi vào kỳ chăm (đề xuất tạo lúc khám cây).
 // PLANT_REJECTED: vườn chốt biên bản với quyết định cuối REJECT cho đúng cây của đề xuất.
+// EARLY_RETURN: khách bấm lấy cây về sớm khi đề xuất còn PENDING / ACCEPTED (Admin chốt bỏ cây dùng ORDER_RETURNING).
 export const ADDON_EXPIRED_REASONS = [
   'NO_RESPONSE',
   'NOT_PAID',
   'ORDER_RETURNING',
   'ORDER_CANCELLED',
   'PLANT_REJECTED',
+  'EARLY_RETURN',
 ] as const;
 export type AddonExpiredReason = (typeof ADDON_EXPIRED_REASONS)[number];
 
@@ -53,6 +56,16 @@ export function isAddonProposable(orderStatus: OrderStatus): boolean {
   return (ADDON_PROPOSABLE_ORDER_STATUSES as readonly OrderStatus[]).includes(
     orderStatus,
   );
+}
+
+/**
+ * Cây sắp về nhà khách → không đề xuất / đồng ý add-on mới (409 ADDON_BLOCKED_RETURNING):
+ * khách đã bấm lấy cây về sớm (service_end_at có), hoặc vườn đã báo khách vắng ít nhất 1 lần.
+ */
+export function isAddonBlockedByReturn(
+  order: Pick<ServiceOrder, 'serviceEndAt' | 'customerAbsentCount'>,
+): boolean {
+  return order.serviceEndAt != null || order.customerAbsentCount > 0;
 }
 
 const HOUR_MS = 60 * 60 * 1000;

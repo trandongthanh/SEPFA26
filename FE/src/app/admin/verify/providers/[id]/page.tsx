@@ -27,7 +27,6 @@ import { adminApi } from '@/lib/admin.api';
 import type { AdminProviderItem, AdminServicePackage } from '@/lib/admin.api';
 import AdminSidebar from '../../../components/AdminSidebar';
 import AdminHeader from '../../../components/AdminHeader';
-import ProviderAccountActions from '../../../components/ProviderAccountActions';
 import {
   PROVIDER_REQUIREMENT_COUNT,
   hasProviderBank,
@@ -86,7 +85,7 @@ export default function AdminProviderDetailPage() {
       setProvider(data.provider);
       setPackages(data.packages);
     } catch {
-      message.error('Không thể tải thông tin nhà cung cấp.');
+      message.error('Không thể tải thông tin nhà vườn.');
     } finally {
       setLoading(false);
     }
@@ -156,7 +155,7 @@ export default function AdminProviderDetailPage() {
     <div className="flex h-screen bg-[#F6F4FC]">
       <AdminSidebar />
       <div className="flex-1 flex flex-col overflow-hidden">
-        <AdminHeader searchPlaceholder="Tìm kiếm..." />
+        <AdminHeader />
         <main className="flex-1 overflow-y-auto p-4 md:p-6">
           <div className="max-w-[1200px] mx-auto">
             <button
@@ -164,7 +163,7 @@ export default function AdminProviderDetailPage() {
               className="flex items-center gap-2 text-sm text-[#6E6A8A] hover:text-[#6027D2] transition-colors mb-4"
             >
               <ArrowLeftOutlined />
-              <span>Chi tiết nhà cung cấp</span>
+              <span>Chi tiết hồ sơ nhà vườn</span>
             </button>
 
             {loading ? (
@@ -277,9 +276,17 @@ export default function AdminProviderDetailPage() {
                       ) : (
                         <div className="space-y-3">
                           {packages.map((pkg) => (
+                            // Bấm vào gói → mở chi tiết duyệt của đúng gói đó; các nút bên phải chỉ làm việc của nút.
                             <div
                               key={pkg.id}
-                              className="flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-xl bg-[#F6F4FC] border border-[#ECE7FA]"
+                              role="link"
+                              tabIndex={0}
+                              onClick={() => router.push(`/admin/verify/packages?id=${pkg.id}`)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') router.push(`/admin/verify/packages?id=${pkg.id}`);
+                              }}
+                              title="Xem chi tiết duyệt gói"
+                              className="flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-xl bg-[#F6F4FC] border border-[#ECE7FA] cursor-pointer hover:border-[#6027D2] transition-colors"
                             >
                               <div className="min-w-0">
                                 <p className="text-sm font-semibold text-[#1E1B2E] truncate">{pkg.name}</p>
@@ -288,7 +295,11 @@ export default function AdminProviderDetailPage() {
                                   {Number(pkg.basePrice).toLocaleString('vi-VN')}đ/cây
                                 </p>
                               </div>
-                              <div className="flex items-center gap-2 shrink-0">
+                              <div
+                                className="flex items-center gap-2 shrink-0"
+                                onClick={(e) => e.stopPropagation()}
+                                onKeyDown={(e) => e.stopPropagation()}
+                              >
                                 <Tag
                                   color={pkg.approvalStatus === 'APPROVED' ? 'success' : pkg.approvalStatus === 'REJECTED' ? 'error' : 'warning'}
                                   className="!text-xs"
@@ -412,23 +423,27 @@ export default function AdminProviderDetailPage() {
                         </dd>
                         <dt className="text-[#6E6A8A]">Nhận đơn rồi bỏ</dt>
                         <dd className="font-medium text-[#1E1B2E]">{provider.cancelledOrderCount ?? 0} lần</dd>
+                        <dt className="text-[#6E6A8A]">Trả cây trễ hạn</dt>
+                        <dd
+                          className={`font-medium ${(provider.lateReturnCount ?? 0) > 0 ? 'text-[#C0262D]' : 'text-[#1E1B2E]'}`}
+                        >
+                          {provider.lateReturnCount ?? 0} đơn
+                        </dd>
+                        <dt className="text-[#6E6A8A]">Bỏ lỡ báo cáo</dt>
+                        <dd className={`font-medium ${(provider.missedReportCount ?? 0) > 0 ? 'text-[#C0262D]' : 'text-[#1E1B2E]'}`}>
+                          {provider.missedReportCount ?? 0} kỳ
+                        </dd>
                         <dt className="text-[#6E6A8A]">Ghi chú lần trước</dt>
                         <dd className="font-medium text-[#1E1B2E] break-words">
                           {provider.verificationNote || <span className="italic font-normal text-[#A098C2]">Chưa có</span>}
                         </dd>
                       </dl>
                     </Section>
-
-                    <ProviderAccountActions
-                      providerId={provider.id}
-                      displayName={provider.displayName}
-                      email={provider.account?.email}
-                    />
                   </div>
                 </div>
               </>
             ) : (
-              <div className="text-center py-20 text-[#6E6A8A]">Không tìm thấy thông tin nhà cung cấp.</div>
+              <div className="text-center py-20 text-[#6E6A8A]">Không tìm thấy thông tin nhà vườn.</div>
             )}
           </div>
         </main>

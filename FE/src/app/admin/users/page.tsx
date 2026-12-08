@@ -7,11 +7,10 @@ import {
   ClockCircleOutlined,
   LockOutlined,
   SafetyCertificateOutlined,
-  SearchOutlined,
   TeamOutlined,
   UserOutlined,
 } from '@ant-design/icons';
-import { App, Input, Select, Table, Tag, Tooltip } from 'antd';
+import { App, Select, Table, Tag, Tooltip } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import dayjs from 'dayjs';
 import { useAuthStore } from '@/lib/auth.store';
@@ -19,6 +18,9 @@ import { adminApi } from '@/lib/admin.api';
 import type { AdminCustomerItem, AdminProviderItem } from '@/lib/admin.api';
 import AdminSidebar from '../components/AdminSidebar';
 import AdminHeader from '../components/AdminHeader';
+import AdminSearchBar from '../components/AdminSearchBar';
+import { matchesQuery } from '@/lib/admin-list';
+import { useUrlParam } from '@/lib/search';
 
 type FilterTab = 'ALL' | 'CUSTOMER' | 'PROVIDER' | 'ADMIN';
 
@@ -36,7 +38,7 @@ interface MergedUser {
 
 const ROLE_LABEL: Record<string, string> = {
   CUSTOMER: 'Khách hàng',
-  PROVIDER: 'Nhà cung cấp',
+  PROVIDER: 'Nhà vườn',
   ADMIN: 'Quản trị viên',
 };
 
@@ -61,9 +63,16 @@ export default function AdminUsersPage() {
 
   const [mergedUsers, setMergedUsers] = useState<MergedUser[]>([]);
   const [loading, setLoading] = useState(false);
-  const [activeTab, setActiveTab] = useState<FilterTab>('ALL');
-  const [searchText, setSearchText] = useState('');
-  const [statusFilter, setStatusFilter] = useState<string | undefined>(undefined);
+  // Ô tìm, tab vai trò, lọc trạng thái nằm trên URL → xem chi tiết rồi quay lại vẫn giữ nguyên.
+  const [tabParam, setTabParam] = useUrlParam('tab');
+  const [searchText, setSearchText] = useUrlParam('q');
+  const [statusParam, setStatusParam] = useUrlParam('status');
+  const activeTab: FilterTab = (['ALL', 'CUSTOMER', 'PROVIDER', 'ADMIN'] as const).includes(tabParam as FilterTab)
+    ? (tabParam as FilterTab)
+    : 'ALL';
+  const setActiveTab = (tab: FilterTab) => setTabParam(tab === 'ALL' ? '' : tab);
+  const statusFilter = statusParam || undefined;
+  const setStatusFilter = (val: string | undefined) => setStatusParam(val ?? '');
 
   useEffect(() => { setMounted(true); }, []);
 
@@ -167,13 +176,11 @@ export default function AdminUsersPage() {
   const totalUsers = mergedUsers.length;
   const totalActive = mergedUsers.filter((u) => u.status === 'ACTIVE').length;
   const totalProviders = mergedUsers.filter((u) => u.role === 'PROVIDER').length;
-  const totalSuspended = mergedUsers.filter((u) => u.status === 'SUSPENDED').length;
 
   // Filter
   const filteredUsers = mergedUsers.filter((u) => {
     const matchTab = activeTab === 'ALL' || u.role === activeTab;
-    const keyword = searchText.toLowerCase();
-    const matchSearch = !keyword || u.fullName.toLowerCase().includes(keyword) || u.email.toLowerCase().includes(keyword);
+    const matchSearch = matchesQuery(searchText, [u.fullName, u.email]);
     const matchStatus = !statusFilter || u.status === statusFilter;
     return matchTab && matchSearch && matchStatus;
   });
@@ -181,7 +188,7 @@ export default function AdminUsersPage() {
   const tabs: { key: FilterTab; label: string }[] = [
     { key: 'ALL', label: 'Tất cả' },
     { key: 'CUSTOMER', label: 'Khách hàng' },
-    { key: 'PROVIDER', label: 'Nhà cung cấp' },
+    { key: 'PROVIDER', label: 'Nhà vườn' },
     { key: 'ADMIN', label: 'Quản trị viên' },
   ];
 
@@ -250,9 +257,8 @@ export default function AdminUsersPage() {
       width: 100,
       align: 'center',
       render: (_, record) => {
-        const detailPath = record.role === 'PROVIDER'
-          ? `/admin/verify/providers/${record.id}`
-          : `/admin/verify/customers/${record.id}`;
+        // Trang chi tiết riêng của mục Người dùng (không mượn trang duyệt hồ sơ nữa).
+        const detailPath = `/admin/users/${record.id}?role=${record.role === 'PROVIDER' ? 'provider' : 'customer'}`;
         return record.role !== 'ADMIN' ? (
           <button
             onClick={() => router.push(detailPath)}
@@ -273,7 +279,7 @@ export default function AdminUsersPage() {
     <div className="flex h-screen bg-[#F6F4FC]">
       <AdminSidebar />
       <div className="flex-1 flex flex-col overflow-hidden">
-        <AdminHeader searchPlaceholder="Tìm kiếm quản trị..." />
+        <AdminHeader />
         <main className="flex-1 overflow-y-auto p-6">
           <div className="max-w-[1200px] mx-auto">
             {/* Page Header */}
@@ -285,14 +291,20 @@ export default function AdminUsersPage() {
             </div>
 
             {/* Stats Cards */}
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-6">
               <StatCard icon={<TeamOutlined />} label="Tổng người dùng" value={totalUsers} color="#6027D2" />
               <StatCard icon={<CheckCircleOutlined />} label="Đang hoạt động" value={totalActive} color="#10B981" />
-              <StatCard icon={<UserOutlined />} label="Nhà cung cấp" value={totalProviders} color="#8B5CF6" />
-              <StatCard icon={<LockOutlined />} label="Tài khoản bị khóa" value={totalSuspended} color="#EF4444" />
+              <StatCard icon={<UserOutlined />} label="Nhà vườn" value={totalProviders} color="#8B5CF6" />
             </div>
 
-            {/* Filter Tabs + Search */}
+            {/* Ô tìm, rồi tab vai trò + lọc trạng thái */}
+            <div className="mb-3">
+              <AdminSearchBar
+                query={searchText}
+                onQueryChange={setSearchText}
+                placeholder="Tìm theo tên hoặc email"
+              />
+            </div>
             <div className="flex items-center justify-between gap-4 mb-4 flex-wrap">
               <div className="flex items-center gap-2">
                 {tabs.map((tab) => (
@@ -311,14 +323,6 @@ export default function AdminUsersPage() {
               </div>
 
               <div className="flex items-center gap-3">
-                <Input
-                  placeholder="Tìm theo tên, email..."
-                  prefix={<SearchOutlined className="text-[#A098C2]" />}
-                  value={searchText}
-                  onChange={(e) => setSearchText(e.target.value)}
-                  className="!rounded-xl !w-64 !bg-white !border-[#ECE7FA]"
-                  allowClear
-                />
                 <Select
                   placeholder="Trạng thái"
                   value={statusFilter}

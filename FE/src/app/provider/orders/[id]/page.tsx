@@ -27,7 +27,7 @@ import {
   UserOutlined,
   VideoCameraOutlined,
 } from '@ant-design/icons';
-import { Avatar, Button, Checkbox, Image, Input, Modal, Radio, Select, Spin, Tag, message } from 'antd';
+import { Avatar, Button, Checkbox, Image, Input, Modal, Select, Spin, Tag, message } from 'antd';
 import { useAuthStore } from '@/lib/auth.store';
 import {
   AddonItem,
@@ -40,11 +40,31 @@ import { videoCallApi } from '@/lib/video-call.api';
 import ProviderHeader from '../../components/ProviderHeader';
 import ProviderSidebar from '../../components/ProviderSidebar';
 import HandoverCancelModal, { canCancelHandover } from '../../components/HandoverCancelModal';
+import HandoverAssessModal from '../../components/HandoverAssessModal';
 import OrderDeadline from '../../components/OrderDeadline';
 import CancelledOrderInfo from '../../components/CancelledOrderInfo';
+import ReturnCancelPanel from '../../components/ReturnCancelPanel';
+import { PlantHealthPicker, PlantHealthTag } from '../../components/PlantHealth';
+import ReturnPayoutPreview from '../../components/ReturnPayoutPreview';
+import ProviderPayoutStatus, { ProviderEarlyPayouts } from '../../components/ProviderPayoutStatus';
+import ReturnSchedulePanel, {
+  isAddonBlockedByReturn,
+  addonBlockedReason,
+  returnStartBlockedReason,
+} from '../../components/ReturnSchedulePanel';
+import EarlyReturnInfo from '../../components/EarlyReturnInfo';
+import ContractDocument from '../../components/ContractDocument';
+import OrderCarePlan from '../../components/OrderCarePlan';
+import AbandonedOrderInfo from '../../components/AbandonedOrderInfo';
+import { getApiErrorCode } from '@/lib/api';
+
+// Khách đã bấm lấy cây về sớm / vườn đã báo khách vắng → BE chặn đề xuất add-on (409 ADDON_BLOCKED_RETURNING).
+const isAddonBlocked = isAddonBlockedByReturn;
 import OrderCancelModal, { PROVIDER_CANCELLABLE_STATUSES } from '../../components/OrderCancelModal';
 import RefundAddonModal from '../../components/RefundAddonModal';
 import PaymentClaimsModal from '../../components/PaymentClaimsModal';
+import { useReadToEnd } from '../../components/useReadToEnd';
+import { useOrderLiveRefresh } from '@/lib/useOrderLiveRefresh';
 import dayjs from 'dayjs';
 
 const CALL_ELIGIBLE_STATUSES = new Set([
@@ -71,8 +91,12 @@ export default function ProviderOrderDetailPage() {
   const [order, setOrder] = useState<any | null>(null);
   const [cancelHandoverOpen, setCancelHandoverOpen] = useState(false);
   const [cancelOrderOpen, setCancelOrderOpen] = useState(false);
+  // Hộp "Trả cây" có 2 chế độ chuyển tại chỗ (không mở hộp thoại chồng lên): ghi nhận tình trạng / không giao được cây.
+  const [returnView, setReturnView] = useState<'record' | 'cancel'>('record');
   const [loading, setLoading] = useState(true);
   const [actionLoading, setActionLoading] = useState<string | null>(null);
+  // Đơn đang mở hộp thẩm định & bàn giao nhận cây (components/HandoverAssessModal).
+  const [handoverOrderId, setHandoverOrderId] = useState<string | null>(null);
   const [videoCallLoading, setVideoCallLoading] = useState(false);
 
   // Addons state
@@ -107,6 +131,8 @@ export default function ProviderOrderDetailPage() {
   const [contractData, setContractData] = useState<any | null>(null);
   const [signingContract, setSigningContract] = useState(false);
   const [confirmSignChecked, setConfirmSignChecked] = useState(false);
+  // Phải lướt hết hợp đồng mới được tick đồng ý / bấm ký; mở lại hoặc tải xong thì đặt lại.
+  const contractRead = useReadToEnd(`${contractModalOpen}-${contractLoading}`);
 
   // State for Return Handover Modal
   const [returnModalOpen, setReturnModalOpen] = useState(false);
@@ -267,9 +293,10 @@ export default function ProviderOrderDetailPage() {
     }
   }, [mounted, isAuthenticated, router]);
 
-  const loadData = async () => {
+  // silent = tải lại ngầm (sau thao tác / khi socket báo đơn đổi), không che cả trang bằng vòng xoay.
+  const loadData = async (silent = false) => {
     if (!orderId) return;
-    setLoading(true);
+    if (!silent) setLoading(true);
     setAddonsLoading(true);
     try {
       const [profData, orderData, addonList] = await Promise.all([
@@ -295,6 +322,9 @@ export default function ProviderOrderDetailPage() {
     }
   }, [mounted, isAuthenticated, orderId]);
 
+  // Đơn này đổi trạng thái (socket / quá hạn / quay lại tab) → tải lại ngầm, không cần F5.
+  useOrderLiveRefresh(orderId, () => loadData(true), mounted && isAuthenticated && !!orderId);
+
   const handleRespondOrder = async (action: 'ACCEPT' | 'REJECT') => {
     if (!order) return;
     setActionLoading(action);
@@ -304,6 +334,29 @@ export default function ProviderOrderDetailPage() {
       await loadData();
     } catch (err: any) {
       message.error(err?.response?.data?.message || 'Thao tác thất bại.');
+    } finally {
+      setActionLoading(null);
+    }
+  };
+
+  // Bắt đầu phiên bàn giao (PAID → HANDOVER_IN_PROGRESS) rồi mở luôn hộp thẩm định.
+  const handleStartHandover = async () => {
+    if (!order) return;
+    setActionLoading('START_HANDOVER');
+    try {
+      await providerApi.startHandover(order.id);
+      message.success('Đã mở phiên tiếp nhận bàn giao cây! Vui lòng tiến hành thẩm định từng cây.');
+      await loadData(true);
+      setHandoverOrderId(order.id);
+    } catch (err: any) {
+      const raw = err?.response?.data?.message || err?.message || 'Không thể bắt đầu bàn giao.';
+      const text = Array.isArray(raw) ? raw.join(', ') : String(raw);
+      if (getApiErrorCode(err) === 'INVALID_STATE_TRANSITION') {
+        message.warning('Trạng thái đơn hàng vừa thay đổi. Đang làm mới...');
+        loadData(true);
+      } else {
+        message.error(text);
+      }
     } finally {
       setActionLoading(null);
     }
@@ -466,6 +519,7 @@ export default function ProviderOrderDetailPage() {
   // === Contract methods ===
   const handleOpenContractModal = async () => {
     if (!order) return;
+    setConfirmSignChecked(false);
     setContractModalOpen(true);
     setContractLoading(true);
     try {
@@ -481,6 +535,10 @@ export default function ProviderOrderDetailPage() {
 
   const handleSignContract = async () => {
     if (!order) return;
+    if (!contractRead.reachedEnd) {
+      message.warning('Vui lòng lướt hết hợp đồng tới cuối trước khi ký.');
+      return;
+    }
     if (!confirmSignChecked) {
       message.warning('Vui lòng xác nhận bạn đã đọc và đồng ý các điều khoản.');
       return;
@@ -493,6 +551,8 @@ export default function ProviderOrderDetailPage() {
       await loadData();
     } catch (err: any) {
       message.error(err?.response?.data?.message || 'Ký hợp đồng thất bại.');
+      // Quá hạn ký: đóng hộp, trang tự tải lại (lib/api.ts phát orderChanged) để hiện trạng thái quá hạn.
+      if (err?.response?.data?.rawCode === 'ORDER_DEADLINE_PASSED') setContractModalOpen(false);
     } finally {
       setSigningContract(false);
     }
@@ -530,7 +590,25 @@ export default function ProviderOrderDetailPage() {
       };
     });
     setReturnPlantForms(initialForms);
+    setReturnView('record');
     setReturnModalOpen(true);
+  };
+
+  const handleUploadReturnPhoto = async (plantId: string, file?: File) => {
+    if (!file) return;
+    setUploadingReturnPlantId(plantId);
+    try {
+      const uploaded = await providerApi.uploadDocument(file);
+      setReturnPlantForms((prev) => ({
+        ...prev,
+        [plantId]: { ...prev[plantId], photoUrl: uploaded.url, saved: false },
+      }));
+      message.success('Đã tải ảnh trả cây lên.');
+    } catch (err: any) {
+      message.error(err?.response?.data?.message || err?.message || 'Không thể tải ảnh lên.');
+    } finally {
+      setUploadingReturnPlantId(null);
+    }
   };
 
   const handleSaveReturnPlant = async (plantId: string) => {
@@ -538,6 +616,11 @@ export default function ProviderOrderDetailPage() {
     if (!form) return;
     if (!form.leafCondition || !form.rootCondition) {
       message.warning('Vui lòng điền tình trạng lá và rễ trước khi lưu.');
+      return;
+    }
+    // BE bắt buộc ít nhất 1 ảnh mỗi cây lúc trả (AssessReturnPlantDto.photos ≥ 1).
+    if (!form.photoUrl?.trim()) {
+      message.warning('Vui lòng chụp hoặc tải ảnh tình trạng cây lúc trả trước khi lưu.');
       return;
     }
     setSavingReturnPlantId(plantId);
@@ -549,9 +632,7 @@ export default function ProviderOrderDetailPage() {
           pest: form.hasPest,
         },
         note: form.note?.trim() || undefined,
-        photos: form.photoUrl?.trim()
-          ? [{ photoUrl: form.photoUrl.trim(), caption: 'Ảnh tình trạng cây lúc bàn giao trả' }]
-          : [],
+        photos: [{ photoUrl: form.photoUrl.trim(), caption: 'Ảnh tình trạng cây lúc bàn giao trả' }],
       });
       message.success('Đã lưu kết quả thẩm định chậu cây.');
       setReturnPlantForms((prev) => ({
@@ -664,8 +745,21 @@ export default function ProviderOrderDetailPage() {
             Đã hủy
           </Tag>
         );
+      case 'REJECTED':
+        return (
+          <Tag color="default" icon={<CloseCircleOutlined />}>
+            Đã từ chối
+          </Tag>
+        );
+      case 'EXPIRED':
+        return (
+          <Tag color="default" icon={<ClockCircleOutlined />}>
+            Quá hạn phản hồi
+          </Tag>
+        );
       default:
-        return <Tag color="default">{status}</Tag>;
+        // Trạng thái mới BE thêm mà FE chưa có nhãn → không hiện mã tiếng Anh.
+        return <Tag color="default">Đang cập nhật</Tag>;
     }
   };
 
@@ -687,6 +781,15 @@ export default function ProviderOrderDetailPage() {
       </div>
     );
   }
+
+  // Vườn còn phải ký hợp đồng (ký online lần 1): đơn chờ ký, chưa quá hạn, chưa có chữ ký của vườn.
+  const providerSignedContract = [
+    ...((order as any).agreement?.signatures ?? []),
+    ...(contractData?.signatures ?? []),
+  ].some(
+    (s: any) => (s.signerRole === 'PROVIDER' || s.role === 'PROVIDER') && (s.signedAt || s.signatureHash),
+  );
+  const canProviderSign = order.status === 'AGREEMENT_PENDING' && !order.isOverdue && !providerSignedContract;
 
   return (
     <div className="flex h-screen bg-[#F6F4FC] font-sans antialiased text-[#1E1B2E] overflow-hidden">
@@ -717,15 +820,25 @@ export default function ProviderOrderDetailPage() {
 
             {/* Top Quick Actions */}
             <div className="flex items-center gap-2 flex-wrap">
-              {order.agreement && (
-                <Button
-                  icon={<FileProtectOutlined />}
-                  onClick={handleOpenContractModal}
-                  className="!h-9 !px-3.5 !rounded-xl !bg-white !border-[#ECE7FA] !text-[#1E1B2E] hover:!bg-[#F8F6FC] font-semibold text-xs shadow-xs"
-                >
-                  Xem Hợp đồng
-                </Button>
-              )}
+              {order.agreement &&
+                (canProviderSign ? (
+                  <Button
+                    type="primary"
+                    icon={<FormOutlined />}
+                    onClick={handleOpenContractModal}
+                    className="!h-9 !px-4 !rounded-xl !bg-[#6027D2] hover:!bg-[#4E1BA8] !border-none font-semibold text-xs shadow-xs"
+                  >
+                    Xem & Ký hợp đồng
+                  </Button>
+                ) : (
+                  <Button
+                    icon={<FileProtectOutlined />}
+                    onClick={handleOpenContractModal}
+                    className="!h-9 !px-3.5 !rounded-xl !bg-white !border-[#ECE7FA] !text-[#1E1B2E] hover:!bg-[#F8F6FC] font-semibold text-xs shadow-xs"
+                  >
+                    Xem Hợp đồng
+                  </Button>
+                ))}
 
               {CALL_ELIGIBLE_STATUSES.has(order.status) && (
                 <Button
@@ -738,7 +851,13 @@ export default function ProviderOrderDetailPage() {
                 </Button>
               )}
 
-              {order.status === 'PENDING_PROVIDER' && (
+              {order.isOverdue && (
+                <Tag color="error" className="!h-9 !px-3 !rounded-xl flex items-center font-semibold text-xs !m-0">
+                  Đã quá hạn
+                </Tag>
+              )}
+
+              {!order.isOverdue && order.status === 'PENDING_PROVIDER' && (
                 <>
                   <Button
                     onClick={() => handleRespondOrder('REJECT')}
@@ -759,7 +878,7 @@ export default function ProviderOrderDetailPage() {
               )}
 
               {/* Khoản bảo đảm chỉ có sau khi khách đồng ý biên bản (phiên nhận cây sang AWAITING_DEPOSIT). */}
-              {order.status === 'HANDOVER_AWAITING_CONFIRM' && order.handoverStatus === 'AWAITING_DEPOSIT' && (
+              {!order.isOverdue && order.status === 'HANDOVER_AWAITING_CONFIRM' && order.handoverStatus === 'AWAITING_DEPOSIT' && (
                 <Button
                   type="primary"
                   icon={<DollarOutlined />}
@@ -783,7 +902,7 @@ export default function ProviderOrderDetailPage() {
               )}
 
               {/* Huỷ ở chặng nhận cây (POST /orders/:id/handover/cancel) — theo trạng thái phiên nhận cây. */}
-              {canCancelHandover(order) && (
+              {!order.isOverdue && canCancelHandover(order) && (
                 <Button
                   danger
                   icon={<StopOutlined />}
@@ -794,15 +913,51 @@ export default function ProviderOrderDetailPage() {
                 </Button>
               )}
 
+              {/* Bàn giao nhận cây — cùng nút và cùng hộp thẩm định với trang danh sách. */}
+              {!order.isOverdue && order.status === 'PAID' && (
+                <Button
+                  type="primary"
+                  icon={<EnvironmentOutlined />}
+                  loading={actionLoading === 'START_HANDOVER'}
+                  onClick={handleStartHandover}
+                  className="!h-9 !px-4 !rounded-xl !bg-[#6027D2] hover:!bg-[#4E1BA8] !border-none font-semibold text-xs shadow-xs"
+                >
+                  Bắt đầu bàn giao cây
+                </Button>
+              )}
+
+              {!order.isOverdue && order.status === 'HANDOVER_IN_PROGRESS' && (
+                <Button
+                  type="primary"
+                  icon={<AuditOutlined />}
+                  onClick={() => setHandoverOrderId(order.id)}
+                  className="!h-9 !px-4 !rounded-xl !bg-[#6027D2] hover:!bg-[#4E1BA8] !border-none font-semibold text-xs shadow-xs"
+                >
+                  Thẩm định & Bàn giao cây
+                </Button>
+              )}
+
+              {!order.isOverdue && order.status === 'HANDOVER_IN_PROGRESS' && !isAddonBlocked(order) && (
+                <Button
+                  icon={<AppstoreAddOutlined />}
+                  onClick={handleOpenAddonModal}
+                  className="!h-9 !px-4 !rounded-xl !bg-[#F5F3FF] !border !border-[#DDD6FE] !text-[#6027D2] hover:!bg-[#EDE9FE] font-semibold text-xs"
+                >
+                  + Đề xuất dịch vụ thêm
+                </Button>
+              )}
+
               {order.status === 'IN_CARE' && (
                 <>
-                  <Button
-                    icon={<AppstoreAddOutlined />}
-                    onClick={handleOpenAddonModal}
-                    className="!h-9 !px-4 !rounded-xl !bg-[#F5F3FF] !border !border-[#DDD6FE] !text-[#6027D2] hover:!bg-[#EDE9FE] font-semibold text-xs"
-                  >
-                    + Đề xuất dịch vụ thêm
-                  </Button>
+                  {!isAddonBlocked(order) && (
+                    <Button
+                      icon={<AppstoreAddOutlined />}
+                      onClick={handleOpenAddonModal}
+                      className="!h-9 !px-4 !rounded-xl !bg-[#F5F3FF] !border !border-[#DDD6FE] !text-[#6027D2] hover:!bg-[#EDE9FE] font-semibold text-xs"
+                    >
+                      + Đề xuất dịch vụ thêm
+                    </Button>
+                  )}
                   <Button
                     icon={<FormOutlined />}
                     onClick={() => router.push(`/provider/reports?orderId=${order.id}`)}
@@ -810,26 +965,50 @@ export default function ProviderOrderDetailPage() {
                   >
                     Nộp báo cáo
                   </Button>
-                  <Button
-                    icon={<EnvironmentOutlined />}
-                    loading={actionLoading === 'RETURN'}
-                    onClick={handleStartReturn}
-                    className="!h-9 !px-4 !rounded-xl !bg-[#F3EFFF] !border !border-[#DDD6FE] !text-[#6027D2] hover:!bg-[#E9D8FD] font-semibold text-xs"
-                  >
-                    Bắt đầu trả cây
-                  </Button>
+                  {/* Khách vắng chưa chọn giờ / chờ Admin xét → BE chặn return/start (409), khoá sẵn kèm lý do. */}
+                  {(() => {
+                    const blocked = returnStartBlockedReason(order);
+                    return (
+                      <>
+                        <Button
+                          icon={<EnvironmentOutlined />}
+                          loading={actionLoading === 'RETURN'}
+                          onClick={handleStartReturn}
+                          disabled={!!blocked}
+                          title={blocked ?? undefined}
+                          className="!h-9 !px-4 !rounded-xl !bg-[#F3EFFF] !border !border-[#DDD6FE] !text-[#6027D2] hover:!bg-[#E9D8FD] font-semibold text-xs disabled:!bg-[#F5F4F8] disabled:!text-[#6E6A8A] disabled:!border-[#E4E2EC]"
+                        >
+                          Bắt đầu trả cây
+                        </Button>
+                        {blocked && <span className="text-xs text-[#4B4764] self-center">{blocked}</span>}
+                      </>
+                    );
+                  })()}
                 </>
               )}
 
               {order.status === 'RETURN_IN_PROGRESS' && (
-                <Button
-                  type="primary"
-                  icon={<AuditOutlined />}
-                  onClick={handleOpenReturnModal}
-                  className="!h-9 !px-5 !rounded-xl !bg-[#6027D2] hover:!bg-[#4E1BA8] !border-none font-semibold text-xs text-white shadow-xs"
-                >
-                  Ghi nhận & Hoàn tất trả cây
-                </Button>
+                <>
+                  <Button
+                    type="primary"
+                    icon={<AuditOutlined />}
+                    onClick={handleOpenReturnModal}
+                    className="!h-9 !px-5 !rounded-xl !bg-[#6027D2] hover:!bg-[#4E1BA8] !border-none font-semibold text-xs text-white shadow-xs"
+                  >
+                    Ghi nhận & Hoàn tất trả cây
+                  </Button>
+                  <Button
+                    icon={<CloseCircleOutlined />}
+                    onClick={() => {
+                      // Mở hộp "Trả cây" ở thẳng chế độ "Không giao được cây" (cùng 1 hộp với phần ghi nhận).
+                      handleOpenReturnModal();
+                      setReturnView('cancel');
+                    }}
+                    className="!h-9 !px-4 !rounded-xl !bg-white !border !border-[#FDE68A] !text-[#B45309] hover:!bg-[#FFFBEB] font-semibold text-xs"
+                  >
+                    Huỷ phiên trả
+                  </Button>
+                </>
               )}
 
               {order.status === 'DISPUTED' && (
@@ -867,6 +1046,15 @@ export default function ProviderOrderDetailPage() {
 
           {/* Hạn chót của bước hiện tại (trả lời đơn / ký HĐ / thanh toán / tới lấy cây) */}
           <OrderDeadline order={order} className="!rounded-2xl !p-3" />
+
+          {/* Chặng trả cây: hạn chốt biên bản 24 giờ, khách vắng, chờ Admin xét (BE returnSchedule) */}
+          <ReturnSchedulePanel order={order} />
+
+          {/* Khách lấy cây về sớm: số ngày đã chăm, tiền công vườn được tính (BE earlyReturn) */}
+          <EarlyReturnInfo order={order} />
+
+          {/* Admin chốt khách bỏ cây: vườn giữ cây 14 ngày, bấm khi khách tới lấy (BE abandonment) */}
+          <AbandonedOrderInfo order={order} onChanged={() => loadData(true)} />
 
           {/* Đơn đã huỷ: lý do, ai huỷ, có tính lỗi cho vườn không, tiền đi đâu — tự ẩn với trạng thái khác */}
           <CancelledOrderInfo order={order} />
@@ -966,6 +1154,10 @@ export default function ProviderOrderDetailPage() {
                     <CopyOutlined />
                   </button>
                   {getStatusBadge(order.status, order.handoverStatus)}
+                  {order.serviceEndAt && !order.abandonment && (
+                    <Tag color="purple" className="!rounded-md">Khách lấy cây về sớm</Tag>
+                  )}
+                  {order.abandonment && <Tag color="error" className="!rounded-md">Khách bỏ cây</Tag>}
                 </div>
                 <p className="text-xs text-[#8B86A4] mt-1">
                   Khởi tạo lúc: {order.createdAt ? new Date(order.createdAt).toLocaleString('vi-VN') : '--'}
@@ -1037,7 +1229,7 @@ export default function ProviderOrderDetailPage() {
                       <p className="text-[11.5px] text-[#6E6A8A] flex items-center gap-1">
                         <CalendarOutlined className="text-[#6027D2]" /> Hẹn tiếp nhận:{' '}
                         <strong className="text-[#1E1B2E]">
-                          {new Date(order.scheduledPickupAt).toLocaleDateString('vi-VN')}
+                          {dayjs(order.scheduledPickupAt).format('HH:mm D/M/YYYY')}
                         </strong>
                       </p>
                     )}
@@ -1101,18 +1293,30 @@ export default function ProviderOrderDetailPage() {
                   <span className="font-bold text-[#1E1B2E]">
                     Báo cáo định kỳ ({order.reportFrequencySnapshot || order.servicePackage?.reportFrequencyDays || '--'} ngày/lần):
                   </span>
+                  {/* Mẫu số = totalPeriods: BE đã bỏ các kỳ huỷ do khách lấy sớm */}
                   <span className="font-semibold text-[#6027D2]">
-                    {order.careReportSchedule ? `${order.careReportSchedule.submittedCount || 0} / ${order.careReportSchedule.expectedCount || '--'} kỳ đã nộp` : 'Theo dõi qua app'}
+                    {order.careReportSchedule ? `Đã nộp ${order.careReportSchedule.submittedCount} / ${order.careReportSchedule.totalPeriods} kỳ` : 'Theo dõi qua app'}
                   </span>
+                  {(order.careReportSchedule?.missedCount ?? 0) > 0 && (
+                    <span className="px-2 py-0.5 rounded-full bg-rose-50 border border-rose-200 text-rose-700 font-semibold whitespace-nowrap">
+                      Bỏ lỡ {order.careReportSchedule.missedCount} kỳ
+                    </span>
+                  )}
                 </div>
-                {order.careReportSchedule?.nextDueAt && (
+                {order.careReportSchedule?.finalReportRequired ? (
+                  <p className="text-[11.5px] text-rose-600 font-semibold">Đã hết hạn chăm: nộp báo cáo kỳ cuối trước khi trả cây.</p>
+                ) : order.careReportSchedule?.nextReportDueAt ? (
                   <p className="text-[11.5px] text-[#6E6A8A]">
-                    Hạn nộp kỳ tiếp theo: <strong className={order.careReportSchedule.isNextOverdue ? 'text-red-600 font-bold' : 'text-[#1E1B2E]'}>
-                      {new Date(order.careReportSchedule.nextDueAt).toLocaleDateString('vi-VN')}
+                    Hạn nộp kỳ tiếp theo:{' '}
+                    <strong className="text-[#1E1B2E]">
+                      {/* Đơn có gói chi tiết: BE trả mốc 00:00 hôm sau ngày cuối cửa sổ → lùi 1 phút cho ra đúng ngày cuối */}
+                      {(order.packageSnapshot
+                        ? dayjs(order.careReportSchedule.nextReportDueAt).subtract(1, 'minute')
+                        : dayjs(order.careReportSchedule.nextReportDueAt)
+                      ).format('HH:mm DD/MM/YYYY')}
                     </strong>
-                    {order.careReportSchedule.isNextOverdue && ' (Đã đến hạn nộp)'}
                   </p>
-                )}
+                ) : null}
               </div>
 
               {order.status === 'IN_CARE' && (
@@ -1126,6 +1330,11 @@ export default function ProviderOrderDetailPage() {
                 </Button>
               )}
             </div>
+
+            {/* Lịch chăm của đơn (GET /orders/:id/care-calendar) — chỉ khi đơn đã nhận cây */}
+            {['IN_CARE', 'RETURN_IN_PROGRESS', 'RETURN_AWAITING_CONFIRM', 'COMPLETED', 'DISPUTED'].includes(order.status) && (
+              <OrderCarePlan orderId={order.id} refreshKey={order.updatedAt} />
+            )}
           </div>
 
           {/* 3. Financial Breakdown Card */}
@@ -1161,71 +1370,10 @@ export default function ProviderOrderDetailPage() {
               </div>
             </div>
 
-            {/* Quyết toán khi đơn hoàn tất — đọc số BE đã chia (settlement), không tự tính lại. */}
-            {order.status === 'COMPLETED' && order.settlement?.providerReceives != null && (() => {
-              const s = order.settlement;
-              const vnd = (v: string | number | null | undefined) => `${Number(v || 0).toLocaleString('vi-VN')} VNĐ`;
-              const compensation = Number(s.compensationAmount || 0);
-              const deposit = order.securityDeposit?.status === 'PAID' ? Number(order.securityDeposit.amount || 0) : 0;
-              const depositReturn = Math.max(0, deposit - compensation);
-              const payout = s.payout;
-              return (
-                <div className="p-4 rounded-2xl bg-emerald-50/60 border border-emerald-200 text-xs space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="font-bold text-sm text-emerald-900">Quyết toán đơn</span>
-                    {payout && (
-                      <div className="flex items-center gap-2">
-                        <Tag color={payout.status === 'PAID' ? 'success' : 'gold'} className="!m-0 !rounded-lg">
-                          {payout.status === 'PAID'
-                            ? `Đã chuyển khoản${payout.paidAt ? ` lúc ${new Date(payout.paidAt).toLocaleString('vi-VN')}` : ''}`
-                            : `Admin chuyển khoản từ ${new Date(payout.eligibleAt).toLocaleString('vi-VN')}`}
-                        </Tag>
-                        {payout.receiptUrl && (
-                          <div className="flex items-center gap-1.5 bg-white px-2 py-1 rounded-lg border border-emerald-200">
-                            <span className="text-[11px] text-emerald-800 font-semibold">Biên lai:</span>
-                            <Image
-                              src={payout.receiptUrl}
-                              alt="Biên lai chuyển khoản"
-                              width={24}
-                              height={24}
-                              className="rounded object-cover"
-                            />
-                          </div>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
-                    <div>
-                      <span className="text-[#6E6A8A] block text-[11px]">Tiền công (gồm add-on):</span>
-                      <span className="font-bold text-sm text-[#1E1B2E] mt-0.5 block">{vnd(s.serviceAmount)}</span>
-                    </div>
-                    <div>
-                      <span className="text-[#6E6A8A] block text-[11px]">Phí nền tảng (12%):</span>
-                      <span className="font-bold text-sm text-rose-600 mt-0.5 block">-{vnd(s.providerFee)}</span>
-                    </div>
-                    <div>
-                      <span className="text-[#6E6A8A] block text-[11px]">Phí lấy cây:</span>
-                      <span className="font-bold text-sm text-[#1E1B2E] mt-0.5 block">+{vnd(s.pickupFee)}</span>
-                    </div>
-                    <div>
-                      <span className="text-[#6E6A8A] block text-[11px]">Nhà vườn nhận:</span>
-                      <span className="font-extrabold text-base text-emerald-700 mt-0.5 block">{vnd(s.providerReceives)}</span>
-                    </div>
-                  </div>
-                  <ul className="m-0 pl-4 space-y-0.5 text-[11px] text-[#4B4764]">
-                    {Number(s.refundAmount || 0) > 0 && (
-                      <li>Đã hoàn cho khách (tiền công cây bị từ chối / tranh chấp, gồm 6%): {vnd(s.refundAmount)}</li>
-                    )}
-                    {compensation > 0 && <li>Đền khách từ tiền bảo đảm: {vnd(compensation)}</li>}
-                    {deposit > 0 && <li>Tiền bảo đảm trả lại cho vườn: {vnd(depositReturn)}</li>}
-                    {Number(s.declaredForfeitReceived || 0) > 0 && (
-                      <li>Tiền khai giá của khách chuyển cho vườn: {vnd(s.declaredForfeitReceived)}</li>
-                    )}
-                  </ul>
-                </div>
-              );
-            })()}
+            {/* Tiền về tài khoản nhà vườn khi đơn đã chia tiền — đọc số BE đã chia, trạng thái chuyển từng khoản. */}
+            {order.status === 'COMPLETED' && <ProviderPayoutStatus order={order} />}
+            {/* Đơn chưa hoàn tất mà đã có khoản trả về vườn (vd vườn nộp dư tiền bảo đảm) → khối rút gọn. */}
+            <ProviderEarlyPayouts order={order} />
           </div>
 
           {/* 4. Add-on Services Section (Dịch vụ phát sinh ngoài gói) */}
@@ -1237,7 +1385,7 @@ export default function ProviderOrderDetailPage() {
                 </div>
                 <div>
                   <h3 className="font-bold text-base text-[#1E1B2E]">
-                    Dịch vụ phát sinh ngoài gói (Add-on)
+                    Dịch vụ thêm ngoài gói
                   </h3>
                   <p className="text-xs text-[#8B86A4]">
                     Tổng cộng: <strong>{addons.length}</strong> đề xuất dịch vụ
@@ -1245,7 +1393,17 @@ export default function ProviderOrderDetailPage() {
                 </div>
               </div>
 
-              {order.status === 'IN_CARE' && (
+              {order.status === 'HANDOVER_IN_PROGRESS' && !isAddonBlocked(order) && (
+                <Button
+                  icon={<AppstoreAddOutlined />}
+                  onClick={handleOpenAddonModal}
+                  className="!h-9 !px-4 !rounded-xl !bg-[#F5F3FF] !border !border-[#DDD6FE] !text-[#6027D2] hover:!bg-[#EDE9FE] font-semibold text-xs"
+                >
+                  + Đề xuất dịch vụ thêm
+                </Button>
+              )}
+
+              {order.status === 'IN_CARE' && !isAddonBlocked(order) && (
                 <Button
                   type="primary"
                   icon={<AppstoreAddOutlined />}
@@ -1254,6 +1412,9 @@ export default function ProviderOrderDetailPage() {
                 >
                   + Đề xuất dịch vụ thêm
                 </Button>
+              )}
+              {(order.status === 'IN_CARE' || order.status === 'HANDOVER_IN_PROGRESS') && isAddonBlocked(order) && (
+                <span className="text-xs text-[#6E6A8A] max-w-xs">{addonBlockedReason(order)}</span>
               )}
             </div>
 
@@ -1267,9 +1428,10 @@ export default function ProviderOrderDetailPage() {
                 <p className="text-sm font-semibold text-[#4B4764]">
                   Đơn hàng này chưa có dịch vụ phát sinh ngoài gói nào.
                 </p>
-                {order.status === 'IN_CARE' && (
+                {(order.status === 'IN_CARE' || order.status === 'HANDOVER_IN_PROGRESS') && !isAddonBlocked(order) && (
                   <p className="text-xs text-[#8B86A4] max-w-lg mx-auto">
-                    Trong quá trình chăm sóc nếu phát hiện cây bị nấm bệnh, cần thay chậu, phun thuốc đặc trị... nhà vườn hãy bấm nút <strong>"+ Đề xuất dịch vụ thêm"</strong> để gửi báo giá cho khách duyệt.
+                    Trong quá trình khám nhận cây hoặc chăm sóc nếu phát hiện cây bị nấm bệnh, cần thay chậu, phun thuốc đặc trị... nhà vườn hãy bấm nút <strong>"+ Đề xuất dịch vụ thêm"</strong> để gửi báo giá cho khách duyệt.
+                    {order.status === 'HANDOVER_IN_PROGRESS' && ' (Khách sẽ xác nhận và thanh toán sau khi cây vào giai đoạn Đang chăm sóc).'}
                   </p>
                 )}
               </div>
@@ -1357,6 +1519,22 @@ export default function ProviderOrderDetailPage() {
                         )}
                       </div>
 
+                      {/* Lý do hết hạn / tự đóng add-on */}
+                      {ad.status === 'EXPIRED' && (
+                        <div className="p-3.5 rounded-xl bg-gray-50 border border-gray-200 text-xs text-gray-700">
+                          <strong>Lý do đóng đề xuất: </strong>
+                          {ad.expiredReason === 'ORDER_CANCELLED'
+                            ? 'Đơn hàng đã bị huỷ.'
+                            : ad.expiredReason === 'PLANT_REJECTED'
+                            ? 'Chậu cây tương ứng đã bị từ chối tiếp nhận lúc bàn giao.'
+                            : ad.expiredReason === 'ORDER_RETURNING'
+                            ? 'Đơn hàng đã chuyển sang giai đoạn trả cây.'
+                            : ad.expiredReason === 'NOT_PAID'
+                            ? 'Khách chưa thanh toán trong thời hạn quy định.'
+                            : 'Hết hạn phản hồi từ khách hàng.'}
+                        </div>
+                      )}
+
                       {/* Vườn đã trả lại add-on: khách được hoàn giá + 6% */}
                       {ad.status === 'REFUNDED' && (
                         <div className="p-4 rounded-xl bg-blue-50 border border-blue-200 text-xs text-blue-900 space-y-1.5">
@@ -1371,7 +1549,7 @@ export default function ProviderOrderDetailPage() {
                           )}
                           <p>
                             Khách được hoàn <strong>{Number(ad.amountDue || 0).toLocaleString('vi-VN')} đ</strong>{' '}
-                            (giá + phí 6%). Add-on này không tính vào tiền vườn nhận.
+                            (giá + phí 6%). Dịch vụ thêm này không tính vào tiền vườn nhận.
                           </p>
                         </div>
                       )}
@@ -1387,22 +1565,7 @@ export default function ProviderOrderDetailPage() {
                             {ad.donePlantHealth && (
                               <div className="flex items-center gap-1.5">
                                 <span className="text-xs text-emerald-800 font-semibold">Tình trạng cây sau khi làm:</span>
-                                <Tag
-                                  color={
-                                    ad.donePlantHealth === 'GOOD'
-                                      ? 'green'
-                                      : ad.donePlantHealth === 'AVERAGE'
-                                      ? 'gold'
-                                      : 'red'
-                                  }
-                                  className="!m-0 !text-xs !font-medium"
-                                >
-                                  {ad.donePlantHealth === 'GOOD'
-                                    ? '🌿 Tốt'
-                                    : ad.donePlantHealth === 'AVERAGE'
-                                    ? '🌱 Trung bình'
-                                    : '🥀 Kém'}
-                                </Tag>
+                                <PlantHealthTag value={ad.donePlantHealth} />
                               </div>
                             )}
                           </div>
@@ -1607,6 +1770,13 @@ export default function ProviderOrderDetailPage() {
           onClose={() => setCancelHandoverOpen(false)}
           onCancelled={() => loadData()}
         />
+
+        {/* Thẩm định & bàn giao nhận cây — dùng chung với trang danh sách */}
+        <HandoverAssessModal
+          orderId={handoverOrderId}
+          onClose={() => setHandoverOrderId(null)}
+          onChanged={() => loadData(true)}
+        />
       </div>
 
       {/* Modal: Trả lại add-on đã thanh toán */}
@@ -1763,7 +1933,7 @@ export default function ProviderOrderDetailPage() {
                 <input
                   type="file"
                   accept="image/*"
-                  className="hidden"
+                  style={{ display: "none" }}
                   onChange={handleUploadAddonPhoto}
                   disabled={addonUploading}
                 />
@@ -1831,21 +2001,7 @@ export default function ProviderOrderDetailPage() {
                   ({selectedAddonForComplete.plant.name || 'Cây trong đề xuất'})
                 </span>
               </label>
-              <Radio.Group
-                value={completePlantHealth}
-                onChange={(e) => setCompletePlantHealth(e.target.value)}
-                className="w-full flex gap-3"
-              >
-                <Radio.Button value="GOOD" className="!rounded-lg !text-xs !font-medium">
-                  🌿 Tốt
-                </Radio.Button>
-                <Radio.Button value="AVERAGE" className="!rounded-lg !text-xs !font-medium">
-                  🌱 Trung bình
-                </Radio.Button>
-                <Radio.Button value="POOR" className="!rounded-lg !text-xs !font-medium">
-                  🥀 Kém
-                </Radio.Button>
-              </Radio.Group>
+              <PlantHealthPicker value={completePlantHealth} onChange={setCompletePlantHealth} />
             </div>
           )}
 
@@ -1880,7 +2036,7 @@ export default function ProviderOrderDetailPage() {
                 <input
                   type="file"
                   accept="image/*"
-                  className="hidden"
+                  style={{ display: "none" }}
                   onChange={handleUploadCompletePhoto}
                   disabled={completeUploading}
                 />
@@ -1917,14 +2073,46 @@ export default function ProviderOrderDetailPage() {
         width={840}
         centered
         footer={
-          <div className="flex items-center justify-between pt-2">
-            <span className="text-xs text-[#8B86A4]">
-              Trạng thái: <strong>{contractData?.status || 'Chưa xác định'}</strong>
-            </span>
-            <Button onClick={() => setContractModalOpen(false)} className="!rounded-xl">
-              Đóng
-            </Button>
-          </div>
+          canProviderSign && contractData && !contractLoading ? (
+            <div className="flex items-center justify-between gap-3 pt-2 flex-wrap">
+              <Checkbox
+                checked={confirmSignChecked}
+                disabled={!contractRead.reachedEnd}
+                onChange={(e) => setConfirmSignChecked(e.target.checked)}
+                className="text-xs"
+              >
+                {contractRead.reachedEnd ? (
+                  'Tôi đã đọc và đồng ý toàn bộ điều khoản hợp đồng.'
+                ) : (
+                  <span className="text-[#B45309]">Lướt hết hợp đồng tới cuối để có thể ký.</span>
+                )}
+              </Checkbox>
+              <div className="flex items-center gap-2">
+                <Button onClick={() => setContractModalOpen(false)} className="!rounded-xl">
+                  Đóng
+                </Button>
+                <Button
+                  type="primary"
+                  icon={<FormOutlined />}
+                  loading={signingContract}
+                  disabled={!contractRead.reachedEnd || !confirmSignChecked}
+                  onClick={handleSignContract}
+                  className="!rounded-xl !font-semibold"
+                >
+                  Ký hợp đồng
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <div className="flex items-center justify-between pt-2">
+              <span className="text-xs text-[#8B86A4]">
+                Trạng thái: <strong>{contractData?.status || 'Chưa xác định'}</strong>
+              </span>
+              <Button onClick={() => setContractModalOpen(false)} className="!rounded-xl">
+                Đóng
+              </Button>
+            </div>
+          )
         }
       >
         {contractLoading ? (
@@ -1933,179 +2121,51 @@ export default function ProviderOrderDetailPage() {
             <p className="mt-3 text-xs text-[#8B86A4]">Đang tải hợp đồng...</p>
           </div>
         ) : contractData ? (
-          (() => {
-            const customerParty =
-              contractData.parties?.customer ||
-              contractData.customerParty ||
-              contractData.termsSnapshot?.parties?.customer ||
-              order?.customer?.account ||
-              {};
-            const providerParty =
-              contractData.parties?.provider ||
-              contractData.providerParty ||
-              contractData.termsSnapshot?.parties?.provider ||
-              profile ||
-              {};
-
-            const isSignedStatus =
-              contractData?.status === 'SIGNED' ||
-              [
-                'AWAITING_PAYMENT',
-                'PAID',
-                'HANDOVER_IN_PROGRESS',
-                'HANDOVER_AWAITING_CONFIRM',
-                'IN_CARE',
-                'RETURN_IN_PROGRESS',
-                'RETURN_AWAITING_CONFIRM',
-                'COMPLETED',
-                'DISPUTED',
-              ].includes(order?.status);
-
-            const customerSig = contractData.signatures?.find(
-              (s: any) => s.role === 'CUSTOMER' || s.signerRole === 'CUSTOMER'
-            );
-            const isCustomerSigned =
-              Boolean(customerSig?.signedAt || customerSig?.signatureHash) || isSignedStatus;
-
-            const providerSig = contractData.signatures?.find(
-              (s: any) => s.role === 'PROVIDER' || s.signerRole === 'PROVIDER'
-            );
-            const isProviderSigned =
-              Boolean(providerSig?.signedAt || providerSig?.signatureHash) || isSignedStatus;
-
-            return (
-              <div className="space-y-4 max-h-[70vh] overflow-y-auto pr-1 text-xs text-[#4B4764] leading-relaxed">
-                <div className="bg-[#FAF8FE] p-4 rounded-2xl border border-[#ECE7FA]">
-                  <h4 className="font-bold text-sm text-[#1E1B2E] text-center uppercase tracking-wider mb-2">
-                    HỢP ĐỒNG DỊCH VỤ CHĂM SÓC HOA LAN ĐIỆN TỬ
-                  </h4>
-                  <p className="text-center text-xs text-[#1E1B2E]">
-                    Số HĐ: <strong className="font-mono">{contractData.agreementNo}</strong>
-                  </p>
-                </div>
-
-                {/* Parties */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div className="p-3.5 rounded-xl bg-white border border-[#ECE7FA] space-y-1">
-                    <span className="font-bold text-[#6027D2] block">BÊN GỬI CHĂM SÓC (BÊN A)</span>
-                    <p>Khách hàng: <strong>{customerParty.fullName || 'Khách hàng'}</strong></p>
-                    <p>SĐT: {customerParty.phone || order?.customer?.account?.phone || '--'}</p>
-                    <p>Ngày sinh: {customerParty.dateOfBirth || '--'}</p>
-                    <p>Quê quán: {customerParty.placeOfOrigin || '--'}</p>
-                    {customerParty.address && <p>Địa chỉ: {customerParty.address}</p>}
-                  </div>
-
-                  <div className="p-3.5 rounded-xl bg-white border border-[#ECE7FA] space-y-1">
-                    <span className="font-bold text-[#6027D2] block">BÊN NHẬN CHĂM SÓC (BÊN B)</span>
-                    <p>Nhà vườn: <strong>{providerParty.fullName || providerParty.displayName || profile?.displayName || 'Nhà vườn'}</strong></p>
-                    <p>SĐT: {providerParty.phone || profile?.phone || '--'}</p>
-                    <p>Ngày sinh: {providerParty.dateOfBirth || '--'}</p>
-                    <p>Quê quán: {providerParty.placeOfOrigin || '--'}</p>
-                    <p>Địa chỉ vườn: {providerParty.address || profile?.address || '--'}</p>
-                  </div>
-                </div>
-
-                {/* Clauses */}
-                <div className="p-4 rounded-xl bg-white border border-[#ECE7FA] space-y-3">
-                  <h5 className="font-bold text-xs uppercase tracking-wider text-[#1E1B2E]">Các điều khoản chính:</h5>
-                  <div className="space-y-2 text-[#4B4764]">
-                    <p><strong>1. Trách nhiệm chăm sóc:</strong> Bên B cam kết thực hiện đúng quy trình chuyên môn, bảo quản chậu lan của Bên A trong điều kiện tiêu chuẩn.</p>
-                    <p><strong>2. Báo cáo định kỳ:</strong> Bên B có nghĩa vụ chụp ảnh và gửi báo cáo tiến độ chăm sóc đúng tần suất đã thỏa thuận trên hệ thống LanCare.</p>
-                    <p><strong>3. Dịch vụ phát sinh:</strong> Bất kỳ dịch vụ nào ngoài gói phải được Bên B đề xuất và Bên A phê duyệt thanh toán thông qua hệ thống trước khi thực hiện.</p>
-                    <p><strong>4. Cam kết bồi thường 100%:</strong> Trong trường hợp chậu lan bị chết, mất hoặc hư hại do lỗi bên chăm sóc, Bên B chịu trách nhiệm bồi thường tối đa 100% giá trị đã khai báo (cây không khai giá: tối đa 2 lần giá gói).</p>
-                  </div>
-                </div>
-
-                {/* Signatures */}
-                <div className="p-4 rounded-xl bg-white border border-[#ECE7FA]">
-                  <h5 className="font-bold text-xs uppercase tracking-wider text-[#1E1B2E] mb-3">Chữ ký điện tử:</h5>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-center">
-                    <div
-                      className={`p-4 rounded-xl border-2 transition-all ${
-                        isCustomerSigned
-                          ? 'bg-[#F0FDF4] border-[#16A34A]/40'
-                          : 'bg-gray-50 border-gray-200'
-                      }`}
-                    >
-                      <span className="text-[11px] font-bold text-[#6027D2] uppercase tracking-wider block">
-                        ĐẠI DIỆN BÊN A (KHÁCH HÀNG)
-                      </span>
-                      <p className="font-bold text-sm text-[#1E1B2E] mt-2 mb-2">
-                        {customerSig?.fullName || customerParty.fullName || 'Khách hàng'}
-                      </p>
-                      {isCustomerSigned ? (
-                        <div className="space-y-1">
-                          <Tag color="green" className="font-extrabold px-3 py-1 text-xs uppercase tracking-wide">
-                            ✓ ĐÃ KÝ ĐIỆN TỬ
-                          </Tag>
-                          <p className="text-[11px] text-gray-500 mt-1">
-                            {customerSig?.signedAt
-                              ? `Ký lúc: ${new Date(customerSig.signedAt).toLocaleString('vi-VN')}`
-                              : 'Đã xác nhận ký trực tuyến'}
-                          </p>
-                        </div>
-                      ) : (
-                        <Tag color="default" className="text-xs italic py-0.5">
-                          Đang chờ Bên A ký điện tử
-                        </Tag>
-                      )}
-                    </div>
-
-                    <div
-                      className={`p-4 rounded-xl border-2 transition-all ${
-                        isProviderSigned
-                          ? 'bg-[#F0FDF4] border-[#16A34A]/40'
-                          : 'bg-gray-50 border-gray-200'
-                      }`}
-                    >
-                      <span className="text-[11px] font-bold text-[#16A34A] uppercase tracking-wider block">
-                        ĐẠI DIỆN BÊN B (NHÀ VƯỜN)
-                      </span>
-                      <p className="font-bold text-sm text-[#1E1B2E] mt-2 mb-2">
-                        {providerSig?.fullName || providerParty.fullName || profile?.displayName || 'Nhà vườn'}
-                      </p>
-                      {isProviderSigned ? (
-                        <div className="space-y-1">
-                          <Tag color="green" className="font-extrabold px-3 py-1 text-xs uppercase tracking-wide">
-                            ✓ ĐÃ KÝ ĐIỆN TỬ
-                          </Tag>
-                          <p className="text-[11px] text-gray-500 mt-1">
-                            {providerSig?.signedAt
-                              ? `Ký lúc: ${new Date(providerSig.signedAt).toLocaleString('vi-VN')}`
-                              : 'Đã xác nhận ký điện tử'}
-                          </p>
-                        </div>
-                      ) : (
-                        <Tag color="warning" className="text-xs font-medium py-0.5">
-                          Chưa ký điện tử
-                        </Tag>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              </div>
-            );
-          })()
+          // Cùng nội dung hợp đồng với trang danh sách đơn (ContractDocument); khung cuộn giữ để biết đã lướt hết trước khi ký.
+          <div ref={contractRead.ref} onScroll={contractRead.onScroll} className="max-h-[70vh] overflow-y-auto pr-1">
+            <ContractDocument contractData={contractData} orderStatus={order?.status} />
+          </div>
         ) : null}
       </Modal>
 
       {/* Modal: Return Handover */}
       <Modal
         title={
-          <div className="flex items-center gap-2 text-base font-bold text-[#1E1B2E]">
-            <AuditOutlined className="text-[#6027D2]" />
-            <span>Thẩm định hiện trạng & Bàn giao trả cây</span>
-          </div>
+          returnView === 'cancel' ? (
+            <div className="flex items-center gap-2 text-base font-bold text-[#1E1B2E]">
+              <Button
+                size="small"
+                aria-label="Quay lại ghi nhận trả cây"
+                icon={<ArrowLeftOutlined />}
+                onClick={() => setReturnView('record')}
+                className="!rounded-lg"
+              />
+              <span>Không giao được cây · Đơn {order.orderCode}</span>
+            </div>
+          ) : (
+            <div className="flex items-center gap-2 text-base font-bold text-[#1E1B2E]">
+              <AuditOutlined className="text-[#6027D2]" />
+              <span>Thẩm định hiện trạng & Bàn giao trả cây</span>
+            </div>
+          )
         }
         open={returnModalOpen}
         onCancel={() => setReturnModalOpen(false)}
         width={800}
         centered
         footer={
-          <div className="flex items-center justify-between pt-2">
-            <span className="text-xs text-[#8B86A4]">
-              * Bấm <strong>"Lưu thẩm định chậu này"</strong> cho từng cây trước khi hoàn tất.
-            </span>
+          returnView === 'cancel' ? null : (
+          <div className="flex flex-col gap-3 pt-2">
+          {/* Số tiền vườn dự kiến nhận — ngay trên nút gửi khách xác nhận. */}
+          <ReturnPayoutPreview order={order} addons={addons} />
+          <div className="flex items-center justify-between gap-3 flex-wrap">
+            <Button
+              type="link"
+              onClick={() => setReturnView('cancel')}
+              className="!px-0 !text-[#B45309] !font-bold"
+            >
+              Không giao được cây?
+            </Button>
             <div className="flex items-center gap-2">
               <Button onClick={() => setReturnModalOpen(false)}>Đóng</Button>
               <Button
@@ -2118,8 +2178,20 @@ export default function ProviderOrderDetailPage() {
               </Button>
             </div>
           </div>
+          </div>
+          )
         }
       >
+        {returnView === 'cancel' ? (
+          <ReturnCancelPanel
+            order={order}
+            onClose={() => setReturnModalOpen(false)}
+            onCancelled={() => {
+              setReturnModalOpen(false);
+              loadData(true);
+            }}
+          />
+        ) : (
         <div className="space-y-4 max-h-[70vh] overflow-y-auto pr-1 pt-2">
           {order.plants?.map((plant: any, idx: number) => {
             const form = returnPlantForms[plant.id] || {
@@ -2182,6 +2254,64 @@ export default function ProviderOrderDetailPage() {
 
                 <div>
                   <label className="text-xs font-semibold text-[#1E1B2E] block mb-1">
+                    Ảnh tình trạng cây lúc trả <span className="text-rose-500">*</span>
+                  </label>
+                  {form.photoUrl ? (
+                    <div className="flex items-center gap-3 flex-wrap">
+                      <Image
+                        src={form.photoUrl}
+                        alt="Ảnh trả cây"
+                        width={84}
+                        height={84}
+                        className="rounded-xl object-cover border border-[#ECE7FA]"
+                      />
+                      <div className="flex items-center gap-2">
+                        <label className="cursor-pointer inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-[#DDD6FE] text-xs font-semibold text-[#6027D2] hover:bg-[#EDE9FE]">
+                          {uploadingReturnPlantId === plant.id ? <Spin size="small" /> : <UploadOutlined />}
+                          <span>Đổi ảnh khác</span>
+                          <input
+                            type="file"
+                            accept="image/jpeg,image/png,image/webp"
+                            style={{ display: 'none' }}
+                            onChange={(e) => {
+                              handleUploadReturnPhoto(plant.id, e.target.files?.[0]);
+                              e.target.value = '';
+                            }}
+                          />
+                        </label>
+                        <Button
+                          size="small"
+                          danger
+                          onClick={() =>
+                            setReturnPlantForms((prev) => ({
+                              ...prev,
+                              [plant.id]: { ...prev[plant.id], photoUrl: '', saved: false },
+                            }))
+                          }
+                        >
+                          Xóa ảnh
+                        </Button>
+                      </div>
+                    </div>
+                  ) : (
+                    <label className="cursor-pointer inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white border border-dashed border-[#C4B5FD] text-xs font-semibold text-[#6027D2] hover:bg-[#F5F3FF]">
+                      {uploadingReturnPlantId === plant.id ? <Spin size="small" /> : <UploadOutlined />}
+                      <span>Chụp / tải ảnh cây lên</span>
+                      <input
+                        type="file"
+                        accept="image/jpeg,image/png,image/webp"
+                        style={{ display: 'none' }}
+                        onChange={(e) => {
+                          handleUploadReturnPhoto(plant.id, e.target.files?.[0]);
+                          e.target.value = '';
+                        }}
+                      />
+                    </label>
+                  )}
+                </div>
+
+                <div>
+                  <label className="text-xs font-semibold text-[#1E1B2E] block mb-1">
                     Ghi chú thêm
                   </label>
                   <Input
@@ -2224,6 +2354,7 @@ export default function ProviderOrderDetailPage() {
             );
           })}
         </div>
+        )}
       </Modal>
 
       {/* Dispute Room Modal */}
@@ -2280,7 +2411,7 @@ export default function ProviderOrderDetailPage() {
                         : 'green'
                     }
                   >
-                    {disputeDetail.status}
+                    {disputeDetail.status === 'NEGOTIATING' ? 'Đang thương lượng' : disputeDetail.status === 'ADMIN_REVIEW' ? 'Chờ admin phân xử' : 'Đã giải quyết'}
                   </Tag>
                 </div>
                 {disputeDetail.status === 'NEGOTIATING' && disputeDetail.negotiationDueAt && (
@@ -2431,7 +2562,7 @@ export default function ProviderOrderDetailPage() {
                           accept="image/*"
                           disabled={disputeEvidenceUploading}
                           onChange={handleUploadProviderEvidence}
-                          className="hidden"
+                          style={{ display: "none" }}
                         />
                       </label>
                     )}
