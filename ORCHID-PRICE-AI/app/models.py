@@ -6,6 +6,9 @@ from pydantic import BaseModel, Field, HttpUrl, field_validator
 
 class PriceUnit(StrEnum):
     MATURE_PLANT = "mature_plant"
+    BRANCH = "branch"
+    SEEDLING = "seedling"
+    KILOGRAM = "kilogram"
 
 
 class HealthResponse(BaseModel):

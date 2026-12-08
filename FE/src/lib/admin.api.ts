@@ -123,6 +123,7 @@ export interface VerifyDecisionPayload {
 
 export interface OrchidPriceSummary {
   species: string;
+  unit: 'mature_plant' | 'branch' | 'seedling' | 'kilogram';
   observation_count: number;
   source_count: number;
   latest_price_vnd: number | null;
@@ -136,6 +137,7 @@ export interface OrchidPriceSummary {
 export interface OrchidPriceObservation {
   species: string;
   price_vnd: number;
+  unit: 'mature_plant' | 'branch' | 'seedling' | 'kilogram';
   observed_date: string;
   source_name: string;
   source_url: string;
