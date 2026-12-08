@@ -22,18 +22,39 @@ export function TaskChip({ category }: { category: string }) {
   );
 }
 
-/** Lịch dự kiến của GÓI (chưa có ngày thật): mỗi dòng = 1 ngày có việc / ngày báo cáo. */
-export default function CareCalendarView({ days, note, maxHeight = 320 }: { days: CareCalendarDay[]; note?: string; maxHeight?: number }) {
-  if (days.length === 0) {
+/**
+ * Lịch dự kiến của GÓI (chưa có ngày thật): đủ từ ngày 1 tới ngày cuối gói — ngày không có việc vẫn hiện
+ * (ghi mờ) để thấy rõ nhịp lặp, ví dụ tưới cách ngày. Dữ liệu từng ngày y như BE trả.
+ */
+export default function CareCalendarView({
+  days: taskDays,
+  durationDays,
+  note,
+  maxHeight = 320,
+}: {
+  days: CareCalendarDay[];
+  durationDays: number;
+  note?: string;
+  maxHeight?: number;
+}) {
+  if (taskDays.length === 0) {
     return <div className="text-xs text-[#8B86A4] py-4 text-center">Chưa có việc nào trong lộ trình.</div>;
   }
+  const byDay = new Map(taskDays.map((d) => [d.day, d]));
+  const days: CareCalendarDay[] = Array.from(
+    { length: Math.max(durationDays, 1) },
+    (_, i) => byDay.get(i + 1) ?? { day: i + 1, isReportDay: false, tasks: [] },
+  );
   return (
     <div className="space-y-2">
       <div className="overflow-y-auto rounded-xl border border-[#ECE7FA] divide-y divide-[#F3F0FA]" style={{ maxHeight }}>
-        {days.map((d) => (
+        {days.map((d) => {
+          const empty = d.tasks.length === 0 && !d.isReportDay;
+          return (
           <div key={d.day} className="flex items-start gap-3 px-3 py-2 bg-white">
-            <div className="w-16 shrink-0 text-xs font-bold text-[#1E1B2E] pt-0.5">Ngày {d.day}</div>
+            <div className={`w-16 shrink-0 text-xs pt-0.5 whitespace-nowrap ${empty ? 'font-semibold text-[#B4AFC8]' : 'font-bold text-[#1E1B2E]'}`}>Ngày {d.day}</div>
             <div className="flex-1 min-w-0 flex flex-wrap gap-1.5 items-center">
+              {empty && <span className="text-[11.5px] text-[#B4AFC8] pt-0.5">Không có việc</span>}
               {d.tasks.map((t, i) => (
                 <span key={i} className="inline-flex items-center gap-1.5 min-w-0" title={t.detail}>
                   <TaskChip category={t.category} />
@@ -46,7 +67,8 @@ export default function CareCalendarView({ days, note, maxHeight = 320 }: { days
               )}
             </div>
           </div>
-        ))}
+          );
+        })}
       </div>
       {note && <p className="m-0 text-[11px] text-[#8B86A4]">{note}</p>}
     </div>
