@@ -32,7 +32,7 @@ MATURE_WORDS = ("nguyên cây", "cây trưởng thành", "cây lan", "giò lan",
 REJECT_WORDS = (
     "cành cắt", "cành hoa", "bó hoa", "chậu hoa", "phụ kiện", "cây giống", "cây con",
     "chai mô", "kie", "mầm", "ngồng", "tác phẩm", "nhiệt độ", "ánh sáng", "độ c",
-    "năm thứ", "/kg", "đồng/kg", "đồng / kg", "cành", "bông"
+    "năm thứ", "/kg", "đồng/kg", "đồng / kg", "giá theo thân", "/thân", "đồng/thân", "đồng / thân"
 )
 BLOCKED_DISCOVERY_DOMAINS = ("facebook.com", "fb.com", "youtube.com", "youtu.be", "tiktok.com", "zalo.me")
 MIN_MATURE_PRICE_VND = 10_000
@@ -78,11 +78,14 @@ def _observed_date(html: str, fallback: date) -> date:
 
 def _is_mature_context(context: str) -> bool:
     lowered = context.lower()
-    return (
-        not any(word in lowered for word in REJECT_WORDS)
-        and any(word in lowered for word in ORCHID_WORDS)
-        and any(word in lowered for word in MATURE_WORDS)
-    )
+    if any(word in lowered for word in REJECT_WORDS) or not any(word in lowered for word in ORCHID_WORDS):
+        return False
+    # Nhiều website bán lan chỉ ghi tên sản phẩm + giá, không ghi nguyên cây.
+    # Cho phép lấy mẫu ứng viên ở bước crawler; LLM ở BE sẽ kiểm tra lại ngữ cảnh
+    # cây trưởng thành và loại giá cành/bông/cây con trước khi tính bảng cuối.
+    return any(word in lowered for word in MATURE_WORDS) or any(word in lowered for word in (
+        "giá", "bán", "sản phẩm", "đặt mua", "mua ngay", "add to cart", "vườn lan"
+    ))
 
 
 def _sentence_context(text: str, start: int, end: int) -> str:
@@ -90,6 +93,20 @@ def _sentence_context(text: str, start: int, end: int) -> str:
     right_candidates = [point for point in (text.find(".", end), text.find("!", end), text.find("?", end)) if point >= 0]
     right = min(right_candidates) if right_candidates else len(text)
     return text[left + 1:right].strip()
+
+
+def _bounded_context(text: str, start: int, end: int) -> str:
+    context = _sentence_context(text, start, end)
+    # Bảng HTML thường bị nối thành một câu rất dài. Không để một dòng khác
+    # như "cành cắt" làm loại nhầm toàn bộ các dòng giá cây bên cạnh.
+    if len(context) > 260:
+        context = text[max(0, start - 100):min(len(text), end + 100)]
+    return context
+
+
+def _has_local_reject_marker(text: str, start: int, end: int) -> bool:
+    local = text[max(0, start - 90):min(len(text), end + 90)].lower()
+    return any(word in local for word in ("cành", "bông", "cây giống", "cây con", "chai mô", "kie", "mầm", "ngồng", "giá theo thân", "/thân"))
 
 
 def _species_for_context(source, context: str) -> str:
@@ -163,9 +180,11 @@ def _extract_observations(source, html: str, as_of: date, catalog: list[CatalogE
     seen: set[tuple[int, int]] = set()
 
     for match in MATURE_RANGE_RE.finditer(text):
+        if _has_local_reject_marker(text, match.start(), match.end()):
+            continue
         low = _number(match.group("low"), match.group("low_unit") or match.group("high_unit"))
         high = _number(match.group("high"), match.group("high_unit") or match.group("low_unit"))
-        context = _sentence_context(text, match.start(), match.end())
+        context = _bounded_context(text, match.start(), match.end())
         if not any(word in context.lower() for word in ORCHID_WORDS):
             context = text[max(0, match.start() - 180):min(len(text), match.end() + 180)]
         if low < MIN_MATURE_PRICE_VND or high < MIN_MATURE_PRICE_VND or high < low or (low, high) in seen or (not match.group("low_unit") and not match.group("high_unit") and low < 1000) or not _is_mature_context(context):
@@ -186,9 +205,11 @@ def _extract_observations(source, html: str, as_of: date, catalog: list[CatalogE
         ))
 
     for match in PRICE_RE.finditer(text):
+        if _has_local_reject_marker(text, match.start(), match.end()):
+            continue
         start = max(0, match.start() - 180)
         end = min(len(text), match.end() + 180)
-        context = _sentence_context(text, match.start(), match.end())
+        context = _bounded_context(text, match.start(), match.end())
         if not context:
             context = text[start:end]
         local_after = text[match.end():match.end() + 60].lower()
@@ -220,9 +241,11 @@ def _extract_observations(source, html: str, as_of: date, catalog: list[CatalogE
         return rows
 
     for match in SINGLE_PRICE_RE.finditer(text):
+        if _has_local_reject_marker(text, match.start(), match.end()):
+            continue
         start = max(0, match.start() - 180)
         end = min(len(text), match.end() + 180)
-        context = _sentence_context(text, match.start(), match.end())
+        context = _bounded_context(text, match.start(), match.end())
         if not context:
             context = text[start:end]
         local_after = text[match.end():match.end() + 60].lower()
