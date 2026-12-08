@@ -7,6 +7,7 @@ export const buildTypeOrmOptions = (
 ): TypeOrmModuleOptions => {
   const nodeEnv = config.get<string>('NODE_ENV', 'development');
   const isProd = nodeEnv === 'production';
+  const databaseUrl = config.get<string>('DATABASE_URL');
   const sslEnabled = config.get<string>('DB_SSL', 'false') === 'true';
   const logging: LoggerOptions =
     nodeEnv === 'test'
@@ -17,12 +18,10 @@ export const buildTypeOrmOptions = (
 
   const shared = {
     autoLoadEntities: true,
-    // synchronize is strictly local-development convenience. Production schema
-    // changes must be deployed through a reviewed migration process.
-    // ⚠ synchronize BẬT với MỌI NODE_ENV khác 'production' (kể cả 'test'): nó tự ALTER/DROP
-    // cột cho khớp entity trên máy đang chạy. KHÔNG chạy dev trỏ vào DB dùng chung / đã deploy
-    // (DATABASE_URL của nhóm) — xem DB đó bằng TablePlus thay vì chạy BE local vào.
-    synchronize: !isProd,
+    // Chỉ tự đồng bộ khi đang dùng DB local dạng DB_*.
+    // DATABASE_URL thường là DB dùng chung/production; không được để TypeORM tự ALTER
+    // schema hoặc thêm CHECK constraint vào đó khi chạy BE local.
+    synchronize: !isProd && !databaseUrl,
     // Log từng câu SQL chỉ khi dev; prod chỉ log lỗi; e2e tắt hẳn (test cố ý gây lỗi unique).
     logging,
     // ssl:true = bật TLS + kiểm chứng chỉ (Neon dùng CA công khai nên verify chạy được).
@@ -30,7 +29,6 @@ export const buildTypeOrmOptions = (
   };
 
   // Cloud (Vercel + Neon) tiêm 1 chuỗi DATABASE_URL duy nhất; local dev vẫn dùng bộ DB_* rời.
-  const databaseUrl = config.get<string>('DATABASE_URL');
   if (databaseUrl) {
     return { type: 'postgres', url: databaseUrl, ...shared };
   }

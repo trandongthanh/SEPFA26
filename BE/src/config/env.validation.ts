@@ -122,6 +122,11 @@ export const envValidationSchema = Joi.object({
 
   // ===== AI eKYC Service (Self-hosted Python/FastAPI) =====
   AI_SERVICE_URL: Joi.string().uri().default('http://localhost:8000'),
+  // LLM xử lý chuẩn hóa mẫu giá lan; tuyệt đối không đưa biến này vào FE/MOBILE.
+  OPENAI_API_KEY: Joi.string().allow('').optional(),
+  OPENAI_ORCHID_PRICE_MODEL: Joi.string().default('gpt-4o-mini'),
+  ORCHID_PRICE_AI_URL: Joi.string().uri().default('http://localhost:8010'),
+  ORCHID_PRICE_AI_TIMEOUT_MS: Joi.number().integer().min(5000).default(30000),
 
   // ===== Google Sign-In =====
   // Client ID OAuth (web, android, ios...) cách nhau dấu phẩy — aud hợp lệ của ID token.
