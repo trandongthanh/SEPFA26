@@ -10,7 +10,12 @@ import {
   Put,
   Query,
 } from '@nestjs/common';
-import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import {
+  ApiBearerAuth,
+  ApiOperation,
+  ApiResponse,
+  ApiTags,
+} from '@nestjs/swagger';
 import { Public } from '../auth/decorators/public.decorator';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
@@ -45,7 +50,19 @@ export class ProvidersController {
   @Roles('PROVIDER')
   @Put('me/profile')
   @ApiBearerAuth()
-  @ApiOperation({ summary: 'Provider tạo/cập nhật hồ sơ của mình (upsert)' })
+  @ApiOperation({
+    summary:
+      'Provider tạo/cập nhật hồ sơ của mình (Họ tên, SĐT, Ngày sinh, Quê quán, Địa chỉ) — trả cùng dạng GET /providers/me',
+  })
+  @ApiResponse({
+    status: 400,
+    description:
+      'PROVIDER_PROFILE_FIELDS_REQUIRED | GPS_PAIR_REQUIRED | BANK_INFO_INCOMPLETE (gửi thiếu 1 trong 3 trường ngân hàng hoặc bankBin một mình) | BANK_INFO_CANNOT_BE_CLEARED (gửi rỗng/null để xoá) | bankBin không thuộc danh sách GET /banks',
+  })
+  @ApiResponse({
+    status: 409,
+    description: 'PHONE_EXISTS',
+  })
   upsertProfile(
     @CurrentUser() user: CurrentUserData,
     @Body() dto: UpsertProfileDto,
@@ -59,11 +76,20 @@ export class ProvidersController {
   @ApiOperation({
     summary: 'Provider tạo gói dịch vụ mới (cần hồ sơ đã APPROVED)',
   })
+  @ApiResponse({ status: 404, description: 'PROFILE_NOT_FOUND' })
+  @ApiResponse({ status: 403, description: 'PROFILE_NOT_APPROVED' })
+  // Swagger chỉ giữ 1 mô tả cho mỗi mã HTTP → gộp mọi lỗi 400 vào một dòng.
+  @ApiResponse({
+    status: 400,
+    description:
+      'CARE_TASK_DAY_OUT_OF_RANGE | CARE_TASK_INTERVAL_OUT_OF_RANGE | CARE_ENVIRONMENT_RANGE_INVALID | REPORT_FREQUENCY_OUT_OF_RANGE (tần suất báo cáo > số ngày gói) | ORCHID_SPECIES_NOT_FOUND',
+  })
   createPackage(
     @CurrentUser() user: CurrentUserData,
     @Body() dto: UpsertPackageDto,
   ) {
-    return this.providersService.createPackage(user?.accountId || '', dto);
+    // accountId lấy từ JWT (route cần đăng nhập + role PROVIDER) — không nhận id vườn từ client.
+    return this.providersService.createPackage(user.accountId, dto);
   }
 
   @Roles('PROVIDER')
@@ -80,7 +106,7 @@ export class ProvidersController {
   @ApiOperation({ summary: 'Provider lấy chi tiết 1 gói dịch vụ của mình' })
   getMyPackage(
     @CurrentUser() user: CurrentUserData,
-    @Param('packageId') packageId: string,
+    @Param('packageId', ParseUUIDPipe) packageId: string,
   ) {
     return this.providersService.getMyPackage(user?.accountId || '', packageId);
   }
@@ -89,9 +115,14 @@ export class ProvidersController {
   @Put('me/packages/:packageId')
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Provider sửa gói dịch vụ của mình' })
+  @ApiResponse({
+    status: 400,
+    description:
+      'CARE_TASK_DAY_OUT_OF_RANGE | CARE_TASK_INTERVAL_OUT_OF_RANGE | CARE_ENVIRONMENT_RANGE_INVALID | REPORT_FREQUENCY_OUT_OF_RANGE (tần suất báo cáo > số ngày gói) | ORCHID_SPECIES_NOT_FOUND',
+  })
   updatePackage(
     @CurrentUser() user: CurrentUserData,
-    @Param('packageId') packageId: string,
+    @Param('packageId', ParseUUIDPipe) packageId: string,
     @Body() dto: UpsertPackageDto,
   ) {
     return this.providersService.updatePackage(
@@ -108,7 +139,7 @@ export class ProvidersController {
   @ApiOperation({ summary: 'Provider xóa (mềm) gói dịch vụ của mình' })
   deletePackage(
     @CurrentUser() user: CurrentUserData,
-    @Param('packageId') packageId: string,
+    @Param('packageId', ParseUUIDPipe) packageId: string,
   ) {
     return this.providersService.deletePackage(
       user?.accountId || '',
@@ -121,6 +152,22 @@ export class ProvidersController {
   @ApiOperation({ summary: 'Khách xem chi tiết 1 provider theo ID' })
   getById(@Param('providerId', ParseUUIDPipe) providerId: string) {
     return this.providersService.getById(providerId);
+  }
+
+  @Public()
+  @Get('packages/:packageId/care-calendar')
+  @ApiOperation({
+    summary:
+      'Khách xem lịch chăm dự kiến từng ngày của 1 gói đang bán (ngày có việc / ngày báo cáo)',
+  })
+  @ApiResponse({
+    status: 200,
+    description:
+      '{ configured, durationDays, reportFrequencyDays, note, days: [{ day, isReportDay, tasks: [{ category, detail }] }] }',
+  })
+  @ApiResponse({ status: 404, description: 'PACKAGE_NOT_FOUND' })
+  getPackageCareCalendar(@Param('packageId', ParseUUIDPipe) packageId: string) {
+    return this.providersService.getPublicCareCalendar(packageId);
   }
 
   @Public()

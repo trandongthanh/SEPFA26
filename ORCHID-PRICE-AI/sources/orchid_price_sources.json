@@ -1,0 +1,258 @@
+[
+  {
+    "name": "Vinh Thắm Orchids - Bảng giá",
+    "url": "https://vinhthamorchids.com.vn/bang-gia/",
+    "source_type": "website",
+    "price_scope": "Lan Hồ Điệp và sản phẩm lan của nhà cung cấp",
+    "trust_note": "Website doanh nghiệp có bảng giá công khai; cần tách cây, cành và chậu khi trích xuất.",
+    "enabled": true
+  },
+  {
+    "name": "Hoa 10h - Lan Hồ Điệp",
+    "url": "https://hoa10h.vn/lan-ho-diep/",
+    "source_type": "website",
+    "price_scope": "Giá sản phẩm lan theo chậu/cành",
+    "trust_note": "Trang sản phẩm có thông tin giá; AI phải ghi rõ đơn vị và không quy đổi chậu thành cây nếu thiếu dữ liệu.",
+    "enabled": true
+  },
+  {
+    "name": "Happy Flower - Lan Hồ Điệp",
+    "url": "https://happyflower.vn/loai-hoa/lan-ho-diep/page/3?add-to-cart=5401",
+    "source_type": "website",
+    "price_scope": "Giá cành và sản phẩm lan Hồ Điệp",
+    "trust_note": "Website bán hoa có nêu khoảng giá theo nguồn và loại lan; cần loại trừ phụ kiện/chậu khi thống kê cây.",
+    "enabled": true
+  },
+  {
+    "name": "Hoa Lan Khánh Linh - Giá lan Hồ Điệp",
+    "url": "https://hoalankhanhlinh.com/gia-hoa-lan-ho-diep-hien-nay-bao-nhieu",
+    "source_type": "website",
+    "price_scope": "Bài tổng hợp giá lan Hồ Điệp theo nguồn và phân khúc",
+    "trust_note": "Nguồn tham khảo giá bán; AI cần lưu ngày cập nhật và đánh dấu đây là bài tổng hợp.",
+    "enabled": true
+  },
+  {
+    "name": "VOV - Vựa lan Hồ Điệp Đắk Lắk",
+    "url": "https://bmt.com.vn/cac-vua-lan-ho-diep-o-dak-lak-hoi-ha-vao-vu-bao-dien-tu-tieng-noi-viet-nam",
+    "source_type": "news",
+    "price_scope": "Giá sỉ tại vườn và giá chậu lan Hồ Điệp theo mùa vụ",
+    "trust_note": "Bài báo có thông tin giá và bối cảnh cung cầu; phù hợp để theo dõi biến động theo thời điểm.",
+    "enabled": true
+  },
+  {
+    "name": "Sài Gòn Giải Phóng - Mokara và Dendrobium",
+    "url": "https://www.sggp.org.vn/lan-mokara-va-dendrobium-cua-tphcm-hut-hang-post507957.html",
+    "source_type": "news",
+    "price_scope": "Giá nguyên cây Mokara và giá cành tại vườn",
+    "trust_note": "Nguồn báo chí ghi nhận giá và tình hình thị trường; cần phân biệt nguyên cây với cành cắt.",
+    "default_species": "Mokara",
+    "enabled": true
+  },
+  {
+    "name": "Trung tâm Ứng dụng KH&CN Hải Phòng - Hồ Điệp",
+    "url": "https://dost.haiphong.gov.vn/thong-tin-ung-dung-chuyen-giao/hoa-lan-h-ip-sn-phm-th-mnh-ca-trung-tam-ng-dng-tbkh-9989.html",
+    "source_type": "official",
+    "price_scope": "Giá cây và chậu lan Hồ Điệp tại trung tâm",
+    "trust_note": "Nguồn thuộc cổng thông tin cơ quan nhà nước; bài cũ nên AI phải lưu ngày xuất bản.",
+    "enabled": true
+  },
+  {
+    "name": "Công báo TP.HCM - Đơn giá hoa lan theo cây",
+    "url": "https://congbao.hochiminhcity.gov.vn/cong-bao/van-ban/quyet-dinh/so/78-2024-qd-ubnd/ngay/17-10-2024/tai-ve/47000",
+    "source_type": "official",
+    "price_scope": "Đơn giá tham chiếu theo cây đối với lan đơn thân và đa thân",
+    "trust_note": "Nguồn chính thức; dùng làm mốc tham chiếu, không coi là giá bán lẻ thị trường.",
+    "enabled": true
+  },
+  {
+    "name": "Hoa 10h - Bảng giá nhiều loại lan",
+    "url": "https://hoa10h.vn/lan-ho-diep/?min_price=2000000",
+    "source_type": "website",
+    "price_scope": "Bảng giá Hồ Điệp, Dendrobium, Vũ nữ và Cattleya theo chậu",
+    "trust_note": "Một trang có nhiều nhóm lan; AI phải giữ nguyên đơn vị chậu/cành nếu không đủ căn cứ quy đổi sang cây.",
+    "enabled": true
+  },
+  {
+    "name": "Cửa hàng Jack - Giá lan Vanda",
+    "url": "https://cuahangjack.com/blogs/news/gia-ban-hoa-lan-vanda-tai-vuon-hoa-lan-long-an-cua-hang-jack",
+    "source_type": "website",
+    "price_scope": "Giá Vanda cây tại vườn",
+    "trust_note": "Trang nhà vườn có công bố giá theo cây; cần lưu giống/màu nếu bài có nêu.",
+    "enabled": true
+  },
+  {
+    "name": "Nông trại hoa lan Jack - Giá Cattleya",
+    "url": "https://cuahangjack.com/blogs/news/lan-cattleya",
+    "source_type": "website",
+    "price_scope": "Giá Cattleya cây giống, cây mini và cây bông lớn",
+    "trust_note": "Bài nhà vườn có các khoảng giá theo quy cách cây; cần phân biệt cây giống và cây trưởng thành.",
+    "enabled": true
+  },
+  {
+    "name": "Giáo dục & Thời đại - Giả hạc/Phi điệp",
+    "url": "https://giaoducthoidai.vn/trong-lan-gia-hac-tu-giong-nuoi-cay-mo-post652635.html",
+    "source_type": "news",
+    "price_scope": "Giá thân lan Giả hạc/Phi điệp",
+    "trust_note": "Bài báo ghi nhận giá theo thân và độ dài; không dùng lẫn với giá cây trưởng thành nguyên chậu.",
+    "enabled": true
+  },
+  {
+    "name": "Hoa Lan Nguyễn Thủy - Sản phẩm nhiều nhóm lan",
+    "url": "https://shopee.vn/hoalannguyenthuy",
+    "source_type": "marketplace",
+    "price_scope": "Giá sản phẩm Vanda, Cattleya và Dendrobium cây",
+    "trust_note": "Nguồn marketplace có giá sản phẩm cụ thể nhưng biến động cao; dùng như nguồn bổ sung và gắn độ tin cậy thấp.",
+    "enabled": true
+  },
+  {
+    "name": "Vườn Lan Thành Nguyễn - Hoàng Thảo Kèn",
+    "url": "https://thanhorchid.com/san-pham/hoang-thao-ken/",
+    "source_type": "website",
+    "price_scope": "Giá giò Hoàng Thảo Kèn 3-4 thân",
+    "trust_note": "Trang sản phẩm nhà vườn có giá và quy cách cây; dùng làm nguồn tham khảo, cần kiểm tra ngày cập nhật.",
+    "default_species": "Lan Hoàng Thảo Kèn",
+    "enabled": true
+  },
+  {
+    "name": "Siêu thị Hoa Lan - Hoàng Thảo Vôi",
+    "url": "https://sieuthihoalan.com/lan-rung-rung-lai-tao/3203-hoang-thao-voi.html",
+    "source_type": "website",
+    "price_scope": "Giá sản phẩm Hoàng Thảo Vôi/U Lồi",
+    "trust_note": "Trang bán hàng công khai giá; cần giữ nguyên đơn vị sản phẩm và không gán nhầm cho cây khác.",
+    "default_species": "Dendrobium cretaceum",
+    "enabled": true
+  },
+  {
+    "name": "Tripi - Giá lan Hạc Vỹ",
+    "url": "https://www.tripi.vn/blog/vi/kinh-nghiem-hay/ky-thuat-trong-va-cham-soc-lan-hac-vy-de-hoa-no-deu-toa-sac-ruc-ro-tripi",
+    "source_type": "website",
+    "price_scope": "Khoảng giá chậu lan Hạc Vỹ",
+    "trust_note": "Bài tổng hợp có nêu khoảng giá chậu; độ tin cậy thấp hơn báo chí/nhà vườn có bảng giá.",
+    "default_species": "Dendrobium aphyllum",
+    "enabled": true
+  },
+  {
+    "name": "Tuổi Trẻ - Giá lan Ngọc Điểm",
+    "url": "https://tuoitre.vn/khoahocphothong/trong-lan-ngoc-diem-loi-nhuan-cao-104204783.htm",
+    "source_type": "news",
+    "price_scope": "Giá chậu lan Ngọc Điểm theo kích thước",
+    "trust_note": "Báo chí ghi nhận giá thị trường và bối cảnh sản xuất; lưu rõ ngày bài viết.",
+    "default_species": "Rhynchostylis gigantea",
+    "enabled": true
+  },
+  {
+    "name": "Flosa - Giá lan Tam Bảo Sắc",
+    "url": "https://flosa.vn/de/blogs/y-nghia-hoa/hoa-lan-tam-bao-sac",
+    "source_type": "website",
+    "price_scope": "Giá giò/chậu Tam Bảo Sắc",
+    "trust_note": "Bài tham khảo có khoảng giá theo giò/chậu; không dùng các mức giá lan đột biến để làm giá chuẩn.",
+    "default_species": "Aerides falcata",
+    "enabled": true
+  },
+  {
+    "name": "Khu Vườn Xanh - Giá lan Trầm",
+    "url": "https://khuvuonxanh.com/cay-lan-tram/",
+    "source_type": "website",
+    "price_scope": "Khoảng giá lan Trầm theo kích thước và giống",
+    "trust_note": "Nguồn bài viết chuyên cây cảnh; cần tách cây trưởng thành khỏi cây con/cành.",
+    "default_species": "Lan Trầm",
+    "enabled": true
+  },
+  {
+    "name": "Nông trại hoa lan Jack - Hải Yến",
+    "url": "https://cuahangjack.com/blogs/news/hoa-lan-hai-yen-la-gi",
+    "source_type": "website",
+    "price_scope": "Giá Hải Yến cây con và cây trưởng thành",
+    "trust_note": "Trang nhà vườn có mô tả theo kích thước; dùng khoảng cây trưởng thành khi trích xuất.",
+    "default_species": "Lan Hải Yến",
+    "enabled": true
+  },
+  {
+    "name": "Vườn Lan - Giá Hỏa Hoàng",
+    "url": "https://vuonlan.net/ky-thuat-trong-cham-soc-va-phan-thuoc-cho-lan-hoa-hoang/",
+    "source_type": "website",
+    "price_scope": "Giá tham khảo Hỏa Hoàng/Ascocentrum",
+    "trust_note": "Bài chuyên ngành có nêu giá tham khảo; cần phân biệt giá tại Việt Nam với giá quốc tế.",
+    "default_species": "Ascocentrum miniatum",
+    "enabled": true
+  },
+  {
+    "name": "VnExpress - Giá Địa Lan Trần Mộng",
+    "url": "https://vnexpress.net/lan-tien-vua-mat-nua-gia-4839424.html",
+    "source_type": "news",
+    "price_scope": "Giá cành/chậu Địa Lan Trần Mộng dịp Tết",
+    "trust_note": "Báo chí ghi nhận biến động giá theo mùa; không đồng nhất giá cành với giá cây trưởng thành.",
+    "default_species": "Cymbidium trần mộng",
+    "enabled": true
+  },
+  {
+    "name": "Sfarm - Giá lan Long Tu",
+    "url": "https://sfarm.vn/cach-trong-va-cham-soc-lan-long-tu/",
+    "source_type": "website",
+    "price_scope": "Giá lan Long Tu theo cây lớn/cây nhỏ",
+    "trust_note": "Bài viết có khoảng giá theo kích thước cây; chỉ lấy mức cây lớn/trưởng thành, loại bỏ cây nhỏ.",
+    "default_species": "Dendrobium primulinum",
+    "enabled": true
+  },
+  {
+    "name": "Nông Nghiệp Phố - Giá lan Trầm công nghiệp",
+    "url": "https://nongnghieppho.vn/blogs/news/bi-quyet-phan-biet-lan-tram-rung-va-tram-cong-nghiep-nong-nghiep-pho",
+    "source_type": "website",
+    "price_scope": "Giá gốc lan Trầm công nghiệp",
+    "trust_note": "Có cả giá theo kg của lan rừng; bộ lọc phải loại bỏ giá theo cân và chỉ giữ giá gốc/cây.",
+    "default_species": "Lan Trầm",
+    "enabled": true
+  },
+  {
+    "name": "Phong Lan Rừng - Bảng giá nhiều loại lan",
+    "url": "https://www.phonglanrung.com/",
+    "source_type": "website",
+    "price_scope": "Giá niêm yết nhiều loại lan rừng và lan kiếm",
+    "trust_note": "Nguồn bán hàng có nhiều sản phẩm; AI phải đối chiếu tên loài và loại bỏ giá thân, cành, cây con hoặc phụ kiện.",
+    "enabled": true
+  },
+  {
+    "name": "Shop Thái Hoa - Giá Hoàng Thảo Vôi",
+    "url": "https://shopthaihoa.vn/hoa-lan-hoang-thao-voi/",
+    "source_type": "website",
+    "price_scope": "Giá Hoàng Thảo Vôi theo kích thước cây trưởng thành",
+    "trust_note": "Bài có nhiều phân khúc cây non và cây trưởng thành; chỉ giữ Blooming Size/cây sẵn sàng ra hoa.",
+    "default_species": "Dendrobium cretaceum",
+    "enabled": true
+  },
+  {
+    "name": "Khu Vườn Xanh - Giá lan Ngọc Điểm",
+    "url": "https://khuvuonxanh.com/lan-ngoc-diem-dai-chau/",
+    "source_type": "website",
+    "price_scope": "Giá lan Ngọc Điểm theo số cặp lá",
+    "trust_note": "Bài nêu giá theo kích thước/cặp lá; dùng để tham khảo cây đã phát triển, không lấy cây con nếu thiếu quy cách.",
+    "default_species": "Rhynchostylis gigantea",
+    "enabled": true
+  },
+  {
+    "name": "Izumi - Giá Hoàng Nhạn và Tam Bảo Sắc",
+    "url": "https://izumi.edu.vn/blog-2/ky-thuat-trong-lan-tam-bao-sac-vi-cb/",
+    "source_type": "website",
+    "price_scope": "Giá cây Hoàng Nhạn và Tam Bảo Sắc",
+    "trust_note": "Bài có giá tham khảo theo cây/chậu; AI phải giữ đúng loài và loại bỏ các mức giá cây giống nếu có.",
+    "enabled": true
+  },
+  {
+    "name": "Tripi - Giá chậu Tam Bảo Sắc",
+    "url": "https://tripi.vn/blog/vi/kinh-nghiem-hay/lan-tam-bao-sac-huong-dan-trong-va-cham-soc-de-hoa-no-ruc-ro-tripi",
+    "source_type": "website",
+    "price_scope": "Giá chậu lan Tam Bảo Sắc",
+    "trust_note": "Bài nêu khoảng giá theo chậu; chỉ dùng khi ngữ cảnh xác nhận cây/chậu lan, không quy đổi giá theo kg.",
+    "default_species": "Aerides falcata",
+    "enabled": true
+  },
+  {
+    "name": "TTXVN/Baomoi - Giá lan Ngọc Điểm",
+    "url": "https://baomoi.com/lam-giau-tu-trong-hoa-lan-c33368221.epi",
+    "source_type": "news",
+    "price_scope": "Giá lan Ngọc Điểm theo độ lớn cây",
+    "trust_note": "Bài báo ghi nhận giá bán tại vườn; lưu rõ ngày bài viết và xem là nguồn tham khảo lịch sử.",
+    "default_species": "Rhynchostylis gigantea",
+    "enabled": true
+  }
+]

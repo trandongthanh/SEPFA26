@@ -1,4 +1,13 @@
-import { Body, Controller, Delete, Get, Param, Post } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  Param,
+  ParseUUIDPipe,
+  Post,
+} from '@nestjs/common';
 import {
   ApiBearerAuth,
   ApiOperation,
@@ -8,28 +17,7 @@ import {
 import { Roles } from '../auth/decorators/roles.decorator';
 import { ProvidersService } from './providers.service';
 import { VerifyProviderDto } from './dto/verify-provider.dto';
-import {
-  IsBoolean,
-  IsIn,
-  IsOptional,
-  IsString,
-  MaxLength,
-} from 'class-validator';
-
-class VerifyPackageDto {
-  @IsOptional()
-  @IsBoolean()
-  isActive?: boolean;
-
-  @IsOptional()
-  @IsIn(['APPROVED', 'REJECTED'])
-  decision?: 'APPROVED' | 'REJECTED';
-
-  @IsOptional()
-  @IsString()
-  @MaxLength(1000)
-  note?: string;
-}
+import { VerifyPackageDto } from './dto/verify-package.dto';
 
 @ApiTags('admin-providers')
 @ApiBearerAuth()
@@ -49,6 +37,12 @@ export class AdminProvidersController {
 
   @Post(':providerId/verify')
   @ApiOperation({ summary: 'Admin duyệt/từ chối hồ sơ provider' })
+  @ApiResponse({
+    status: 400,
+    description:
+      'PROVIDER_PROFILE_NOT_SUBMITTED (APPROVED khi thiếu Họ tên/SĐT/Địa chỉ/Ngày sinh/Quê quán) | PROVIDER_BANK_INFO_REQUIRED (APPROVED khi thiếu tài khoản ngân hàng)',
+  })
+  @ApiResponse({ status: 404, description: 'PROVIDER_NOT_FOUND' })
   verify(
     @Param('providerId') providerId: string,
     @Body() dto: VerifyProviderDto,
@@ -71,17 +65,25 @@ export class AdminProvidersController {
   }
 
   @Post('packages/:packageId/verify')
-  @ApiOperation({ summary: 'Admin bật/tắt một service package' })
+  @HttpCode(200)
+  @ApiOperation({
+    summary:
+      'Admin duyệt (mở bán), từ chối (kèm lý do), tạm ngưng hoặc mở bán lại một service package',
+    description:
+      'APPROVED (hoặc isActive: true) → duyệt / mở bán lại; REJECTED (hoặc chỉ isActive: false) → từ chối, bắt buộc note; APPROVED + isActive: false → tạm ngưng, chỉ với gói đang APPROVED.',
+  })
+  @ApiResponse({ status: 200, description: 'Trả về gói sau khi cập nhật' })
+  @ApiResponse({
+    status: 400,
+    description:
+      'PACKAGE_DECISION_REQUIRED (không có decision lẫn isActive) | PACKAGE_DECISION_CONFLICT (REJECTED + isActive true, hoặc tạm ngưng gói chưa APPROVED) | REJECTION_REASON_REQUIRED (REJECTED thiếu note 5–500 ký tự) | packageId không phải UUID',
+  })
+  @ApiResponse({ status: 404, description: 'PACKAGE_NOT_FOUND' })
   verifyPackage(
-    @Param('packageId') packageId: string,
+    @Param('packageId', ParseUUIDPipe) packageId: string,
     @Body() dto: VerifyPackageDto,
   ) {
-    return this.providersService.setPackageActive(
-      packageId,
-      dto.isActive,
-      dto.decision,
-      dto.note,
-    );
+    return this.providersService.setPackageActive(packageId, dto);
   }
 
   @Post(':providerId/reset-password')

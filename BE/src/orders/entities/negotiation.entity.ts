@@ -13,7 +13,7 @@ import { ServiceOrder } from './service-order.entity';
 /**
  * Phiên provider quyết định nhận/từ chối đơn — 1-1 với đơn, tạo lúc submit.
  * Trạng thái suy từ providerResponse (null = chờ, ACCEPT, REJECT) — không có cột status riêng.
- * KHÔNG có COUNTER (đã bỏ trả giá online — giá chốt thật ở bàn giao).
+ * KHÔNG có COUNTER (đã bỏ trả giá online). Giá gói đã khoá (01/12/2026): Nhận đơn không đổi giá.
  * createdAt = lúc khách submit; updatedAt = lúc provider trả lời (mốc bằng chứng).
  */
 @Entity({ name: 'negotiations' })
@@ -40,6 +40,8 @@ export class Negotiation extends BaseEntity {
   })
   providerResponse!: 'ACCEPT' | 'REJECT' | null;
 
+  // Cột lịch sử: giá vườn từng chốt lại khi Nhận đơn. Từ 01/12/2026 không còn ghi (luôn null);
+  // đơn cũ có thể còn giá trị.
   @Column({ type: 'bigint', name: 'proposed_total', nullable: true })
   proposedTotal!: string | null;
 

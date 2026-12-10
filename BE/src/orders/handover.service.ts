@@ -5,31 +5,87 @@ import {
   Injectable,
   InternalServerErrorException,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { createHash } from 'crypto';
-import { DataSource, EntityManager, Repository } from 'typeorm';
+import { DataSource, EntityManager, In, Repository } from 'typeorm';
+import { CareReport } from '../care-reports/entities/care-report.entity';
+import type { ReportPeriodView } from '../care-reports/report-windows';
 import { CustomerProfile } from '../customers/entities/customer-profile.entity';
-import { EscrowLedger } from '../payments/entities/escrow-ledger.entity';
+import { formatVnd } from '../notifications/notification.constants';
+import { NotificationsService } from '../notifications/notifications.service';
+import { refundCancelledOrder } from '../payments/cancel-order-refund';
+import { loadCustomerSettlement } from '../payments/customer-settlement';
+import { SecurityDeposit } from '../payments/entities/security-deposit.entity';
+import { disburseHoldMs, settleOrder } from '../payments/settle-order';
+import { agreedServiceTotal } from '../payments/settlement';
 import { ProviderProfile } from '../providers/entities/provider-profile.entity';
+import {
+  closeAddonsForCancel,
+  closeAddonsForRejectedPlants,
+  closeAddonsForReturn,
+} from './addon-expiry';
+import { refundPaidAddon } from './addon-refund';
+import {
+  CANCEL_LABELS,
+  type CancelledBy,
+  distanceToPickupMeters,
+  HANDOVER_CONFIRM_WINDOW_MS,
+  isPastDue,
+  noShowAutoCancelAt,
+  noShowFrom,
+} from './cancel-rules';
+import { compensationCapFor } from './compensation-cap';
 import { AssessPlantDto } from './dto/assess-plant.dto';
-import { CompleteHandoverDto } from './dto/complete-handover.dto';
+import { AssessReturnPlantDto } from './dto/assess-return-plant.dto';
+import { CancelHandoverDto } from './dto/cancel-handover.dto';
+import { CancelReturnDto } from './dto/cancel-return.dto';
+import { ConfirmHandoverDto } from './dto/confirm-handover.dto';
+import { DeclineHandoverDto } from './dto/decline-handover.dto';
+import { AddonProposal } from './entities/addon-proposal.entity';
 import { AgreementSignature } from './entities/agreement-signature.entity';
 import { AssessmentPhoto } from './entities/assessment-photo.entity';
 import { Handover } from './entities/handover.entity';
-import { HandoverItem } from './entities/handover-item.entity';
+import { HandoverCancelPhoto } from './entities/handover-cancel-photo.entity';
+import { HandoverObjectionPhoto } from './entities/handover-objection-photo.entity';
 import { Plant } from './entities/plant.entity';
 import { PlantAssessment } from './entities/plant-assessment.entity';
 import { ServiceAgreement } from './entities/service-agreement.entity';
 import { ServiceOrder } from './entities/service-order.entity';
+import {
+  finalReportPending,
+  notifyMissedReports,
+  recordClosedMisses,
+} from './report-misses';
+import { generateSecurityDepositCode } from './order-code';
+import { OrderCancelService } from './order-cancel.service';
+import { OrderStateService } from './order-state.service';
 import { assertTransition } from './order-status';
+import {
+  ABSENCE_MAX_DISTANCE_M,
+  canReportSecondAbsence,
+  formatVnHourDay,
+  hasPhotoWithin,
+  MAX_CUSTOMER_ABSENCES,
+  RESCHEDULE_WINDOW_MS,
+  rescheduleChooseBy,
+} from './return-deadlines';
 
-// Hạn khách xác nhận kết quả bàn giao — cron auto-confirm HOÃN, deadline vẫn ghi sẵn.
-const CUSTOMER_CONFIRM_WINDOW_MS = 48 * 60 * 60 * 1000;
+// Hạn khách xác nhận đã nhận LẠI cây (chặng trả cây): 48 giờ, quá hạn bộ quét tự hoàn tất đơn.
+// Hạn khách trả lời biên bản NHẬN cây là 2 giờ (HANDOVER_CONFIRM_WINDOW_MS ở cancel-rules.ts).
+const RETURN_CONFIRM_WINDOW_MS = 48 * 60 * 60 * 1000;
+
+// Vườn có 2 giờ kể từ lúc khách đồng ý biên bản để nộp tiền bảo đảm; quá hạn thì bộ quét huỷ đơn.
+export const SECURITY_DEPOSIT_WINDOW_MS = 2 * 60 * 60 * 1000;
+const DEPOSIT_CODE_MAX_RETRY = 3;
 
 /**
- * 4 endpoint bàn giao nhận cây (PAID → IN_CARE) — nơi hiện thực định giá 2 tầng:
- * giá tạm khóa lúc ký online, giá CHÍNH THỨC khóa lúc khách confirm bàn giao.
+ * Các endpoint bàn giao nhận cây (PAID → IN_CARE): giá tạm khóa lúc ký online, giá CHÍNH THỨC
+ * (giá gói × số cây vườn nhận) chốt lúc vườn chốt biên bản. Thứ tự tại chỗ: vườn khám, chọn cây →
+ * khách đồng ý (có thể kèm phản đối) → vườn nộp tiền bảo đảm → tiền về (webhook SePay) → IN_CARE.
+ * Hai lối huỷ tại chỗ: khách không giao cây (decline), vườn không nộp tiền bảo đảm (cancel / quá 2 giờ).
  * Nguồn thiết kế: docs/sequence-diagrams/orders-handover.md.
  */
 @Injectable()
@@ -46,6 +102,10 @@ export class HandoverService {
     @InjectRepository(ProviderProfile)
     private readonly providerRepo: Repository<ProviderProfile>,
     private readonly dataSource: DataSource,
+    private readonly orderState: OrderStateService,
+    private readonly orderCancel: OrderCancelService,
+    private readonly config: ConfigService,
+    @Optional() private readonly notifications?: NotificationsService,
   ) {}
 
   /**
@@ -60,14 +120,17 @@ export class HandoverService {
     }
     assertTransition(order.status, 'HANDOVER_IN_PROGRESS');
 
-    return this.dataSource.transaction(async (manager) => {
-      const locked = await manager.findOne(ServiceOrder, {
-        where: { id: order.id },
-        lock: { mode: 'pessimistic_write' },
-      });
-      if (!locked || locked.status !== 'PAID') {
+    const result = await this.dataSource.transaction(async (manager) => {
+      const paid = await this.orderState.lock(manager, order.id);
+      if (!paid || paid.status !== 'PAID') {
         throw new ConflictException('INVALID_STATE_TRANSITION');
       }
+      this.assertBeforeNoShowCutoff(paid, new Date());
+      const locked = await this.orderState.apply(
+        manager,
+        paid,
+        'HANDOVER_IN_PROGRESS',
+      );
       const handover = await manager.save(
         manager.create(Handover, {
           serviceOrderId: order.id,
@@ -75,17 +138,29 @@ export class HandoverService {
           status: 'IN_PROGRESS' as const,
         }),
       );
-      locked.status = 'HANDOVER_IN_PROGRESS';
-      await manager.save(locked);
       return { handoverId: handover.id, status: locked.status };
     });
+
+    await this.notifications?.notifyOrderCustomerSafe(order, {
+      type: 'HANDOVER_STARTED',
+      title: 'Nhà vườn bắt đầu nhận cây',
+      body: `Nhà vườn đã mở phiên bàn giao nhận cây cho đơn ${order.orderCode}.`,
+      refEntity: 'ORDER',
+      refId: order.id,
+      metadata: {
+        orderId: order.id,
+        orderCode: order.orderCode,
+        handoverId: result.handoverId,
+      },
+    });
+    return result;
   }
 
   /**
    * POST /orders/:id/handover/plants/:plantId/assess — thẩm định TỪNG cây.
    * Append-only: re-assess trước complete tạo bản ghi MỚI, plant lấy quyết định
-   * mới nhất, chuỗi bằng chứng cũ giữ nguyên. ADJUST chỉ cho cây khai giá
-   * (cây thường giá theo gói — chống hét giá khi cây đã nằm trong tay vườn).
+   * mới nhất, chuỗi bằng chứng cũ giữ nguyên. Vườn chỉ nhận / nhận kèm cờ rủi ro /
+   * từ chối — không sửa giá công (chăm thêm thì đề xuất add-on).
    */
   async assessPlant(
     accountId: string,
@@ -103,9 +178,6 @@ export class HandoverService {
     if (!plant) {
       throw new NotFoundException('PLANT_NOT_FOUND');
     }
-    if (dto.decision === 'ADJUST' && !plant.isValueDeclared) {
-      throw new BadRequestException('ADJUST_NOT_ALLOWED');
-    }
     // D9: cờ isHighRisk phải khớp decision — chống lệch bằng chứng trách nhiệm
     // (ACCEPT_HIGH_RISK mà cờ false, hoặc ngược lại).
     if ((dto.decision === 'ACCEPT_HIGH_RISK') !== dto.isHighRisk) {
@@ -113,7 +185,13 @@ export class HandoverService {
     }
     const handover = await this.getActiveHandover(order.id);
 
-    return this.dataSource.transaction(async (manager) => {
+    const result = await this.dataSource.transaction(async (manager) => {
+      // Khoá đơn trước khi ghi: không ghi kết quả khám vào đơn đã chốt / đã huỷ, và kiểm hạn 24 giờ sau khoá.
+      const locked = await this.orderState.lock(manager, order.id);
+      if (!locked || locked.status !== 'HANDOVER_IN_PROGRESS') {
+        throw new ConflictException('INVALID_STATE_TRANSITION');
+      }
+      this.assertBeforeNoShowCutoff(locked, new Date());
       const assessment = await manager.save(
         manager.create(PlantAssessment, {
           plantId: plant.id,
@@ -139,19 +217,22 @@ export class HandoverService {
       await manager.save(plant);
       return { assessmentId: assessment.id, decision: dto.decision };
     });
+    return result;
   }
 
   /**
    * POST /orders/:id/handover/complete — chốt thẩm định
-   * (→ HANDOVER_AWAITING_CONFIRM). finalTotal đề xuất chỉ đi kèm cây ADJUST;
-   * mặc định = basePriceSnapshot × số cây không-REJECT. REJECT toàn bộ thì
-   * không cho complete — ép đường cancel để logic tiền hủy nằm 1 chỗ.
+   * (→ HANDOVER_AWAITING_CONFIRM). Giá công chốt = giá đã ký (provisionalTotal) × số cây được nhận
+   * / tổng số cây, server tự tính (vườn không sửa giá lúc này; giá gói đã khoá từ 01/12/2026, công thức vẫn đúng
+   * cho đơn cũ từng đổi giá). Mỗi cây được nhận có mức đền: có khai giá = giá khai,
+   * không khai = 2 × giá gói; tổng mức đền = tiền bảo đảm vườn sẽ phải nộp.
+   * Đơn mẫu 2 cây × 200.000, cây A khai 3.000.000, cây B không khai: finalTotal 400.000,
+   * mức đền 3.000.000 + 400.000 → securityDepositAmount 3.400.000.
+   * REJECT toàn bộ thì không cho complete — ép đường cancel để logic tiền hủy nằm 1 chỗ.
+   * Đề xuất add-on còn chờ trả lời gắn với cây bị REJECT → đóng (EXPIRED / PLANT_REJECTED) cùng transaction;
+   * từ lúc này vườn không đề xuất thêm được (khách đang xem đúng bộ đề xuất đi kèm biên bản).
    */
-  async completeHandover(
-    accountId: string,
-    orderId: string,
-    dto: CompleteHandoverDto,
-  ) {
+  async completeHandover(accountId: string, orderId: string) {
     const order = await this.getOrderAsProvider(accountId, orderId);
     if (order.status !== 'HANDOVER_IN_PROGRESS') {
       throw new ConflictException('INVALID_STATE_TRANSITION');
@@ -171,124 +252,126 @@ export class HandoverService {
       // Không còn gì để chăm — đúng luồng là provider HỦY đơn (hoàn 100% kể cả ship).
       throw new BadRequestException('ALL_PLANTS_REJECTED');
     }
-    const hasAdjust = plants.some(
-      (plant) => plant.handoverDecision === 'ADJUST',
-    );
-    if (hasAdjust && dto.proposedFinalTotal === undefined) {
-      throw new BadRequestException('FINAL_TOTAL_REQUIRED');
-    }
-    if (!hasAdjust && dto.proposedFinalTotal !== undefined) {
-      throw new BadRequestException('ADJUST_NOT_ALLOWED');
-    }
-    if (dto.proposedFinalTotal !== undefined) {
-      const proposed = BigInt(dto.proposedFinalTotal);
-      if (proposed <= 0n) {
-        throw new BadRequestException('FINAL_TOTAL_REQUIRED');
-      }
-      // D1-cap: trần giá cuối = Σ(giá khách đã khai cho cây ADJUST) +
-      // giá gói × (cây còn nhận không-ADJUST). Vườn KHÔNG hét giá vượt mức
-      // khách đã đồng ý từ đầu, dù cây đã nằm trong tay vườn.
-      const base = BigInt(order.basePriceSnapshot);
-      let cap = 0n;
-      for (const plant of keptPlants) {
-        cap +=
-          plant.handoverDecision === 'ADJUST' && plant.declaredValue
-            ? BigInt(plant.declaredValue)
-            : base;
-      }
-      if (proposed > cap) {
-        throw new BadRequestException('FINAL_TOTAL_EXCEEDS_CAP');
-      }
-    }
-    const finalTotal =
-      dto.proposedFinalTotal ??
-      (BigInt(order.basePriceSnapshot) * BigInt(keptPlants.length)).toString();
+    // Mức đền tính theo giá gói (basePrice); giá công tính theo giá ĐÃ KÝ (provisionalTotal) chia đều theo cây.
+    // Giá gói đã khoá từ 01/12/2026 (vườn không đổi giá lúc Nhận đơn nữa) nên hai giá này trùng nhau với đơn mới;
+    // công thức vẫn giữ để đúng cho đơn cũ từng đổi giá (đơn cũ hạ giá mà tính theo giá gói thì finalTotal >
+    // số khách đã trả → RangeError lúc chia tiền; đơn cũ tăng giá thì hoàn nhầm phần tăng).
+    const basePrice = BigInt(order.basePriceSnapshot);
+    const finalTotal = agreedServiceTotal(
+      BigInt(order.provisionalTotal),
+      keptPlants.length,
+      plants.length,
+    ).toString();
     const handover = await this.getActiveHandover(order.id);
 
-    return this.dataSource.transaction(async (manager) => {
-      const locked = await manager.findOne(ServiceOrder, {
-        where: { id: order.id },
-        lock: { mode: 'pessimistic_write' },
-      });
-      if (!locked || locked.status !== 'HANDOVER_IN_PROGRESS') {
+    const result = await this.dataSource.transaction(async (manager) => {
+      const open = await this.orderState.lock(manager, order.id);
+      if (!open || open.status !== 'HANDOVER_IN_PROGRESS') {
         throw new ConflictException('INVALID_STATE_TRANSITION');
       }
-      // Chốt từng cây: high_risk_flag đóng băng tại thời điểm complete.
-      await manager.save(
-        plants.map((plant) =>
-          manager.create(HandoverItem, {
-            handoverId: handover.id,
-            plantId: plant.id,
-            highRiskFlag: plant.isHighRisk,
-          }),
-        ),
+      this.assertBeforeNoShowCutoff(open, new Date());
+      const locked = await this.orderState.apply(
+        manager,
+        open,
+        'HANDOVER_AWAITING_CONFIRM',
       );
-      // Trần đền bù cây được nhận: cây khai giá = declaredValue, cây thường = null.
+      // Đề xuất add-on gắn cây bị từ chối: cây ở lại nhà khách → đóng (đơn đã khoá ở trên, rồi mới khoá đề xuất).
+      await closeAddonsForRejectedPlants(
+        manager,
+        order.id,
+        plants
+          .filter((plant) => plant.handoverDecision === 'REJECT')
+          .map((plant) => plant.id),
+        new Date(),
+      );
+      // Mức đền cho MỌI cây được nhận: có khai giá = giá khai, không khai = 2 × giá gói.
+      // (isValueDeclared mà thiếu declaredValue là dữ liệu cũ — coi như không khai.)
+      let securityDepositAmount = 0n;
       for (const plant of keptPlants) {
-        plant.protectionCap = plant.isValueDeclared
-          ? plant.declaredValue
-          : null;
+        const cap = compensationCapFor(plant, basePrice);
+        plant.protectionCap = cap.toString();
+        securityDepositAmount += cap;
       }
       await manager.save(keptPlants);
 
       const customerConfirmDueAt = new Date(
-        Date.now() + CUSTOMER_CONFIRM_WINDOW_MS,
+        Date.now() + HANDOVER_CONFIRM_WINDOW_MS,
       );
       await manager.update(Handover, handover.id, {
         status: 'AWAITING_CUSTOMER',
         customerConfirmDueAt,
       });
       locked.finalTotal = finalTotal;
-      locked.status = 'HANDOVER_AWAITING_CONFIRM';
       await manager.save(locked);
-      return { finalTotal, customerConfirmDueAt };
+      return {
+        finalTotal,
+        customerConfirmDueAt,
+        // Tổng mức đền các cây được nhận = tiền bảo đảm vườn phải nộp.
+        securityDepositAmount: securityDepositAmount.toString(),
+        plants: keptPlants.map((plant) => ({
+          plantId: plant.id,
+          compensationCap: plant.protectionCap,
+        })),
+      };
     });
+
+    await this.notifications?.notifyOrderCustomerSafe(order, {
+      type: 'HANDOVER_AWAITING_CONFIRM',
+      title: 'Biên bản nhận cây đã sẵn sàng',
+      body: `Nhà vườn đã chốt biên bản nhận cây cho đơn ${order.orderCode}. Vui lòng kiểm tra và xác nhận trong vòng 2 giờ.`,
+      refEntity: 'ORDER',
+      refId: order.id,
+      metadata: {
+        orderId: order.id,
+        orderCode: order.orderCode,
+        customerConfirmDueAt: result.customerConfirmDueAt.toISOString(),
+        finalTotal: result.finalTotal,
+      },
+    });
+    return result;
   }
 
   /**
-   * POST /orders/:id/handover/confirm — khách xác nhận (→ IN_CARE, hết scope
-   * Phase 1). Điểm khóa giá CHÍNH THỨC: chữ ký HANDOVER + finalLockedAt;
-   * cây REJECT hoàn tiền bằng bút toán REFUND (admin chuyển tay theo sổ);
-   * chênh ADJUST chỉ ghi nhận — quyết toán sau IN_CARE là luồng payout.
+   * POST /orders/:id/handover/confirm — khách đồng ý biên bản nhận cây (có thể kèm ý kiến phản đối + ảnh).
+   * Đơn GIỮ NGUYÊN HANDOVER_AWAITING_CONFIRM; phiên nhận cây sang AWAITING_DEPOSIT và sinh khoản tiền bảo đảm
+   * vườn phải nộp trong 2 giờ = tổng mức đền các cây được nhận (đơn mẫu 3.000.000 + 400.000 = 3.400.000).
+   * Tiền bảo đảm về (webhook SePay) thì đơn mới sang IN_CARE và mới bắt đầu tính ngày chăm.
+   * Chữ ký giai đoạn HANDOVER của khách vẫn ghi ở đây. KHÔNG đụng sổ đơn.
+   * Bấm lần 2 → 409 (phiên không còn AWAITING_CUSTOMER).
    */
   async confirmHandover(
     accountId: string,
     orderId: string,
+    dto: ConfirmHandoverDto,
     ip: string | undefined,
   ) {
     const order = await this.getOrderAsCustomer(accountId, orderId);
     if (order.status !== 'HANDOVER_AWAITING_CONFIRM') {
       throw new ConflictException('INVALID_STATE_TRANSITION');
     }
-    assertTransition(order.status, 'IN_CARE');
 
-    const handover = await this.handoverRepo.findOne({
-      where: { serviceOrderId: order.id, status: 'AWAITING_CUSTOMER' },
-    });
-    if (!handover) {
-      throw new InternalServerErrorException('HANDOVER_NOT_FOUND');
-    }
-    const plants = await this.plantRepo.find({
-      where: { serviceOrderId: order.id },
-    });
-    const rejectedCount = plants.filter(
-      (plant) => plant.handoverDecision === 'REJECT',
-    ).length;
-
-    return this.dataSource.transaction(async (manager) => {
-      const locked = await manager.findOne(ServiceOrder, {
-        where: { id: order.id },
-        lock: { mode: 'pessimistic_write' },
-      });
+    const result = await this.dataSource.transaction(async (manager) => {
+      // Khoá dòng đơn + kiểm lại: bấm đúp / khách bấm "không giao cây" cùng lúc chỉ một bên thắng.
+      const locked = await this.orderState.lock(manager, order.id);
       if (!locked || locked.status !== 'HANDOVER_AWAITING_CONFIRM') {
         throw new ConflictException('INVALID_STATE_TRANSITION');
       }
-      const now = new Date();
-      await manager.update(Handover, handover.id, {
-        status: 'CONFIRMED',
-        confirmedAt: now,
-        lockedAt: now,
+      const handover = await manager.findOne(Handover, {
+        where: {
+          serviceOrderId: order.id,
+          handoverType: 'IN',
+          status: 'AWAITING_CUSTOMER',
+        },
       });
+      if (!handover) {
+        // Khách đã đồng ý rồi (phiên đang AWAITING_DEPOSIT).
+        throw new ConflictException('INVALID_STATE_TRANSITION');
+      }
+      const now = new Date();
+      // Quá 2 giờ kể từ lúc vườn chốt biên bản (bộ quét 5 phút chưa kịp huỷ đơn) → không trả lời được nữa.
+      if (isPastDue(handover.customerConfirmDueAt, now)) {
+        throw new ConflictException('ORDER_DEADLINE_PASSED');
+      }
 
       // Chữ ký giai đoạn HANDOVER — cùng bảng chữ ký online, phase khác.
       const agreement = await manager.findOne(ServiceAgreement, {
@@ -313,35 +396,852 @@ export class HandoverService {
         }),
       );
 
-      // Cây bị loại chốt hẳn tại đây → ghi nợ hoàn phần đó vào sổ escrow.
-      if (rejectedCount > 0) {
-        const refund = BigInt(locked.basePriceSnapshot) * BigInt(rejectedCount);
-        const lastBalance = await this.lastEscrowBalance(manager, order.id);
+      // Ý kiến phản đối + ảnh của khách: khoá cùng biên bản, làm bằng chứng lúc tranh chấp.
+      const objectionPhotos = dto.objectionPhotos ?? [];
+      if (objectionPhotos.length > 0) {
         await manager.save(
-          manager.create(EscrowLedger, {
-            serviceOrderId: order.id,
-            transactionId: null,
-            entryType: 'REFUND' as const,
-            amount: (-refund).toString(),
-            balanceAfter: (lastBalance - refund).toString(),
-            note: `Hoàn ${rejectedCount} cây bị từ chối tại bàn giao đơn ${locked.orderCode}`,
-          }),
+          objectionPhotos.map((photo) =>
+            manager.create(HandoverObjectionPhoto, {
+              handoverId: handover.id,
+              photoUrl: photo.photoUrl,
+              caption: photo.caption || null,
+            }),
+          ),
         );
       }
 
-      locked.finalLockedAt = now;
-      locked.careStartedAt = now;
-      locked.careDueAt = new Date(
-        now.getTime() + locked.durationDaysSnapshot * 24 * 60 * 60 * 1000,
+      // Tiền bảo đảm = Σ mức đền (protection_cap đã ghi lúc vườn chốt biên bản) của cây được nhận.
+      const plants = await manager.find(Plant, {
+        where: { serviceOrderId: order.id },
+      });
+      const amount = plants
+        .filter(
+          (plant) =>
+            plant.handoverDecision !== null &&
+            plant.handoverDecision !== 'REJECT',
+        )
+        .reduce((sum, plant) => sum + BigInt(plant.protectionCap ?? '0'), 0n);
+      const dueAt = new Date(now.getTime() + SECURITY_DEPOSIT_WINDOW_MS);
+      const deposit = await manager.save(
+        manager.create(SecurityDeposit, {
+          serviceOrderId: order.id,
+          providerId: order.providerId,
+          amount: amount.toString(),
+          depositCode: await this.newDepositCode(manager),
+          dueAt,
+          status: 'PENDING' as const,
+        }),
       );
-      locked.status = 'IN_CARE';
-      await manager.save(locked);
+
+      await manager.update(Handover, handover.id, {
+        status: 'AWAITING_DEPOSIT',
+        customerObjectionNote: dto.objectionNote || null,
+      });
       return {
         status: locked.status,
+        handoverStatus: 'AWAITING_DEPOSIT' as const,
         finalTotal: locked.finalTotal,
-        careDueAt: locked.careDueAt,
+        securityDepositAmount: deposit.amount,
+        depositDueAt: deposit.dueAt,
       };
     });
+
+    await this.notifications?.notifyOrderProviderSafe(order, {
+      type: 'HANDOVER_CONFIRMED',
+      title: 'Khách hàng đã đồng ý biên bản nhận cây',
+      body: `Khách hàng đã ký biên bản nhận cây đơn ${order.orderCode}. Vui lòng nộp tiền bảo đảm ${formatVnd(result.securityDepositAmount)}đ trong vòng 2 giờ.`,
+      refEntity: 'ORDER',
+      refId: order.id,
+      metadata: {
+        orderId: order.id,
+        orderCode: order.orderCode,
+        securityDepositAmount: result.securityDepositAmount,
+        depositDueAt: result.depositDueAt.toISOString(),
+      },
+    });
+    return result;
+  }
+
+  /**
+   * POST /orders/:id/handover/decline — khách KHÔNG giao cây sau khi xem biên bản (phiên đang
+   * AWAITING_CUSTOMER, vườn chưa nộp gì). Đơn → CANCELLED. Vườn đã mất công tới nơi nên giữ phí lấy cây;
+   * khách nhận lại giá gói + 6%; nền tảng không thu. Đơn mẫu: khách 424.000, vườn 60.000.
+   * Khách đã đồng ý biên bản rồi (phiên AWAITING_DEPOSIT) → 409, vì khách đã ký.
+   */
+  async declineHandover(
+    accountId: string,
+    orderId: string,
+    dto: DeclineHandoverDto,
+  ) {
+    const order = await this.getOrderAsCustomer(accountId, orderId);
+    if (order.status !== 'HANDOVER_AWAITING_CONFIRM') {
+      throw new ConflictException('INVALID_STATE_TRANSITION');
+    }
+    assertTransition(order.status, 'CANCELLED');
+
+    const result = await this.dataSource.transaction(async (manager) => {
+      const now = new Date();
+      const locked = await this.orderState.lock(manager, order.id);
+      if (!locked || locked.status !== 'HANDOVER_AWAITING_CONFIRM') {
+        throw new ConflictException('INVALID_STATE_TRANSITION');
+      }
+      // Quá 2 giờ trả lời biên bản → 409; bộ quét sẽ huỷ đơn với cùng cách chia tiền (vườn giữ phí lấy cây).
+      const pending = await manager.findOne(Handover, {
+        where: {
+          serviceOrderId: order.id,
+          handoverType: 'IN',
+          status: 'AWAITING_CUSTOMER',
+        },
+      });
+      if (pending && isPastDue(pending.customerConfirmDueAt, now)) {
+        throw new ConflictException('ORDER_DEADLINE_PASSED');
+      }
+      await this.orderState.apply(manager, locked, 'CANCELLED');
+      // Điều kiện status trong câu UPDATE: phiên đã sang AWAITING_DEPOSIT thì không dòng nào đổi → 409,
+      // cả transaction huỷ (đơn vẫn chờ vườn nộp tiền bảo đảm).
+      const cancelled = await manager.update(
+        Handover,
+        {
+          serviceOrderId: order.id,
+          handoverType: 'IN',
+          status: 'AWAITING_CUSTOMER',
+        },
+        { status: 'CANCELLED', note: dto.reason },
+      );
+      if (!cancelled.affected) {
+        throw new ConflictException('INVALID_STATE_TRANSITION');
+      }
+      locked.cancelledBy = 'CUSTOMER';
+      locked.cancelCode = 'CUSTOMER_DECLINED';
+      locked.cancelledAt = now;
+      locked.cancelReason = dto.reason;
+      await manager.save(locked);
+      // Đề xuất add-on tạo lúc khám cây (chỉ có thể còn PENDING, chưa có tiền) → đóng ORDER_CANCELLED.
+      await closeAddonsForCancel(manager, order.id, now);
+      // Hợp đồng huỷ theo đơn — giống nhánh bộ quét huỷ khi khách im lặng quá 2 giờ (closeOrder).
+      await manager.update(
+        ServiceAgreement,
+        { serviceOrderId: order.id },
+        { status: 'CANCELLED' },
+      );
+
+      const { customerRefund, declaredReturn } = await refundCancelledOrder(
+        manager,
+        locked,
+        now,
+        disburseHoldMs(this.config),
+        'KEEP_PICKUP_FEE',
+        CANCEL_LABELS.CUSTOMER_DECLINED,
+      );
+      // Route của KHÁCH: chỉ trả số khách nhận lại, không trả phần của vườn.
+      return {
+        status: locked.status,
+        refundAmount: customerRefund.toString(),
+        // Tiền bảo đảm khai giá khách đã nộp, trả lại đủ (đơn không có khoản này → "0").
+        declaredDepositReturned: declaredReturn.toString(),
+      };
+    });
+
+    await this.notifications?.notifyOrderProviderSafe(order, {
+      type: 'ORDER_CANCELLED',
+      title: `Đơn ${order.orderCode} đã bị huỷ`,
+      body: `Khách hàng từ chối giao cây sau khi xem biên bản bàn giao đơn ${order.orderCode}. Lý do: ${dto.reason}.`,
+      refEntity: 'ORDER',
+      refId: order.id,
+      metadata: {
+        orderId: order.id,
+        orderCode: order.orderCode,
+        cancelCode: 'CUSTOMER_DECLINED',
+        reason: dto.reason,
+      },
+    });
+    return result;
+  }
+
+  /**
+   * POST /orders/:id/handover/cancel — vườn huỷ ở chặng nhận cây. Ba trường hợp theo phiên nhận cây:
+   *   1. Phiên AWAITING_DEPOSIT (khách đã đồng ý biên bản, vườn không nộp được tiền bảo đảm): như cũ —
+   *      lỗi của vườn, khách nhận lại 100% kể cả phí lấy cây. Không cần `reasonCode`.
+   *   2. `CUSTOMER_ABSENT` (khách vắng nhà): chỉ khi phiên còn IN_PROGRESS (chưa chốt biên bản), đã qua
+   *      giờ hẹn + 30 phút, kèm 1–5 ảnh chụp tại chỗ → vườn giữ phí lấy cây (đơn mẫu khách 424.000, vườn 60.000).
+   *      Ảnh lưu kèm toạ độ điện thoại vườn (được rỗng) + khoảng cách tới điểm lấy cây, chỉ để tham khảo.
+   *   3. `PROVIDER_CANNOT_SERVE` (vườn từ chối hết cây, tự bỏ): phiên IN_PROGRESS hoặc AWAITING_CUSTOMER
+   *      (đã chốt biên bản, khách chưa trả lời) → khách nhận lại 100%, vườn +1 lần huỷ.
+   * Không có phiên nào đang mở → 409 SECURITY_DEPOSIT_NOT_PENDING như cũ.
+   */
+  async cancelHandover(
+    accountId: string,
+    orderId: string,
+    dto: CancelHandoverDto,
+  ) {
+    const order = await this.getOrderAsProvider(accountId, orderId);
+    const result = await this.dataSource.transaction(async (manager) => {
+      // Khoá ĐƠN trước rồi mới đọc phiên — cùng thứ tự với khách đồng ý / không giao cây và bộ quét.
+      const locked = await this.orderState.lock(manager, order.id);
+      const handover = locked
+        ? await manager.findOne(Handover, {
+            where: {
+              serviceOrderId: order.id,
+              handoverType: 'IN',
+              status: In(['IN_PROGRESS', 'AWAITING_CUSTOMER']),
+            },
+          })
+        : null;
+      if (!locked || !handover) {
+        // Trường hợp 1 (hoặc không có gì để huỷ → 409 SECURITY_DEPOSIT_NOT_PENDING).
+        await this.cancelForUnpaidDeposit(manager, order.id, dto.reason);
+        return { status: 'CANCELLED' as const, cancelCode: 'DEPOSIT_UNPAID' };
+      }
+
+      if (!dto.reasonCode) {
+        throw new BadRequestException('REASON_CODE_REQUIRED');
+      }
+      const now = new Date();
+      if (dto.reasonCode === 'CUSTOMER_ABSENT') {
+        // Đã chốt biên bản nghĩa là hai bên đã gặp nhau → không còn là "khách vắng".
+        if (handover.status !== 'IN_PROGRESS') {
+          throw new ConflictException('INVALID_STATE_TRANSITION');
+        }
+        const photos = dto.photos ?? [];
+        if (photos.length === 0) {
+          throw new BadRequestException('ABSENCE_PHOTO_REQUIRED');
+        }
+        // Chặn vườn bấm "khách vắng" từ trước giờ hẹn để ăn phí lấy cây.
+        if (now.getTime() < noShowFrom(locked.scheduledPickupAt).getTime()) {
+          throw new ConflictException('CUSTOMER_ABSENT_TOO_EARLY');
+        }
+        // Và chặn trên: quá giờ hẹn 24 giờ thì đơn thuộc về bộ quét (vườn không tới, hoàn khách 100%),
+        // vườn không đổi được thành "khách vắng" để giữ phí lấy cây.
+        this.assertBeforeNoShowCutoff(locked, now);
+        await manager.save(
+          photos.map((photo) =>
+            manager.create(HandoverCancelPhoto, {
+              handoverId: handover.id,
+              photoUrl: photo.photoUrl,
+              gpsLat: photo.gpsLat?.toString() ?? null,
+              gpsLng: photo.gpsLng?.toString() ?? null,
+              distanceM: distanceToPickupMeters(photo, {
+                gpsLat: locked.pickupGpsLat,
+                gpsLng: locked.pickupGpsLng,
+              }),
+            }),
+          ),
+        );
+        await this.orderCancel.closeOrder(manager, locked, {
+          by: 'PROVIDER',
+          code: 'CUSTOMER_ABSENT',
+          reason: dto.reason,
+          refund: 'KEEP_PICKUP_FEE',
+          countsAgainstProvider: false,
+          now,
+        });
+        return { status: 'CANCELLED' as const, cancelCode: 'CUSTOMER_ABSENT' };
+      }
+
+      await this.orderCancel.closeOrder(manager, locked, {
+        by: 'PROVIDER',
+        code: 'PROVIDER_CANNOT_SERVE',
+        reason: dto.reason,
+        refund: 'FULL',
+        countsAgainstProvider: true,
+        now,
+      });
+      return {
+        status: 'CANCELLED' as const,
+        cancelCode: 'PROVIDER_CANNOT_SERVE',
+      };
+    });
+
+    await this.notifications?.notifyOrderCustomerSafe(order, {
+      type: 'ORDER_CANCELLED',
+      title: `Đơn ${order.orderCode} đã bị huỷ`,
+      body: `Đơn ${order.orderCode} đã bị huỷ trong quá trình bàn giao nhận cây. Lý do: ${dto.reason}.`,
+      refEntity: 'ORDER',
+      refId: order.id,
+      metadata: {
+        orderId: order.id,
+        orderCode: order.orderCode,
+        cancelCode: result.cancelCode,
+        reason: dto.reason,
+      },
+    });
+    return result;
+  }
+
+  /**
+   * Lõi của nhánh "vườn không nộp tiền bảo đảm" — dùng chung cho vườn bấm huỷ và bộ quét hết 2 giờ.
+   * Gọi BÊN TRONG transaction của nơi gọi (mỗi đơn một transaction). Khoá dòng đơn rồi kiểm lại khoản
+   * bảo đảm còn PENDING: tiền vừa về (webhook) hoặc đã huỷ rồi → 409 SECURITY_DEPOSIT_NOT_PENDING,
+   * không đổi gì. Đơn mẫu: sổ đơn REFUND −484.000 → 0, 1 lệnh chi REFUND 484.000 cho khách,
+   * mọi dòng hoá đơn REFUNDED, khoản bảo đảm + phiên nhận cây + hợp đồng CANCELLED.
+   * Hàm này KHÔNG kiểm hạn 2 giờ — nơi gọi tự quyết lúc nào được huỷ.
+   * `by` = ai bấm: vườn tự bấm huỷ → PROVIDER; bộ quét hết 2 giờ → SYSTEM. Cả hai đều ghi mã DEPOSIT_UNPAID
+   * và cộng một lần "nhận đơn rồi bỏ" cho vườn.
+   */
+  async cancelForUnpaidDeposit(
+    manager: EntityManager,
+    orderId: string,
+    reason: string,
+    by: CancelledBy = 'PROVIDER',
+  ): Promise<void> {
+    const locked = await this.orderState.lock(manager, orderId);
+    const deposit = locked
+      ? await manager.findOne(SecurityDeposit, {
+          where: { serviceOrderId: orderId, status: 'PENDING' },
+          lock: { mode: 'pessimistic_write' },
+        })
+      : null;
+    if (!locked || !deposit) {
+      throw new ConflictException('SECURITY_DEPOSIT_NOT_PENDING');
+    }
+    await this.orderState.apply(manager, locked, 'CANCELLED');
+    const now = new Date();
+    deposit.status = 'CANCELLED';
+    await manager.save(deposit);
+    await manager.update(
+      Handover,
+      {
+        serviceOrderId: orderId,
+        handoverType: 'IN',
+        status: 'AWAITING_DEPOSIT',
+      },
+      { status: 'CANCELLED', note: reason },
+    );
+    locked.cancelledBy = by;
+    locked.cancelCode = 'DEPOSIT_UNPAID';
+    locked.cancelledAt = now;
+    locked.cancelReason = reason;
+    await manager.save(locked);
+    // Đề xuất add-on tạo lúc khám cây (chỉ có thể còn PENDING, chưa có tiền) → đóng ORDER_CANCELLED.
+    await closeAddonsForCancel(manager, orderId, now);
+    // Đơn huỷ thì hợp đồng cũng huỷ (giống closeOrder, declineHandover) — không để "đã ký" trên đơn đã huỷ.
+    await manager.update(
+      ServiceAgreement,
+      { serviceOrderId: orderId },
+      { status: 'CANCELLED' },
+    );
+
+    await refundCancelledOrder(
+      manager,
+      locked,
+      now,
+      disburseHoldMs(this.config),
+      'FULL',
+      CANCEL_LABELS.DEPOSIT_UNPAID,
+    );
+    await this.orderCancel.countProviderCancel(manager, locked.providerId);
+  }
+
+  // ---- Trả cây (IN_CARE → COMPLETED) ----
+
+  /**
+   * POST /orders/:id/return/start — vườn bắt đầu trả cây (IN_CARE → RETURN_IN_PROGRESS).
+   * Đơn thường: chỉ khi đã hết hạn chăm (care_due_at). Đơn khách lấy sớm (service_end_at) hoặc đã được khách
+   * chọn lại giờ giao (redelivery_at): mở phiên ngay, không chặn CARE_NOT_DUE.
+   * Đơn thường còn add-on đã trả tiền mà chưa báo xong thì chưa trả cây được (ADDON_OPEN). Đơn lấy sớm: add-on
+   * khách chọn Giữ mà vườn chưa làm xong → hệ thống tự hoàn khách (giá + 6%) thay vì chặn.
+   * Còn add-on khách đã đồng ý và đang trong hạn trả tiền thì cũng chờ (ADDON_AWAITING_PAYMENT).
+   * Sau khi khoá đơn: khách vắng 1 lần mà chưa chọn lại giờ giao → 409 AWAITING_REDELIVERY_TIME; vắng 2 lần
+   * (chờ Admin xét "khách bỏ cây") → 409 AWAITING_ADMIN_REVIEW. Khách đã chọn giờ thì mở lúc nào cũng được.
+   * Đơn có bản chụp gói: hết hạn chăm mà kỳ báo cáo cuối còn mở, chưa nộp → 409 FINAL_REPORT_REQUIRED; các kỳ
+   * đã đóng chưa nộp được ghi bỏ lỡ ngay trong transaction này (report-misses.ts).
+   */
+  async startReturn(accountId: string, orderId: string) {
+    const order = await this.getOrderAsProvider(accountId, orderId);
+    if (order.status !== 'IN_CARE') {
+      throw new ConflictException('INVALID_STATE_TRANSITION');
+    }
+    const returnScheduled =
+      order.serviceEndAt != null || order.redeliveryAt != null;
+    if (
+      !returnScheduled &&
+      (!order.careDueAt || Date.now() < order.careDueAt.getTime())
+    ) {
+      throw new ConflictException('CARE_NOT_DUE');
+    }
+
+    let missedReports: ReportPeriodView[] = [];
+    const result = await this.dataSource.transaction(async (manager) => {
+      const locked = await this.orderState.transition(
+        manager,
+        order.id,
+        'IN_CARE',
+        'RETURN_IN_PROGRESS',
+      );
+      // Kiểm trên bản đã khoá (lỗi → rollback, đơn vẫn IN_CARE).
+      if (locked.customerAbsentCount >= MAX_CUSTOMER_ABSENCES) {
+        throw new ConflictException('AWAITING_ADMIN_REVIEW');
+      }
+      if (locked.customerAbsentCount === 1 && locked.redeliveryAt == null) {
+        throw new ConflictException('AWAITING_REDELIVERY_TIME');
+      }
+      const now = new Date();
+      // Báo cáo kỳ (đơn có bản chụp gói, chốt 07/12): hết hạn chăm mà kỳ cuối còn mở, chưa nộp → 409
+      // (rollback, đơn vẫn IN_CARE) — vườn nộp rồi mới trả. Rồi ghi NGAY các kỳ bỏ lỡ còn thiếu: đơn sắp rời
+      // IN_CARE nên bộ quét không quét nữa (chặn né bằng cách bấm trả chen trước bộ quét lúc 00:00).
+      if (locked.packageSnapshot) {
+        const submitted = await manager.find(CareReport, {
+          where: { serviceOrderId: locked.id },
+          select: { periodIndex: true },
+        });
+        if (
+          finalReportPending(
+            locked,
+            submitted.map((report) => report.periodIndex),
+            now,
+          )
+        ) {
+          throw new ConflictException('FINAL_REPORT_REQUIRED');
+        }
+        missedReports = await recordClosedMisses(manager, locked, now);
+      }
+      if (locked.serviceEndAt != null) {
+        // Đơn lấy sớm: add-on KEEP chưa xong lúc mở phiên trả → tự hoàn (khoá ĐỀ XUẤT sau khi đã khoá ĐƠN).
+        const paidOpen = await manager.find(AddonProposal, {
+          where: { serviceOrderId: order.id, status: 'PAID' },
+          // Khoá theo thứ tự id cố định → không deadlock với giao dịch khác khoá cùng các đề xuất.
+          order: { id: 'ASC' },
+          lock: { mode: 'pessimistic_write' },
+        });
+        for (const proposal of paidOpen) {
+          await refundPaidAddon(manager, locked, proposal, now, {
+            byAccountId: null,
+            reason: 'Tự hoàn: chưa làm xong lúc mở phiên trả',
+            ledgerNote: `Tự hoàn add-on ${proposal.addonCode} của đơn ${locked.orderCode} (lấy cây về sớm, vườn chưa làm xong): giá + phí 6%`,
+          });
+        }
+      }
+      // Add-on khách đã trả tiền mà chưa làm xong (đơn thường) → 409 ADDON_OPEN (huỷ cả transaction, đơn vẫn
+      // IN_CARE); đề xuất còn chờ trả lời / chờ trả tiền → đóng lại vì cây sắp về nhà khách.
+      await closeAddonsForReturn(manager, order.id, now);
+      const handover = await manager.save(
+        manager.create(Handover, {
+          serviceOrderId: order.id,
+          handoverType: 'OUT' as const,
+          status: 'IN_PROGRESS' as const,
+        }),
+      );
+      return { handoverId: handover.id, status: locked.status };
+    });
+
+    await notifyMissedReports(this.notifications, order, missedReports);
+    await this.notifications?.notifyOrderCustomerSafe(order, {
+      type: 'RETURN_STARTED',
+      title: 'Nhà vườn bắt đầu trả cây',
+      body: `Nhà vườn đã mở phiên bàn giao trả cây cho đơn ${order.orderCode}.`,
+      refEntity: 'ORDER',
+      refId: order.id,
+      metadata: {
+        orderId: order.id,
+        orderCode: order.orderCode,
+        handoverId: result.handoverId,
+      },
+    });
+    return result;
+  }
+
+  /**
+   * POST /orders/:id/return/plants/:plantId/assess — ghi tình trạng 1 cây lúc trả.
+   * Append-only như lúc nhận; KHÔNG đụng plants.handover_decision / is_high_risk
+   * (đó là mốc lúc nhận, giữ làm bằng chứng so sánh).
+   */
+  async assessReturnPlant(
+    accountId: string,
+    orderId: string,
+    plantId: string,
+    dto: AssessReturnPlantDto,
+  ) {
+    const order = await this.getOrderAsProvider(accountId, orderId);
+    if (order.status !== 'RETURN_IN_PROGRESS') {
+      throw new ConflictException('INVALID_STATE_TRANSITION');
+    }
+    const plant = await this.plantRepo.findOne({
+      where: { id: plantId, serviceOrderId: order.id },
+    });
+    if (!plant) {
+      throw new NotFoundException('PLANT_NOT_FOUND');
+    }
+    if (plant.handoverDecision === 'REJECT') {
+      // Cây bị từ chối lúc nhận: vườn chưa từng giữ, không có gì để trả.
+      throw new BadRequestException('PLANT_NOT_IN_CARE');
+    }
+    const handover = await this.getActiveHandover(order.id, 'OUT');
+
+    const result = await this.dataSource.transaction(async (manager) => {
+      const assessment = await manager.save(
+        manager.create(PlantAssessment, {
+          plantId: plant.id,
+          handoverId: handover.id,
+          assessorId: accountId,
+          checklist: dto.checklist,
+          note: dto.note ?? null,
+        }),
+      );
+      await manager.save(
+        dto.photos.map((photo) =>
+          manager.create(AssessmentPhoto, {
+            assessmentId: assessment.id,
+            photoUrl: photo.photoUrl,
+            caption: photo.caption ?? null,
+            gpsLat: photo.gpsLat !== undefined ? String(photo.gpsLat) : null,
+            gpsLng: photo.gpsLng !== undefined ? String(photo.gpsLng) : null,
+          }),
+        ),
+      );
+      return { assessmentId: assessment.id };
+    });
+    return result;
+  }
+
+  /**
+   * POST /orders/:id/return/complete — vườn kiểm xong mọi cây đang chăm
+   * (→ RETURN_AWAITING_CONFIRM), hẹn khách xác nhận trong 48h.
+   */
+  async completeReturn(accountId: string, orderId: string) {
+    const order = await this.getOrderAsProvider(accountId, orderId);
+    if (order.status !== 'RETURN_IN_PROGRESS') {
+      throw new ConflictException('INVALID_STATE_TRANSITION');
+    }
+    const handover = await this.getActiveHandover(order.id, 'OUT');
+    const plants = await this.plantRepo.find({
+      where: { serviceOrderId: order.id },
+    });
+    const caredIds = plants
+      .filter((plant) => plant.handoverDecision !== 'REJECT')
+      .map((plant) => plant.id);
+    const assessed = await this.dataSource
+      .getRepository(PlantAssessment)
+      .createQueryBuilder('pa')
+      .select('DISTINCT pa.plant_id', 'plantId')
+      .where('pa.handover_id = :handoverId', { handoverId: handover.id })
+      .getRawMany<{ plantId: string }>();
+    const assessedIds = new Set(assessed.map((row) => row.plantId));
+    if (caredIds.some((id) => !assessedIds.has(id))) {
+      throw new BadRequestException('UNASSESSED_PLANTS');
+    }
+
+    const result = await this.dataSource.transaction(async (manager) => {
+      const locked = await this.orderState.transition(
+        manager,
+        order.id,
+        'RETURN_IN_PROGRESS',
+        'RETURN_AWAITING_CONFIRM',
+      );
+      const customerConfirmDueAt = new Date(
+        Date.now() + RETURN_CONFIRM_WINDOW_MS,
+      );
+      await manager.update(Handover, handover.id, {
+        status: 'AWAITING_CUSTOMER',
+        customerConfirmDueAt,
+      });
+      return { status: locked.status, customerConfirmDueAt };
+    });
+
+    await this.notifications?.notifyOrderCustomerSafe(order, {
+      type: 'RETURN_AWAITING_CONFIRM',
+      title: 'Biên bản trả cây chờ xác nhận',
+      body: `Nhà vườn đã chốt biên bản trả cây cho đơn ${order.orderCode}. Vui lòng kiểm tra và xác nhận trong vòng 48 giờ.`,
+      refEntity: 'ORDER',
+      refId: order.id,
+      metadata: {
+        orderId: order.id,
+        orderCode: order.orderCode,
+        customerConfirmDueAt: result.customerConfirmDueAt.toISOString(),
+      },
+    });
+    return result;
+  }
+
+  /**
+   * POST /orders/:id/return/cancel — vườn huỷ phiên trả → đơn về IN_CARE để hẹn lại. Ảnh và bản ghi đã chụp giữ nguyên.
+   *  - `OTHER` (mặc định, như cũ): chỉ cần lý do; KHÔNG dừng hạn trả (return_due_at) — quá hạn vẫn tính trễ.
+   *  - `CUSTOMER_ABSENT`: tối đa 2 lần/đợt trả (lần 3 → 409 ABSENCE_LIMIT_REACHED); lần 2 chỉ trong
+   *    từ giờ giao lại trở đi (trước giờ đó → 409 CUSTOMER_ABSENT_OUTSIDE_WINDOW; không có mốc trên); 1–5 ảnh (0 ảnh → 400
+   *    ABSENCE_PHOTO_REQUIRED), ít nhất 1 ảnh có GPS cách địa chỉ lấy cây ≤ 500 m (→ 400 ABSENCE_GPS_TOO_FAR).
+   *    Đơn: +1 lần vắng, absent_reported_at = now, dừng hạn trả (return_due_at = null); lần 2 → chờ Admin
+   *    xét "khách bỏ cây" (abandon_review_at = now).
+   * Thứ tự khoá: ĐƠN (transition) → PHIÊN OUT đang mở (khoá, tìm trong transaction) rồi mới ghi phiên + ảnh;
+   * `now` lấy sau khi đã khoá đơn.
+   */
+  async cancelReturn(accountId: string, orderId: string, dto: CancelReturnDto) {
+    const order = await this.getOrderAsProvider(accountId, orderId);
+    if (order.status !== 'RETURN_IN_PROGRESS') {
+      throw new ConflictException('INVALID_STATE_TRANSITION');
+    }
+    const reasonCode = dto.reasonCode ?? 'OTHER';
+
+    const result = await this.dataSource.transaction(async (manager) => {
+      const locked = await this.orderState.transition(
+        manager,
+        order.id,
+        'RETURN_IN_PROGRESS',
+        'IN_CARE',
+      );
+      const now = new Date();
+      // Đơn đã khoá ở RETURN_IN_PROGRESS thì phải có đúng 1 phiên OUT đang mở — lệch là lỗi hệ thống.
+      const handover = await manager.findOne(Handover, {
+        where: {
+          serviceOrderId: order.id,
+          handoverType: 'OUT',
+          status: 'IN_PROGRESS',
+        },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!handover) {
+        throw new InternalServerErrorException('HANDOVER_NOT_FOUND');
+      }
+      if (reasonCode === 'CUSTOMER_ABSENT') {
+        await this.recordCustomerAbsence(
+          manager,
+          locked,
+          handover.id,
+          dto,
+          now,
+        );
+      }
+      await manager.update(
+        Handover,
+        { id: handover.id, status: 'IN_PROGRESS' },
+        {
+          status: 'CANCELLED',
+          note: dto.reason,
+          cancelReasonCode: reasonCode,
+        },
+      );
+      return {
+        status: locked.status,
+        customerAbsentCount: locked.customerAbsentCount,
+        absentReportedAt: locked.absentReportedAt,
+      };
+    });
+
+    if (reasonCode === 'CUSTOMER_ABSENT') {
+      await this.notifyCustomerAbsent(order, result, dto.reason);
+      return {
+        status: result.status,
+        customerAbsentCount: result.customerAbsentCount,
+      };
+    }
+
+    await this.notifications?.notifyOrderCustomerSafe(order, {
+      type: 'RETURN_CANCELLED',
+      title: 'Phiên trả cây tạm huỷ để hẹn lại',
+      body: `Nhà vườn đã huỷ phiên trả cây đơn ${order.orderCode} để hẹn lại. Lý do: ${dto.reason}.`,
+      refEntity: 'ORDER',
+      refId: order.id,
+      metadata: {
+        orderId: order.id,
+        orderCode: order.orderCode,
+        reason: dto.reason,
+      },
+    });
+    return {
+      status: result.status,
+      customerAbsentCount: result.customerAbsentCount,
+    };
+  }
+
+  /**
+   * Nhánh "khách vắng" của return/cancel — gọi BÊN TRONG transaction, SAU khi đã khoá đơn (`locked`).
+   * Kiểm số lần + khung giờ lần 2 + ảnh/GPS, lưu ảnh vào handover_cancel_photos, rồi ghi các cột vắng của đơn.
+   * Lỗi bất kỳ → cả transaction rollback (đơn vẫn RETURN_IN_PROGRESS, không lưu ảnh).
+   */
+  private async recordCustomerAbsence(
+    manager: EntityManager,
+    locked: ServiceOrder,
+    handoverId: string,
+    dto: CancelReturnDto,
+    now: Date,
+  ): Promise<void> {
+    if (locked.customerAbsentCount >= MAX_CUSTOMER_ABSENCES) {
+      throw new ConflictException('ABSENCE_LIMIT_REACHED');
+    }
+    // Lần 2 chỉ được báo từ giờ khách chọn trở đi (không mốc trên — tới trễ thì bộ quét đã/ sẽ ghi trễ riêng);
+    // chưa chọn giờ mà đã vắng 1 lần thì không có lần 2.
+    if (
+      locked.customerAbsentCount === 1 &&
+      (!locked.redeliveryAt ||
+        !canReportSecondAbsence(locked.redeliveryAt, now))
+    ) {
+      throw new ConflictException('CUSTOMER_ABSENT_OUTSIDE_WINDOW');
+    }
+    const photos = dto.photos ?? [];
+    if (photos.length === 0) {
+      throw new BadRequestException('ABSENCE_PHOTO_REQUIRED');
+    }
+    // Đơn có toạ độ lấy cây → bắt buộc ít nhất 1 ảnh ≤ 500 m. Đơn không có toạ độ hợp lệ (dữ liệu cũ: null,
+    // chuỗi rỗng, không phải số) thì không kiểm được khoảng cách: bỏ qua, ảnh vẫn lưu (distanceM = null) để
+    // Admin tự xem lúc xét bỏ cây. Không dùng Number('') vì ra 0 (toạ độ 0,0 giả).
+    const pickupLat = parseCoordinate(locked.pickupGpsLat);
+    const pickupLng = parseCoordinate(locked.pickupGpsLng);
+    const hasPickupGps = pickupLat !== null && pickupLng !== null;
+    const distances = photos.map((photo) =>
+      hasPickupGps
+        ? distanceToPickupMeters(photo, {
+            gpsLat: pickupLat,
+            gpsLng: pickupLng,
+          })
+        : null,
+    );
+    if (hasPickupGps && !hasPhotoWithin(distances, ABSENCE_MAX_DISTANCE_M)) {
+      throw new BadRequestException('ABSENCE_GPS_TOO_FAR');
+    }
+    await manager.save(
+      photos.map((photo, i) =>
+        manager.create(HandoverCancelPhoto, {
+          handoverId,
+          photoUrl: photo.photoUrl,
+          gpsLat: photo.gpsLat?.toString() ?? null,
+          gpsLng: photo.gpsLng?.toString() ?? null,
+          distanceM: distances[i],
+        }),
+      ),
+    );
+    locked.customerAbsentCount += 1;
+    locked.absentReportedAt = now;
+    // Đồng hồ hạn trả dừng tới khi khách chọn giờ giao lại (reschedule đặt lại return_due_at).
+    locked.returnDueAt = null;
+    if (locked.customerAbsentCount >= MAX_CUSTOMER_ABSENCES) {
+      locked.abandonReviewAt = now;
+    }
+    await manager.save(locked);
+  }
+
+  // Thông báo sau commit của nhánh khách vắng: khách (cả 2 lần) + Admin (lần 2 — vào danh sách xét bỏ cây).
+  private async notifyCustomerAbsent(
+    order: ServiceOrder,
+    result: { customerAbsentCount: number; absentReportedAt: Date | null },
+    reason: string,
+  ): Promise<void> {
+    const reportedAt = result.absentReportedAt ?? new Date();
+    if (result.customerAbsentCount < MAX_CUSTOMER_ABSENCES) {
+      const rescheduleDeadline = new Date(
+        reportedAt.getTime() + RESCHEDULE_WINDOW_MS,
+      );
+      // Giờ giao phải cách lúc chọn ≥ 3 giờ và ≤ báo vắng + 48 giờ → khách phải bấm chọn trước báo vắng + 45 giờ.
+      const chooseBy = rescheduleChooseBy(reportedAt);
+      await this.notifications?.notifyOrderCustomerSafe(order, {
+        type: 'SYSTEM_ANNOUNCEMENT',
+        title: 'Nhà vườn không gặp được anh/chị khi trả cây',
+        body: `Nhà vườn báo không gặp được anh/chị khi trả cây đơn ${order.orderCode}. Lý do: ${reason}. Vui lòng chọn lại giờ giao trước ${formatVnHourDay(chooseBy)}.`,
+        refEntity: 'ORDER',
+        refId: order.id,
+        metadata: {
+          event: 'CUSTOMER_ABSENT',
+          orderId: order.id,
+          orderCode: order.orderCode,
+          absentCount: result.customerAbsentCount,
+          rescheduleDeadline: rescheduleDeadline.toISOString(),
+          rescheduleChooseBy: chooseBy.toISOString(),
+        },
+      });
+      return;
+    }
+    await this.notifications?.notifyOrderCustomerSafe(order, {
+      type: 'SYSTEM_ANNOUNCEMENT',
+      title: 'Nhà vườn lại không gặp được anh/chị khi trả cây',
+      body: `Nhà vườn báo không gặp được anh/chị lần 2 khi trả cây đơn ${order.orderCode}. Lý do: ${reason}. Quản trị viên sẽ liên hệ để xử lý.`,
+      refEntity: 'ORDER',
+      refId: order.id,
+      metadata: {
+        event: 'CUSTOMER_ABSENT',
+        orderId: order.id,
+        orderCode: order.orderCode,
+        absentCount: result.customerAbsentCount,
+      },
+    });
+    await this.notifications?.notifyAdminsSafe({
+      type: 'SYSTEM_ANNOUNCEMENT',
+      title: `Đơn ${order.orderCode} chờ xét "khách bỏ cây"`,
+      body: `Nhà vườn báo khách vắng lần 2 khi trả cây đơn ${order.orderCode}. Vui lòng xem ảnh, gọi khách rồi xử lý.`,
+      refEntity: 'ORDER',
+      refId: order.id,
+      metadata: {
+        event: 'ABANDON_REVIEW',
+        orderId: order.id,
+        orderCode: order.orderCode,
+        absentCount: result.customerAbsentCount,
+        abandonReviewAt: reportedAt.toISOString(),
+      },
+    });
+  }
+
+  /**
+   * POST /orders/:id/return/confirm — khách xác nhận đã nhận lại cây (→ COMPLETED).
+   * Không chữ ký. Cùng transaction: chia tiền (REFUND nếu có cây bị từ chối lúc nhận, PLATFORM_FEE,
+   * PAYOUT → sổ về 0) và tạo lệnh chi (settle-order.ts) — lỗi bất kỳ bước nào thì đơn vẫn chờ khách xác nhận.
+   */
+  async confirmReturn(accountId: string, orderId: string) {
+    const order = await this.getOrderAsCustomer(accountId, orderId);
+    if (order.status !== 'RETURN_AWAITING_CONFIRM') {
+      throw new ConflictException('INVALID_STATE_TRANSITION');
+    }
+    const handover = await this.handoverRepo.findOne({
+      where: {
+        serviceOrderId: order.id,
+        handoverType: 'OUT',
+        status: 'AWAITING_CUSTOMER',
+      },
+    });
+    if (!handover) {
+      throw new InternalServerErrorException('HANDOVER_NOT_FOUND');
+    }
+
+    const result = await this.dataSource.transaction(async (manager) => {
+      const locked = await this.orderState.transition(
+        manager,
+        order.id,
+        'RETURN_AWAITING_CONFIRM',
+        'COMPLETED',
+      );
+      const completedAt = await this.finalizeReturn(
+        manager,
+        handover.id,
+        'CONFIRMED',
+      );
+      await settleOrder(
+        manager,
+        locked,
+        completedAt,
+        disburseHoldMs(this.config),
+      );
+      // Route của KHÁCH → chỉ trả phần khách được thấy (cùng hình dạng `settlement` trong chi tiết đơn);
+      // phí 12%, phí nền tảng, số vườn nhận không trả ở đây.
+      const settlement = await loadCustomerSettlement(manager, locked.id);
+      return { status: locked.status, completedAt, settlement };
+    });
+
+    await this.notifications?.notifyOrderProviderSafe(order, {
+      type: 'ORDER_COMPLETED',
+      title: `Đơn ${order.orderCode} đã hoàn tất`,
+      body: `Khách hàng đã xác nhận nhận lại cây cho đơn ${order.orderCode}. Hệ thống đã tạo lệnh giải ngân theo lịch đối soát.`,
+      refEntity: 'ORDER',
+      refId: order.id,
+      metadata: {
+        orderId: order.id,
+        orderCode: order.orderCode,
+        completedAt: result.completedAt.toISOString(),
+      },
+    });
+    return result;
+  }
+
+  /**
+   * Chốt phiên trả cây — dùng chung cho khách bấm tay và tác vụ tự xác nhận 48h.
+   * Điều kiện status = AWAITING_CUSTOMER để 2 đường không chốt chồng nhau.
+   */
+  async finalizeReturn(
+    manager: EntityManager,
+    handoverId: string,
+    mode: 'CONFIRMED' | 'AUTO_CONFIRMED',
+  ): Promise<Date> {
+    const now = new Date();
+    await manager.update(
+      Handover,
+      { id: handoverId, status: 'AWAITING_CUSTOMER' },
+      { status: mode, confirmedAt: now },
+    );
+    return now;
   }
 
   // ---- helpers ----
@@ -379,26 +1279,54 @@ export class HandoverService {
     return order;
   }
 
-  // Phiên IN_PROGRESS phải tồn tại khi đơn đang HANDOVER_IN_PROGRESS — lệch là lỗi hệ thống.
-  private async getActiveHandover(serviceOrderId: string) {
+  // Mã chuyển khoản bảo đảm chưa ai dùng (4,3 tỷ mã — trùng cực hiếm, thử lại vài lần cho chắc;
+  // DB vẫn có UNIQUE làm chốt cuối).
+  private async newDepositCode(manager: EntityManager): Promise<string> {
+    for (let attempt = 0; attempt < DEPOSIT_CODE_MAX_RETRY; attempt++) {
+      const code = generateSecurityDepositCode();
+      const taken = await manager.exists(SecurityDeposit, {
+        where: { depositCode: code },
+      });
+      if (!taken) return code;
+    }
+    throw new InternalServerErrorException('DEPOSIT_CODE_GENERATION_FAILED');
+  }
+
+  /**
+   * Quá giờ hẹn 24 giờ: đơn thuộc về bộ quét (PROVIDER_NO_SHOW, hoàn khách 100%) — vườn không mở phiên,
+   * khám cây, chốt biên bản hay báo khách vắng được nữa. Gọi SAU khi khoá đơn.
+   */
+  private assertBeforeNoShowCutoff(order: ServiceOrder, now: Date): void {
+    if (isPastDue(noShowAutoCancelAt(order.scheduledPickupAt), now)) {
+      throw new ConflictException('ORDER_DEADLINE_PASSED');
+    }
+  }
+
+  // Phiên IN_PROGRESS đúng chiều phải tồn tại khi đơn đang ở chặng đó — lệch là lỗi hệ thống.
+  private async getActiveHandover(
+    serviceOrderId: string,
+    handoverType: 'IN' | 'OUT' = 'IN',
+  ) {
     const handover = await this.handoverRepo.findOne({
-      where: { serviceOrderId, status: 'IN_PROGRESS' },
+      where: { serviceOrderId, handoverType, status: 'IN_PROGRESS' },
     });
     if (!handover) {
       throw new InternalServerErrorException('HANDOVER_NOT_FOUND');
     }
     return handover;
   }
+}
 
-  // Số dư escrow hiện tại của đơn = balance_after của bút toán mới nhất.
-  private async lastEscrowBalance(
-    manager: EntityManager,
-    orderId: string,
-  ): Promise<bigint> {
-    const last = await manager.getRepository(EscrowLedger).findOne({
-      where: { serviceOrderId: orderId },
-      order: { createdAt: 'DESC' },
-    });
-    return last ? BigInt(last.balanceAfter) : 0n;
+// Toạ độ numeric đọc từ DB (chuỗi) → số; null / chuỗi rỗng / không phải số → null (coi như không có toạ độ).
+function parseCoordinate(
+  value: string | number | null | undefined,
+): number | null {
+  if (value === null || value === undefined) {
+    return null;
   }
+  if (typeof value === 'string' && value.trim() === '') {
+    return null;
+  }
+  const n = Number(value);
+  return Number.isFinite(n) ? n : null;
 }
