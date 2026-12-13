@@ -1,4 +1,4 @@
-import type { CareEnvironment, CareTask, CommittedMetric, SuitableSpecies } from './care-plan';
+import type { CareEnvironment, CareTask, CommittedMetric, MonitoringCommitment, SuitableSpecies } from './care-plan';
 import { api } from './api';
 import type { CareReportItem } from './provider.api';
 
@@ -67,6 +67,8 @@ export interface AdminServicePackage {
   careEnvironment?: CareEnvironment | null;
   committedMetrics?: CommittedMetric[] | null;
   suitableSpecies?: SuitableSpecies[] | null;
+  // Cam kết giám sát mỗi kỳ (0–5 mục); gói cũ = null.
+  monitoringCommitments?: MonitoringCommitment[] | null;
   id: string;
   providerId: string;
   name: string;

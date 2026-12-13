@@ -6,6 +6,8 @@ import dayjs from 'dayjs';
 import { AddonStatus, OrderAddonItem, adminApi } from '@/lib/admin.api';
 import type { CareReportItem, CareReportPlantItem } from '@/lib/provider.api';
 import { formatVnd } from './dispute-ui';
+import { MONITORING_COMMITMENT_SHORT, MonitoringCommitment } from '@/lib/care-plan';
+import type { CommitmentCheckRow } from '@/lib/provider.api';
 
 // Hai khối bằng chứng cho màn phân xử tranh chấp:
 // - Báo cáo chăm sóc từng kỳ: GET /care-reports?serviceOrderId=
@@ -18,7 +20,28 @@ const CONDITION: Record<string, { label: string; color: string }> = {
   POOR: { label: 'Kém', color: 'error' },
 };
 const MOISTURE: Record<string, string> = { LOW: 'Khô', MEDIUM: 'Vừa', HIGH: 'Ẩm' };
-const EVIDENCE: Record<string, string> = { OVERVIEW: 'Toàn cây', LEAF: 'Lá', STEM: 'Thân', ROOT: 'Rễ' };
+const EVIDENCE: Record<string, string> = { OVERVIEW: 'Toàn cây', LEAF: 'Lá', STEM: 'Thân', ROOT: 'Rễ', SUBSTRATE: 'Giá thể' };
+
+/** Đối chiếu cam kết của gói (BE commitmentCheck): mỗi cây một dòng, cây bị khiếu nại tô đỏ tên. */
+function CommitmentCheck({ rows, disputedPlantIds }: { rows: CommitmentCheckRow[]; disputedPlantIds: Set<string> }) {
+  const short = (c: string) => MONITORING_COMMITMENT_SHORT[c as MonitoringCommitment] ?? c;
+  const plants = [...new Map(rows.map((r) => [r.plantId, r.plantName])).entries()];
+  return (
+    <div className="rounded-xl border border-[#ECE7FA] p-3">
+      <div className="text-xs font-bold text-[#1E1B2E] mb-1.5">Đối chiếu cam kết của gói</div>
+      <div className="divide-y divide-[#F1EEF9]">
+        {plants.map(([id, name]) => (
+          <div key={id ?? 'report'} className="flex items-center gap-3 py-1 text-xs">
+            <span className={`flex-1 min-w-0 truncate ${id && disputedPlantIds.has(id) ? 'text-[#C0262D] font-semibold' : 'text-[#4B4764]'}`}>{name ?? 'Nước tưới'}</span>
+            {rows.filter((r) => r.plantId === id).map((r) => (
+              <span key={r.code} className={`whitespace-nowrap font-semibold ${r.met ? 'text-emerald-600' : 'text-rose-600'}`}>{short(r.code)} {r.met ? '✓' : '✗'}</span>
+            ))}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
 
 const ADDON_STATUS: Record<AddonStatus, { label: string; color: string }> = {
   PENDING: { label: 'Chờ khách trả lời', color: 'processing' },
@@ -75,6 +98,9 @@ function PlantEntry({ entry, disputed }: { entry: CareReportPlantItem; disputed:
     <div className={`rounded-xl border p-3 space-y-2 ${disputed ? 'border-[#F5C2C4] bg-[#FFF7F7]' : 'border-[#ECE7FA]'}`}>
       <div className="flex flex-wrap items-center gap-1.5">
         <b className="text-sm text-[#1E1B2E]">{entry.plant.name || 'Cây'}</b>
+        {entry.plant.tagCode && (
+          <span className="whitespace-nowrap text-[10px] font-bold tracking-wider px-1.5 py-0.5 rounded-md border border-[#D9CCF7] text-[#6027D2]">Thẻ {entry.plant.tagCode}</span>
+        )}
         {disputed && <Tag color="error" className="!rounded-md !text-[10px] !m-0">Bị khiếu nại</Tag>}
         {health && (
           <Tag color={health.color} className="!rounded-md !text-[10px] !m-0">
@@ -137,6 +163,7 @@ export function CareReportsSection({
           label: (
             <div className="flex flex-wrap items-center gap-2 text-xs">
               <b className="text-[#1E1B2E]">Kỳ {report.periodIndex}</b>
+              {report.periodCode && <span className="whitespace-nowrap text-[#6E6A8A]">Mã kỳ <b className="text-[#1E1B2E] tracking-wider">{report.periodCode}</b></span>}
               <span className="text-[#6E6A8A]">
                 {fmtDay(report.periodStart)} – {fmtDay(report.periodEnd)} · nộp {fmtDateTime(report.submittedAt)}
               </span>
@@ -155,10 +182,18 @@ export function CareReportsSection({
                 <span>
                   Tưới: <b>{report.watered ? `Có${report.waterAmountMl ? ` (${report.waterAmountMl} ml)` : ''}` : 'Không'}</b>
                 </span>
+                {(report.waterPh != null || report.waterEc != null) && (
+                  <span>
+                    Nước: <b>pH {report.waterPh ?? '—'} · EC {report.waterEc ?? '—'}</b>
+                  </span>
+                )}
                 <span>
                   Bón phân: <b>{report.fertilized ? report.fertilizerType || 'Có' : 'Không'}</b>
                 </span>
               </div>
+              {(report.commitmentCheck?.length ?? 0) > 0 && (
+                <CommitmentCheck rows={report.commitmentCheck!} disputedPlantIds={disputedPlantIds} />
+              )}
               {report.otherCareNote && <p className="text-xs text-[#4B4764] m-0">Ghi chú: {report.otherCareNote}</p>}
               {plants.length === 0 ? (
                 <p className="text-xs text-[#8B86A4] m-0">

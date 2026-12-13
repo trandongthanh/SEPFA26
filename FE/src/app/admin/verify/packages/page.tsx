@@ -11,6 +11,7 @@ import {
 } from '@ant-design/icons';
 import { Alert, App, Button, Drawer, Input, Segmented, Spin, Table, Tag } from 'antd';
 import CarePlanAppendix from '@/app/provider/components/CarePlanAppendix';
+import { MONITORING_COMMITMENTS, MONITORING_COMMITMENT_LABELS, SYSTEM_REPORT_REQUIREMENTS } from '@/lib/care-plan';
 import type { ColumnsType } from 'antd/es/table';
 import dayjs from 'dayjs';
 import { useAuthStore } from '@/lib/auth.store';
@@ -482,6 +483,23 @@ function AdminPackages() {
               <dt className="text-[#6E6A8A]">Ngày tạo</dt>
               <dd className="m-0 font-medium">{dayjs(sel.createdAt).format('DD/MM/YYYY HH:mm')}</dd>
             </dl>
+            {/* Mỗi kỳ vườn phải nộp: bộ tối thiểu của hệ thống + mục gói cam kết thêm (BE buildReportRequirements) */}
+            <div className="rounded-xl border border-[#ECE7FA] p-3">
+              <div className="text-xs font-bold text-[#1E1B2E] mb-2">Mỗi kỳ vườn phải nộp</div>
+              <ul className="m-0 pl-0 list-none space-y-1 text-xs">
+                {SYSTEM_REPORT_REQUIREMENTS.map((t) => (
+                  <li key={t} className="text-[#6E6A8A]">• {t}</li>
+                ))}
+                {MONITORING_COMMITMENTS.filter((c) => sel.monitoringCommitments?.includes(c)).map((c) => (
+                  <li key={c} className="text-[#1E1B2E] font-semibold">
+                    • {MONITORING_COMMITMENT_LABELS[c]} <Tag color="purple" className="!rounded-md !text-[10px] !ml-1">Gói cam kết</Tag>
+                  </li>
+                ))}
+              </ul>
+              {!sel.monitoringCommitments?.length && (
+                <p className="m-0 mt-1 text-[11px] text-[#8B86A4]">Gói không cam kết thêm ảnh hay số đo nước.</p>
+              )}
+            </div>
             {/* Gói chi tiết (PR #108): admin duyệt cả lộ trình và cam kết; gói cũ chưa khai thì báo rõ */}
             {sel.careSchedule?.length && sel.careEnvironment ? (
               <CarePlanAppendix
