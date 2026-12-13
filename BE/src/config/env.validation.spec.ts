@@ -60,7 +60,14 @@ describe('envValidationSchema — SMTP', () => {
 });
 
 // Production bắt buộc thêm key Goong (14/11/2026, đổi từ Google 08/12) — các ca production khác phải có sẵn key.
-const PROD = { ...BASE, NODE_ENV: 'production', GOONG_API_KEY: 'k' };
+// 13/12: production bắt buộc thêm khoá mã kỳ giám sát cây (MONITORING_CODE_SECRET ≥ 16 ký tự).
+const MONITORING_SECRET = 'monitoring-secret-0123456789';
+const PROD = {
+  ...BASE,
+  NODE_ENV: 'production',
+  GOONG_API_KEY: 'k',
+  MONITORING_CODE_SECRET: MONITORING_SECRET,
+};
 
 describe('envValidationSchema — THROTTLE_DISABLED', () => {
   it('dev/test được tắt rate limit', () => {
@@ -83,9 +90,13 @@ describe('envValidationSchema — THROTTLE_DISABLED', () => {
 
 describe('envValidationSchema — GOONG_API_KEY', () => {
   it('production thiếu key → app không khởi động', () => {
-    expect(errorKeys({ ...BASE, NODE_ENV: 'production' })).toEqual([
-      'GOONG_API_KEY',
-    ]);
+    expect(
+      errorKeys({
+        ...BASE,
+        NODE_ENV: 'production',
+        MONITORING_CODE_SECRET: MONITORING_SECRET,
+      }),
+    ).toEqual(['GOONG_API_KEY']);
   });
 
   it('production key rỗng → app không khởi động', () => {
@@ -103,6 +114,27 @@ describe('envValidationSchema — GOONG_API_KEY', () => {
     expect(errorKeys({ ...BASE, NODE_ENV: 'test', GOONG_API_KEY: '' })).toEqual(
       [],
     );
+  });
+});
+
+describe('envValidationSchema — MONITORING_CODE_SECRET', () => {
+  it('production thiếu / rỗng / ngắn hơn 16 ký tự → app không khởi động', () => {
+    const { MONITORING_CODE_SECRET: _omit, ...withoutSecret } = PROD;
+    void _omit;
+    expect(errorKeys(withoutSecret)).toEqual(['MONITORING_CODE_SECRET']);
+    expect(errorKeys({ ...PROD, MONITORING_CODE_SECRET: '' })).toEqual([
+      'MONITORING_CODE_SECRET',
+    ]);
+    expect(
+      errorKeys({ ...PROD, MONITORING_CODE_SECRET: 'short-secret' }),
+    ).toEqual(['MONITORING_CODE_SECRET']);
+  });
+
+  it('dev/test thiếu hoặc rỗng → hợp lệ (dùng khoá dev)', () => {
+    expect(errorKeys(BASE)).toEqual([]);
+    expect(
+      errorKeys({ ...BASE, NODE_ENV: 'test', MONITORING_CODE_SECRET: '' }),
+    ).toEqual([]);
   });
 });
 

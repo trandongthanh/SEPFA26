@@ -21,6 +21,7 @@ import { OrchidSpecies } from '../orchid-species/entities/orchid-species.entity'
 import {
   CareCalendar,
   SuitableSpecies,
+  MONITORING_COMMITMENTS,
   checkCarePlan,
   expandCareCalendar,
 } from './care-plan';
@@ -804,7 +805,7 @@ export class ProvidersService {
   }
 
   // Gói chi tiết: kiểm luật chéo (ngày trong gói, min<max) + đổi mã loại lan sang tên danh mục.
-  // Trả đúng 7 cột để gán thẳng vào entity (tạo mới / sửa ghi đè cả khối).
+  // Trả đúng 8 cột để gán thẳng vào entity (tạo mới / sửa ghi đè cả khối).
   private async buildCarePlan(
     dto: UpsertPackageDto,
   ): Promise<
@@ -817,6 +818,7 @@ export class ProvidersService {
       | 'careEnvironment'
       | 'committedMetrics'
       | 'suitableSpecies'
+      | 'monitoringCommitments'
     >
   > {
     const careSchedule = dto.careSchedule.map((task) => ({
@@ -850,6 +852,10 @@ export class ProvidersService {
       careEnvironment,
       committedMetrics: dto.committedMetrics ?? [],
       suitableSpecies: await this.resolveSuitableSpecies(dto),
+      // Lưu theo thứ tự hằng (không theo thứ tự client gửi) → response gói / bản chụp đơn ổn định.
+      monitoringCommitments: MONITORING_COMMITMENTS.filter((item) =>
+        dto.monitoringCommitments?.includes(item),
+      ),
     };
   }
 

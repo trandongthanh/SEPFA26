@@ -15,6 +15,10 @@ import { ServiceOrder } from './service-order.entity';
  * trong phạm vi 1 đơn (ranh giới hệ thống, LANCARE_HUB_BUSINESS_CONTEXT §3).
  */
 @Entity({ name: 'plants' })
+// Thẻ chậu không trùng trong 1 đơn (NULL không vi phạm: cây đơn cũ đã nhận trước 13/12 không có thẻ).
+@Index('UQ_plants_order_tag_code', ['serviceOrderId', 'tagCode'], {
+  unique: true,
+})
 @Check(
   `"handover_decision" IS NULL OR "handover_decision" IN ('ACCEPT','ACCEPT_HIGH_RISK','REJECT')`,
 )
@@ -34,6 +38,10 @@ export class Plant extends BaseEntity {
 
   @Column({ type: 'varchar', length: 255 })
   name!: string;
+
+  // Thẻ chậu `LC-XXXX` (plant-tag-code.ts) — cấp lúc tạo đơn, khách ghi lên que cắm chậu; ảnh báo cáo kỳ phải thấy thẻ.
+  @Column({ type: 'varchar', length: 8, name: 'tag_code', nullable: true })
+  tagCode!: string | null;
 
   // Text tự do — đã bỏ bảng SPECIES (hệ thống không đoán giá theo loài).
   @Column({

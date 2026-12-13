@@ -163,7 +163,8 @@ export class ProvidersController {
   @ApiResponse({
     status: 200,
     description:
-      '{ configured, durationDays, reportFrequencyDays, note, days: [{ day, isReportDay, tasks: [{ category, detail }] }] }',
+      '{ configured, durationDays, reportFrequencyDays, note, days: [{ day, isReportDay, tasks: [{ category, detail }] }], ' +
+      'reportRequirements: [{ code, label, scope: PLANT|REPORT, source: SYSTEM|PACKAGE }] }',
   })
   @ApiResponse({ status: 404, description: 'PACKAGE_NOT_FOUND' })
   getPackageCareCalendar(@Param('packageId', ParseUUIDPipe) packageId: string) {

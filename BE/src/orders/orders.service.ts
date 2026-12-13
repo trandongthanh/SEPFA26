@@ -63,6 +63,11 @@ import { Handover } from './entities/handover.entity';
 import { InitialPhoto } from './entities/initial-photo.entity';
 import { Negotiation } from './entities/negotiation.entity';
 import { Plant } from './entities/plant.entity';
+import { generateTagCodes } from './plant-tag-code';
+import {
+  monitoringSecret,
+  periodCode,
+} from '../care-reports/monitoring.rules';
 import { PlantAssessment } from './entities/plant-assessment.entity';
 import { ServiceAgreement } from './entities/service-agreement.entity';
 import { ServiceOrder } from './entities/service-order.entity';
@@ -345,6 +350,8 @@ export class OrdersService {
     // Tiền bảo đảm khai giá chốt vào từng cây ngay lúc tạo đơn (không có route sửa đơn nháp):
     // khách thấy số trước khi gửi đơn, đổi env về sau không ảnh hưởng đơn đã tạo.
     const depositRule = this.declaredDepositRule();
+    // Thẻ chậu từng cây (không trùng trong đơn) — khách ghi lên que cắm chậu trước khi giao cây.
+    const tagCodes = generateTagCodes(dto.plants.length);
 
     // D12: vòng retry NẰM NGOÀI transaction — mỗi lần thử là 1 transaction riêng.
     // (Trong 1 transaction, INSERT trùng làm transaction hỏng → lần thử sau cũng lỗi.)
@@ -372,7 +379,7 @@ export class OrdersService {
             // Đúng số km vừa dùng để tính pickupFeeSnapshot (đã làm tròn 2 số lẻ ở DistanceService).
             pickupDistanceKm: km.toFixed(2),
             customerNote: dto.customerNote ?? null,
-            plants: dto.plants.map((plant) => {
+            plants: dto.plants.map((plant, index) => {
               // Khai giá mà quên set cờ → server tự hiểu là có khai.
               const isValueDeclared =
                 plant.declaredValue !== undefined ||
@@ -380,6 +387,7 @@ export class OrdersService {
               const declaredValue = plant.declaredValue ?? null;
               return manager.create(Plant, {
                 name: plant.name,
+                tagCode: tagCodes[index],
                 speciesName: plant.speciesName ?? null,
                 isValueDeclared,
                 declaredValue,
@@ -1232,6 +1240,8 @@ export class OrdersService {
       },
       plants: plants.map((p) => ({
         name: p.name,
+        // Thẻ chậu — để phần hợp đồng (NhatHuy) in cột mã thẻ ở danh sách cây.
+        tagCode: p.tagCode,
         speciesName: p.speciesName,
         declaredValue: p.declaredValue,
         isValueDeclared: p.isValueDeclared,
@@ -1671,6 +1681,7 @@ export class OrdersService {
       scheduledPickupAt: order.scheduledPickupAt.toISOString(),
       plants: order.plants.map((plant) => ({
         name: plant.name,
+        tagCode: plant.tagCode,
         speciesName: plant.speciesName,
         isValueDeclared: plant.isValueDeclared,
         declaredValue: plant.declaredValue,
@@ -1712,7 +1723,13 @@ export class OrdersService {
     const order = await this.getOrderAsParty(accountId, role, orderId);
     const reports = await this.dataSource.getRepository(CareReport).find({
       where: { serviceOrderId: order.id },
-      select: { id: true, periodIndex: true, submittedAt: true, isLate: true },
+      select: {
+        id: true,
+        periodIndex: true,
+        submittedAt: true,
+        isLate: true,
+        periodCode: true,
+      },
     });
     return buildOrderCareCalendar({
       carePlan: order.packageSnapshot,
@@ -1723,6 +1740,12 @@ export class OrdersService {
       orderStatus: order.status,
       reports,
       now: new Date(),
+      periodCodeOf: (periodIndex) =>
+        periodCode(
+          monitoringSecret(this.config.get<string>('MONITORING_CODE_SECRET')),
+          order.id,
+          periodIndex,
+        ),
     });
   }
 

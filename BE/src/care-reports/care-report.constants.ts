@@ -13,7 +13,14 @@ export const OVERALL_HEALTH = ['GOOD', 'AVERAGE', 'POOR'] as const;
 export type OverallHealth = (typeof OVERALL_HEALTH)[number];
 
 /** Loại ảnh minh chứng của từng cây. */
-export const EVIDENCE_TYPES = ['OVERVIEW', 'LEAF', 'STEM', 'ROOT'] as const;
+// SUBSTRATE = ảnh giá thể (13/12, cam kết SUBSTRATE_PHOTO) — KHÔNG thay ảnh cận lá/thân/rễ khi có sâu bệnh.
+export const EVIDENCE_TYPES = [
+  'OVERVIEW',
+  'LEAF',
+  'STEM',
+  'ROOT',
+  'SUBSTRATE',
+] as const;
 export type EvidenceType = (typeof EVIDENCE_TYPES)[number];
 
 /** Cột numeric của Postgres trả về string → đổi về number khi đọc. */

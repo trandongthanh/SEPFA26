@@ -6,11 +6,14 @@
 // Đơn có bản chụp (mốc 3): cửa sổ nộp = report-windows.ts (luật thật: quá cửa sổ = MISSED, đã khoá).
 // Đơn cũ: cửa sổ ±1 ngày chỉ để hiển thị, quá thì OVERDUE (vẫn nộp bù được theo luật cũ).
 import {
+  buildReportRequirements,
   CARE_CALENDAR_NOTE,
   expandCareCalendar,
+  hasMonitoringRules,
   reportDays,
   type CareTaskCategory,
   type PackageCarePlan,
+  type ReportRequirement,
 } from '../providers/care-plan';
 import {
   addDaysToKey,
@@ -43,8 +46,13 @@ export interface OrderCareCalendarInput {
     periodIndex: number;
     submittedAt: Date;
     isLate: boolean;
+    // Mã kỳ đã ghi lúc nộp — kỳ đã nộp hiện đúng mã này (đổi khoá bí mật không làm lệch ảnh đã nộp).
+    periodCode?: string | null;
   }>;
   now: Date;
+  // Mã kỳ 4 số (monitoring.rules.ts periodCode) — chỉ đơn trong luật giám sát, chỉ kỳ OPEN / SUBMITTED.
+  // Không truyền → mọi kỳ periodCode null.
+  periodCodeOf?: (periodIndex: number) => string;
 }
 
 export interface OrderCareCalendarDay {
@@ -66,6 +74,8 @@ export interface OrderCareCalendarDay {
     reportId: string | null;
     submittedAt: Date | null;
     isLate: boolean | null;
+    // Mã kỳ vườn viết cạnh thẻ chậu khi chụp ảnh — chỉ có khi kỳ OPEN / SUBMITTED của đơn trong luật giám sát.
+    periodCode: string | null;
   } | null;
 }
 
@@ -78,6 +88,8 @@ export interface OrderCareCalendar {
   today: { day: number; date: string } | null;
   serviceEndDay: number | null;
   days: OrderCareCalendarDay[];
+  // Mỗi báo cáo kỳ phải nộp gì (bộ tối thiểu + mục gói cam kết theo bản chụp).
+  reportRequirements: ReportRequirement[];
 }
 
 export function buildOrderCareCalendar(
@@ -179,6 +191,12 @@ export function buildOrderCareCalendar(
         reportId: submitted?.id ?? null,
         submittedAt: submitted?.submittedAt ?? null,
         isLate: submitted ? submitted.isLate : null,
+        periodCode:
+          input.periodCodeOf &&
+          hasMonitoringRules(carePlan) &&
+          (status === 'OPEN' || status === 'SUBMITTED')
+            ? (submitted?.periodCode ?? input.periodCodeOf(periodIndex))
+            : null,
       };
     }
     return {
@@ -207,5 +225,9 @@ export function buildOrderCareCalendar(
         : null,
     serviceEndDay,
     days,
+    reportRequirements: buildReportRequirements(
+      carePlan?.monitoringCommitments ?? [],
+      carePlan?.committedMetrics ?? [],
+    ),
   };
 }

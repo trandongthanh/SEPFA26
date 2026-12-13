@@ -99,6 +99,7 @@ describe('buildOrderCareCalendar', () => {
       reportId: 'r1',
       submittedAt,
       isLate: false,
+      periodCode: null,
     });
     // Ngày 14: hôm nay 15 = ngày báo cáo + 1 → vẫn trong cửa sổ.
     expect(dayOf(cal, 14).report!.status).toBe('OPEN');

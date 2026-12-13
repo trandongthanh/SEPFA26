@@ -27,7 +27,9 @@ import {
   CUSTOM_SPECIES_MAX,
   CUSTOM_SPECIES_NAME_MAX,
   SUITABLE_SPECIES_CODES_MAX,
+  MONITORING_COMMITMENTS,
   type CommittedMetric,
+  type MonitoringCommitment,
 } from '../care-plan';
 import { CareEnvironmentDto } from './care-environment.dto';
 import { CareTaskDto } from './care-task.dto';
@@ -231,6 +233,21 @@ export class UpsertPackageDto {
   @ArrayUnique()
   @IsIn(COMMITTED_METRICS, { each: true })
   committedMetrics?: CommittedMetric[];
+
+  @ApiPropertyOptional({
+    enum: MONITORING_COMMITMENTS,
+    isArray: true,
+    example: ['ROOT_PHOTO', 'SUBSTRATE_PHOTO', 'WATER_QUALITY'],
+    description:
+      'Cam kết giám sát mỗi báo cáo kỳ (0–5 mục, không trùng): ảnh cận lá/thân/rễ/giá thể từng cây, đo pH + EC nước tưới. ' +
+      'Sửa gói mà không gửi trường này → ghi [] (bỏ hết cam kết).',
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayUnique()
+  @ArrayMaxSize(MONITORING_COMMITMENTS.length)
+  @IsIn(MONITORING_COMMITMENTS, { each: true })
+  monitoringCommitments?: MonitoringCommitment[];
 
   @ApiPropertyOptional({
     type: [String],
