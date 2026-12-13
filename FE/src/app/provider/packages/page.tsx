@@ -39,7 +39,7 @@ import ProviderSidebar from '../components/ProviderSidebar';
 import ListToolbar, { NoResults } from '../components/ListToolbar';
 import Highlight from '../components/Highlight';
 import CarePlanFields, { carePlanToForm, toCareTasks } from '../components/CarePlanFields';
-import { CARE_PLAN_ERROR_TEXT, checkCarePlan, describeTask } from '@/lib/care-plan';
+import { CARE_PLAN_ERROR_TEXT, MONITORING_COMMITMENTS, MONITORING_COMMITMENT_SHORT, checkCarePlan, describeTask } from '@/lib/care-plan';
 import { getApiErrorCode } from '@/lib/api';
 import { matchesQuery, useUrlParam } from '@/lib/search';
 
@@ -195,6 +195,8 @@ function PackagesPageContent() {
         committedMetrics: values.committedMetrics ?? [],
         suitableSpeciesCodes: values.suitableSpeciesCodes ?? [],
         customSpeciesNames: (values.customSpeciesNames ?? []).map((x: string) => x.trim()).filter(Boolean),
+        // BE: sửa gói mà KHÔNG gửi trường này → ghi [] (mất hết cam kết) → luôn gửi.
+        monitoringCommitments: values.monitoringCommitments ?? [],
       };
       // Kiểm luật chéo giống BE trước khi gửi (BE vẫn kiểm lại).
       const planError = checkCarePlan({
@@ -464,6 +466,14 @@ function PackagesPageContent() {
                           {pkg.maxPlants ? `${pkg.maxPlants} chậu` : '10 chậu'}
                         </strong>
                       </div>
+                      <div className="flex items-center justify-between gap-3">
+                        <span className="whitespace-nowrap">Cam kết mỗi kỳ:</span>
+                        <strong className="text-[#1E1B2E] whitespace-nowrap truncate">
+                          {pkg.monitoringCommitments?.length
+                            ? MONITORING_COMMITMENTS.filter((m) => pkg.monitoringCommitments!.includes(m)).map((m) => MONITORING_COMMITMENT_SHORT[m]).join(' · ')
+                            : 'Không'}
+                        </strong>
+                      </div>
                     </div>
                   </div>
 
@@ -526,6 +536,7 @@ function PackagesPageContent() {
               exclusions: [],
               acceptanceConditions: [''],
               committedMetrics: [],
+              monitoringCommitments: [],
               suitableSpeciesCodes: [],
               customSpeciesNames: [],
             }}

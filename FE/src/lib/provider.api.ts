@@ -1,4 +1,4 @@
-import type { CareEnvironment, CareTask, CommittedMetric, PackageCarePlan, SuitableSpecies } from './care-plan';
+import type { CareEnvironment, CareTask, CommittedMetric, MonitoringCommitment, PackageCarePlan, SuitableSpecies } from './care-plan';
 import { api } from './api';
 
 export interface ProviderProfileResponse {
@@ -180,6 +180,8 @@ export interface ServicePackageItem {
   careEnvironment?: CareEnvironment | null;
   committedMetrics?: CommittedMetric[] | null;
   suitableSpecies?: SuitableSpecies[] | null;
+  // Gói cũ (trước giám sát) có thể là null.
+  monitoringCommitments?: MonitoringCommitment[] | null;
 }
 
 export interface CreatePackagePayload {
@@ -199,6 +201,8 @@ export interface CreatePackagePayload {
   committedMetrics?: CommittedMetric[];
   suitableSpeciesCodes?: string[];
   customSpeciesNames?: string[];
+  // BE: tạo/sửa gói mà không gửi trường này → ghi [] (xoá hết cam kết). FE luôn gửi.
+  monitoringCommitments?: MonitoringCommitment[];
 }
 
 export type SubstrateMoisture = 'LOW' | 'MEDIUM' | 'HIGH';

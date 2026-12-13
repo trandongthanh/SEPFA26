@@ -84,6 +84,8 @@ export interface PackageCarePlan {
   careEnvironment: CareEnvironment;
   committedMetrics: CommittedMetric[];
   suitableSpecies: SuitableSpecies[] | null;
+  /** Có khoá này (kể cả []) = đơn áp luật giám sát (BE hasMonitoringRules). Gói/đơn cũ: không có khoá. */
+  monitoringCommitments?: MonitoringCommitment[];
 }
 
 export interface CareCalendarDay {
@@ -182,3 +184,33 @@ export function describeEnvironment(env: CareEnvironment) {
     `Ánh sáng ${formatLux(env.lightMinLux)}–${formatLux(env.lightMaxLux)} lux`,
   ];
 }
+
+// ===== Cam kết giám sát mỗi kỳ (BE providers/care-plan.ts MONITORING_COMMITMENTS) =====
+// Gói chọn 0–5 mục; báo cáo kỳ thiếu mục đã cam kết thì BE từ chối (REPORT_COMMITMENT_MISSING).
+export const MONITORING_COMMITMENTS = ['LEAF_PHOTO', 'STEM_PHOTO', 'ROOT_PHOTO', 'SUBSTRATE_PHOTO', 'WATER_QUALITY'] as const;
+export type MonitoringCommitment = (typeof MONITORING_COMMITMENTS)[number];
+
+/** Nhãn đúng BE MONITORING_COMMITMENT_LABELS. */
+export const MONITORING_COMMITMENT_LABELS: Record<MonitoringCommitment, string> = {
+  LEAF_PHOTO: 'Ảnh cận lá từng cây',
+  STEM_PHOTO: 'Ảnh cận thân từng cây',
+  ROOT_PHOTO: 'Ảnh cận rễ từng cây',
+  SUBSTRATE_PHOTO: 'Ảnh giá thể từng cây',
+  WATER_QUALITY: 'Đo pH và EC nước tưới',
+};
+
+/** Nhãn ngắn cho chỗ hẹp (thẻ gói). */
+export const MONITORING_COMMITMENT_SHORT: Record<MonitoringCommitment, string> = {
+  LEAF_PHOTO: 'Ảnh lá',
+  STEM_PHOTO: 'Ảnh thân',
+  ROOT_PHOTO: 'Ảnh rễ',
+  SUBSTRATE_PHOTO: 'Ảnh giá thể',
+  WATER_QUALITY: 'pH + EC',
+};
+
+/** Bộ tối thiểu mọi báo cáo kỳ — chép đúng nhãn BE SYSTEM_REQUIREMENTS (providers/care-plan.ts). */
+export const SYSTEM_REPORT_REQUIREMENTS = [
+  'Ảnh toàn cảnh từng cây, thấy thẻ chậu và mã kỳ (kèm ảnh cận khi lá/thân/rễ xấu hoặc có sâu bệnh)',
+  '6 chỉ số sức khoẻ từng cây (ẩm giá thể, lá, rễ, thân, sâu bệnh, tổng thể)',
+  'Nhiệt độ, độ ẩm, ánh sáng nơi đặt cây',
+];
