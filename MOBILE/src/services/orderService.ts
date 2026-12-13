@@ -47,6 +47,8 @@ export interface OrderPlantItem {
   declaredDeposit?: string;
   handoverDecision?: string | null;
   initialPhotos?: OrderPlantPhoto[];
+  // Thẻ chậu LC-XXXX (BE sinh khi tạo đơn); ảnh báo cáo kỳ của vườn phải thấy thẻ này. Cây đơn cũ = null.
+  tagCode?: string | null;
 }
 
 export interface CareReportSchedule {

@@ -1326,9 +1326,16 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
           {keptPlants.length > 0 ? (
             keptPlants.map((plant, index) => (
               <View key={plant.id} style={styles.plantItem}>
-                <Text style={styles.plantName}>
-                  #{index + 1}. {plant.name}
-                </Text>
+                <View style={styles.plantNameRow}>
+                  <Text style={[styles.plantName, styles.plantNameShrink]} numberOfLines={1}>
+                    #{index + 1}. {plant.name}
+                  </Text>
+                  {plant.tagCode ? (
+                    <View style={styles.tagChip}>
+                      <Text style={styles.tagChipText} numberOfLines={1}>Thẻ {plant.tagCode}</Text>
+                    </View>
+                  ) : null}
+                </View>
                 {plant.speciesName ? (
                   <Text style={styles.plantSpecies}>Giống: {plant.speciesName}</Text>
                 ) : null}
@@ -3969,6 +3976,10 @@ const styles = StyleSheet.create({
     padding: 10,
     marginBottom: 10,
   },
+  plantNameRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  plantNameShrink: { flexShrink: 1 },
+  tagChip: { paddingHorizontal: 8, paddingVertical: 2, borderRadius: 6, backgroundColor: '#F3E8FF', borderWidth: 1, borderColor: '#DDD6FE' },
+  tagChipText: { fontSize: 11.5, fontWeight: '700', color: '#6027D2' },
   rejectedPlantsBox: {
     backgroundColor: '#F8FAFC',
     borderWidth: 1,
