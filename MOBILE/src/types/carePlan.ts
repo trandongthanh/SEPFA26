@@ -77,6 +77,8 @@ export interface PackageCarePlan {
   acceptanceConditions: string[];
   careEnvironment: CareEnvironment;
   committedMetrics: CommittedMetric[];
+  // Có khoá này (kể cả []) = đơn áp luật giám sát (BE hasMonitoringRules). Gói/đơn cũ: không có khoá.
+  monitoringCommitments?: MonitoringCommitment[];
   suitableSpecies: SuitableSpecies[] | null;
 }
 
@@ -87,6 +89,7 @@ export interface PackageCareCalendar {
   reportFrequencyDays: number;
   note: string;
   days: Array<{ day: number; isReportDay: boolean; tasks: Array<{ category: CareTaskCategory; detail: string }> }>;
+  reportRequirements: ReportRequirement[];
 }
 
 export type CalendarReportStatus = 'SUBMITTED' | 'OPEN' | 'MISSED' | 'OVERDUE' | 'UPCOMING' | 'CANCELLED';
@@ -116,9 +119,40 @@ export interface OrderCareCalendar {
       reportId: string | null;
       submittedAt: string | null;
       isLate: boolean | null;
+      /** Mã kỳ 4 số — chỉ kỳ OPEN / SUBMITTED của đơn có luật giám sát. */
+      periodCode: string | null;
     } | null;
   }>;
+  reportRequirements: ReportRequirement[];
 }
+
+/** Mỗi báo cáo kỳ phải nộp gì (BE buildReportRequirements: bộ tối thiểu → mục gói cam kết → số đo). */
+export interface ReportRequirement {
+  code: string;
+  label: string;
+  scope: 'PLANT' | 'REPORT';
+  source: 'SYSTEM' | 'PACKAGE';
+}
+
+// Cam kết giám sát mỗi kỳ (BE providers/care-plan.ts MONITORING_COMMITMENTS).
+export type MonitoringCommitment = 'LEAF_PHOTO' | 'STEM_PHOTO' | 'ROOT_PHOTO' | 'SUBSTRATE_PHOTO' | 'WATER_QUALITY';
+export const MONITORING_COMMITMENTS: MonitoringCommitment[] = ['LEAF_PHOTO', 'STEM_PHOTO', 'ROOT_PHOTO', 'SUBSTRATE_PHOTO', 'WATER_QUALITY'];
+/** Nhãn đúng BE MONITORING_COMMITMENT_LABELS. */
+export const MONITORING_COMMITMENT_LABELS: Record<MonitoringCommitment, string> = {
+  LEAF_PHOTO: 'Ảnh cận lá từng cây',
+  STEM_PHOTO: 'Ảnh cận thân từng cây',
+  ROOT_PHOTO: 'Ảnh cận rễ từng cây',
+  SUBSTRATE_PHOTO: 'Ảnh giá thể từng cây',
+  WATER_QUALITY: 'Đo pH và EC nước tưới',
+};
+/** Nhãn ngắn cho bảng đối chiếu cam kết. */
+export const MONITORING_COMMITMENT_SHORT: Record<string, string> = {
+  LEAF_PHOTO: 'Ảnh lá',
+  STEM_PHOTO: 'Ảnh thân',
+  ROOT_PHOTO: 'Ảnh rễ',
+  SUBSTRATE_PHOTO: 'Ảnh giá thể',
+  WATER_QUALITY: 'pH + EC',
+};
 
 export type EnvironmentLevel = 'LOW' | 'IN_RANGE' | 'HIGH';
 export interface EnvironmentCheck {
@@ -144,6 +178,7 @@ export const carePlanOf = (pkg: {
   careEnvironment?: CareEnvironment | null;
   committedMetrics?: CommittedMetric[] | null;
   suitableSpecies?: SuitableSpecies[] | null;
+  monitoringCommitments?: MonitoringCommitment[] | null;
 }): PackageCarePlan | null =>
   pkg.careSchedule && pkg.careSchedule.length && pkg.careEnvironment
     ? {
@@ -153,6 +188,8 @@ export const carePlanOf = (pkg: {
         acceptanceConditions: pkg.acceptanceConditions ?? [],
         careEnvironment: pkg.careEnvironment,
         committedMetrics: pkg.committedMetrics ?? [],
+        // Trước đây bị bỏ rơi → app không đọc được cam kết của gói.
+        monitoringCommitments: pkg.monitoringCommitments ?? [],
         suitableSpecies: pkg.suitableSpecies ?? null,
       }
     : null;

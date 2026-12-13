@@ -47,9 +47,22 @@ export const CareCalendarSheet: React.FC<{ packageId: string | null; packageName
               data={cal.days}
               keyExtractor={(d) => String(d.day)}
               ListHeaderComponent={
-                <Text style={styles.summary}>
-                  {cal.durationDays} ngày · báo cáo mỗi {cal.reportFrequencyDays} ngày
-                </Text>
+                <View>
+                  <Text style={styles.summary}>
+                    {cal.durationDays} ngày · báo cáo mỗi {cal.reportFrequencyDays} ngày
+                  </Text>
+                  {(cal.reportRequirements ?? []).length > 0 && (
+                    <View style={styles.reqBox}>
+                      <Text style={styles.reqTitle}>Mỗi kỳ báo cáo có</Text>
+                      {cal.reportRequirements.map((q) => (
+                        <View key={q.code} style={styles.reqRow}>
+                          <Ionicons name="checkmark" size={13} color={q.source === 'PACKAGE' ? '#6027D2' : '#94A3B8'} style={styles.reqIcon} />
+                          <Text style={[styles.reqText, styles.flex]}>{q.label}</Text>
+                        </View>
+                      ))}
+                    </View>
+                  )}
+                </View>
               }
               renderItem={({ item }) => (
                 <View style={styles.row}>
@@ -97,5 +110,10 @@ const styles = StyleSheet.create({
   chipText: { fontSize: 12, fontWeight: '600' },
   reportChip: { backgroundColor: '#6027D2' },
   empty: { textAlign: 'center', color: '#718096', marginTop: 24 },
+  reqBox: { backgroundColor: '#F8F7FD', borderRadius: 10, padding: 10, marginBottom: 8, gap: 3 },
+  reqTitle: { fontSize: 12.5, fontWeight: '700', color: '#2D3748', marginBottom: 2 },
+  reqRow: { flexDirection: 'row', gap: 6, alignItems: 'flex-start' },
+  reqIcon: { marginTop: 2 },
+  reqText: { fontSize: 12, color: '#4A5568', lineHeight: 17 },
   note: { fontSize: 11.5, color: '#718096', marginVertical: 12, lineHeight: 17 },
 });
