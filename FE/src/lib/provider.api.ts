@@ -1,4 +1,4 @@
-import type { CareEnvironment, CareTask, CommittedMetric, PackageCarePlan, SuitableSpecies } from './care-plan';
+import type { CareEnvironment, CareTask, CommittedMetric, MonitoringCommitment, PackageCarePlan, SuitableSpecies } from './care-plan';
 import { api } from './api';
 
 export interface ProviderProfileResponse {
@@ -114,6 +114,8 @@ export interface OrderPlantSummary {
   name: string;
   speciesName?: string | null;
   handoverDecision?: string | null;
+  // Thẻ chậu LC-XXXX (sinh khi tạo đơn) — null với cây đơn cũ.
+  tagCode?: string | null;
 }
 
 export interface OrderItem {
@@ -180,6 +182,8 @@ export interface ServicePackageItem {
   careEnvironment?: CareEnvironment | null;
   committedMetrics?: CommittedMetric[] | null;
   suitableSpecies?: SuitableSpecies[] | null;
+  // Gói cũ (trước giám sát) có thể là null.
+  monitoringCommitments?: MonitoringCommitment[] | null;
 }
 
 export interface CreatePackagePayload {
@@ -199,12 +203,14 @@ export interface CreatePackagePayload {
   committedMetrics?: CommittedMetric[];
   suitableSpeciesCodes?: string[];
   customSpeciesNames?: string[];
+  // BE: tạo/sửa gói mà không gửi trường này → ghi [] (xoá hết cam kết). FE luôn gửi.
+  monitoringCommitments?: MonitoringCommitment[];
 }
 
 export type SubstrateMoisture = 'LOW' | 'MEDIUM' | 'HIGH';
 export type PartCondition = 'GOOD' | 'NORMAL' | 'POOR';
 export type OverallHealth = 'GOOD' | 'AVERAGE' | 'POOR';
-export type CareEvidenceType = 'OVERVIEW' | 'LEAF' | 'STEM' | 'ROOT';
+export type CareEvidenceType = 'OVERVIEW' | 'LEAF' | 'STEM' | 'ROOT' | 'SUBSTRATE';
 
 export interface CareReportPhotoItem {
   id?: string;
@@ -219,6 +225,7 @@ export interface CareReportPlantItem {
     id: string;
     name: string | null;
     speciesName: string | null;
+    tagCode?: string | null;
   };
   substrateMoisture: SubstrateMoisture;
   leafCondition: PartCondition;
@@ -294,6 +301,19 @@ export interface CareReportItem {
   waterPh?: number | null;
   waterEc?: number | null;
   plants: CareReportPlantItem[];
+  /** Mã kỳ 4 số vườn viết cạnh thẻ chậu trong ảnh; đơn ngoài luật giám sát = null. */
+  periodCode?: string | null;
+  /** Đối chiếu cam kết của gói: [] gói không cam kết, null đơn cũ (ngoài luật giám sát). */
+  commitmentCheck?: CommitmentCheckRow[] | null;
+}
+
+/** BE commitmentCheckOf: mỗi mục cam kết × mỗi cây; WATER_QUALITY một dòng plantId = null. */
+export interface CommitmentCheckRow {
+  code: string;
+  label: string;
+  plantId: string | null;
+  plantName: string | null;
+  met: boolean;
 }
 
 export interface CreateCareReportPhotoPayload {

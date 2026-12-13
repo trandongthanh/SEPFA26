@@ -4,7 +4,7 @@ import { apiClient } from '../config/api';
 export type SubstrateMoisture = 'LOW' | 'MEDIUM' | 'HIGH';
 export type PartCondition = 'GOOD' | 'NORMAL' | 'POOR';
 export type OverallHealth = 'GOOD' | 'AVERAGE' | 'POOR';
-export type CareEvidenceType = 'OVERVIEW' | 'LEAF' | 'STEM' | 'ROOT';
+export type CareEvidenceType = 'OVERVIEW' | 'LEAF' | 'STEM' | 'ROOT' | 'SUBSTRATE';
 
 export interface CareReportPhotoItem {
   id: string;
@@ -19,6 +19,7 @@ export interface CareReportPlantItem {
     id: string;
     name: string | null;
     speciesName: string | null;
+    tagCode?: string | null;
   };
   substrateMoisture: SubstrateMoisture;
   leafCondition: PartCondition;
@@ -58,6 +59,19 @@ export interface CareReportItem {
   waterPh?: number | null;
   waterEc?: number | null;
   plants: CareReportPlantItem[];
+  /** Mã kỳ 4 số vườn viết cạnh thẻ chậu trong ảnh; đơn ngoài luật giám sát = null. */
+  periodCode?: string | null;
+  /** Đối chiếu cam kết của gói: [] gói không cam kết, null đơn cũ. */
+  commitmentCheck?: CommitmentCheckRow[] | null;
+}
+
+/** BE commitmentCheckOf: mỗi mục cam kết × mỗi cây; WATER_QUALITY một dòng plantId = null. */
+export interface CommitmentCheckRow {
+  code: string;
+  label: string;
+  plantId: string | null;
+  plantName: string | null;
+  met: boolean;
 }
 
 export const careReportService = {

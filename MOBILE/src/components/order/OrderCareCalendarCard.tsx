@@ -74,6 +74,7 @@ export const OrderCareCalendarCard: React.FC<{ orderId: string; refreshKey?: unk
               <Text style={styles.muted}>
                 Hạn nộp {r.openDate === r.closeDate ? ddmm(r.closeDate) : `${ddmm(r.openDate)} – ${ddmm(r.closeDate)}`}
               </Text>
+              {r.periodCode ? <Text style={[styles.muted, styles.code]} numberOfLines={1}>Mã kỳ {r.periodCode}</Text> : null}
               {v.note ? (
                 <Text style={styles.muted} numberOfLines={1}>
                   {v.note}
@@ -88,6 +89,20 @@ export const OrderCareCalendarCard: React.FC<{ orderId: string; refreshKey?: unk
           </View>
         );
       })}
+
+      {/* Gói có cam kết thêm: hiện đủ danh sách mỗi kỳ vườn phải nộp, mục của gói gắn nhãn */}
+      {(cal.reportRequirements ?? []).some((q) => q.source === 'PACKAGE') && (
+        <>
+          <Text style={styles.h}>Mỗi kỳ vườn phải nộp</Text>
+          {cal.reportRequirements.map((q) => (
+            <View key={q.code} style={styles.reqRow}>
+              <Ionicons name="checkmark-circle-outline" size={15} color={q.source === 'PACKAGE' ? '#6027D2' : '#94A3B8'} style={styles.taskIcon} />
+              <Text style={[styles.body, styles.flex]}>{q.label}</Text>
+              {q.source === 'PACKAGE' ? <Text style={styles.reqTag}>Gói cam kết</Text> : null}
+            </View>
+          ))}
+        </>
+      )}
 
       {cal.configured ? (
         <>
@@ -153,5 +168,8 @@ const styles = StyleSheet.create({
   taskIcon: { marginTop: 2 },
   taskName: { fontWeight: '700' },
   body: { fontSize: 13, color: '#475569', lineHeight: 19 },
+  code: { fontWeight: '700', color: '#6027D2' },
+  reqRow: { flexDirection: 'row', gap: 6, alignItems: 'flex-start', paddingVertical: 2 },
+  reqTag: { fontSize: 10.5, fontWeight: '700', color: '#6027D2', backgroundColor: '#F3E8FF', paddingHorizontal: 6, paddingVertical: 1, borderRadius: 4, overflow: 'hidden' },
   note: { fontSize: 11.5, color: '#94A3B8', lineHeight: 17, marginTop: 4 },
 });

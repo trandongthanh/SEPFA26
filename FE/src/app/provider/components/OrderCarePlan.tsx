@@ -39,6 +39,15 @@ export default function OrderCarePlan({ orderId, refreshKey }: { orderId: string
       {/* Kỳ báo cáo */}
       <div>
         <div className="text-xs font-bold text-[#1E1B2E] mb-2">Kỳ báo cáo</div>
+        {/* Mỗi kỳ phải nộp gì (BE reportRequirements) — chỉ khi gói có mục cam kết thêm */}
+        {cal.reportRequirements?.some((q) => q.source === 'PACKAGE') && (
+          <div className="mb-2 flex flex-wrap items-center gap-1.5">
+            <span className="text-[11px] text-[#6E6A8A] whitespace-nowrap">Mỗi kỳ nộp:</span>
+            {cal.reportRequirements.map((q) => (
+              <span key={q.code} className={`whitespace-nowrap text-[11px] px-2 py-0.5 rounded-full border ${q.source === 'PACKAGE' ? 'border-[#D9CCF7] bg-[#F7F3FF] text-[#6027D2] font-semibold' : 'border-[#ECE7FA] bg-white text-[#6E6A8A]'}`}>{q.label}</span>
+            ))}
+          </div>
+        )}
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
           {periods.map((d) => {
             const r = d.report!;
@@ -52,6 +61,11 @@ export default function OrderCarePlan({ orderId, refreshKey }: { orderId: string
                 <div className="text-[11px] text-[#6E6A8A] whitespace-nowrap">
                   Nộp {r.openDate === r.closeDate ? ddmm(r.openDate) : `${ddmm(r.openDate)} – ${ddmm(r.closeDate)}`}
                 </div>
+                {r.periodCode && (
+                  <div className="text-[11px] text-[#6E6A8A] whitespace-nowrap">
+                    Mã kỳ <span className={`font-bold tracking-wider ${r.status === 'OPEN' ? 'text-[#6027D2] text-sm' : 'text-[#1E1B2E]'}`}>{r.periodCode}</span>
+                  </div>
+                )}
                 <div className="mt-1.5 flex items-center gap-1.5 min-w-0" title={v.title}>
                   <span className={`inline-block whitespace-nowrap text-[11px] font-semibold px-2 py-0.5 rounded-full border ${v.cls}`}>{v.label}</span>
                   {v.note && <span className="text-[11px] text-[#8B86A4] whitespace-nowrap">{v.note}</span>}

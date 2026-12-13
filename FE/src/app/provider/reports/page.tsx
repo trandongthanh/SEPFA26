@@ -33,6 +33,29 @@ import ProviderSidebar from '../components/ProviderSidebar';
 import ListToolbar, { NoResults } from '../components/ListToolbar';
 import Highlight from '../components/Highlight';
 import { useUrlParam } from '@/lib/search';
+import { MONITORING_COMMITMENT_SHORT, MonitoringCommitment } from '@/lib/care-plan';
+import type { CommitmentCheckRow } from '@/lib/provider.api';
+
+/** Đối chiếu cam kết của 1 báo cáo (BE commitmentCheck): mỗi cây một dòng, dòng "Nước tưới" cho pH + EC. */
+function CommitmentCheck({ rows }: { rows: CommitmentCheckRow[] }) {
+  const short = (c: string) => MONITORING_COMMITMENT_SHORT[c as MonitoringCommitment] ?? c;
+  const plants = [...new Map(rows.map((r) => [r.plantId, r.plantName])).entries()];
+  return (
+    <div className="p-4 rounded-xl border border-[#ECE7FA] bg-white">
+      <div className="text-xs font-bold text-[#1E1B2E] mb-2">Đối chiếu cam kết của gói</div>
+      <div className="divide-y divide-[#F1EEF9]">
+        {plants.map(([id, name]) => (
+          <div key={id ?? 'report'} className="flex items-center gap-3 py-1.5 text-xs">
+            <span className="flex-1 min-w-0 truncate text-[#4B4764]">{name ?? 'Nước tưới'}</span>
+            {rows.filter((r) => r.plantId === id).map((r) => (
+              <span key={r.code} className={`whitespace-nowrap font-semibold ${r.met ? 'text-emerald-600' : 'text-rose-600'}`}>{short(r.code)} {r.met ? '✓' : '✗'}</span>
+            ))}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
 
 // 9 thẻ = 3 hàng của lưới 3 cột. BE chia trang (GET /care-reports?page&limit), FE không tự cắt nữa.
 const REPORTS_PAGE_SIZE = 9;
@@ -75,6 +98,7 @@ const EVIDENCE_LABELS: Record<CareEvidenceType, string> = {
   LEAF: 'Cận lá',
   STEM: 'Cận thân',
   ROOT: 'Cận rễ',
+  SUBSTRATE: 'Giá thể',
 };
 
 // Cờ môi trường của BE (environmentCheck): LOW / HIGH = ngoài khoảng gói cam kết; đơn cũ = null → không tô.
@@ -389,6 +413,7 @@ function ReportsPageContent() {
                       <div className="flex items-center justify-between gap-2 mb-3">
                         <div className="flex items-center gap-2">
                           <Tag color="purple" className="!font-bold">Kỳ {rpt.periodIndex}</Tag>
+                          {rpt.periodCode && <span className="text-[11px] font-semibold text-[#6027D2] whitespace-nowrap">Mã {rpt.periodCode}</span>}
                           {rpt.isLate ? (
                             <Tag color="orange">Trễ hạn</Tag>
                           ) : (
@@ -488,6 +513,7 @@ function ReportsPageContent() {
               <div className="flex items-center gap-2 text-base font-bold text-[#1E1B2E]">
                 <FileTextOutlined className="text-[#6027D2]" />
                 <span>Chi tiết Báo cáo Kỳ {detailReport.periodIndex}</span>
+                {detailReport.periodCode && <span className="text-xs font-semibold text-[#6027D2] whitespace-nowrap">Mã kỳ {detailReport.periodCode}</span>}
                 {detailReport.isLate ? <Tag color="orange">Trễ hạn</Tag> : <Tag color="green">Đúng hạn</Tag>}
               </div>
             ) : null
@@ -568,6 +594,8 @@ function ReportsPageContent() {
                 )}
               </div>
 
+              {(detailReport.commitmentCheck?.length ?? 0) > 0 && <CommitmentCheck rows={detailReport.commitmentCheck!} />}
+
               <div className="space-y-3">
                 <h4 className="font-bold text-sm text-[#1E1B2E]">
                   Tình trạng từng chậu cây ({detailReport.plants?.length ?? 0})
@@ -586,6 +614,9 @@ function ReportsPageContent() {
                             ({entry.plant.speciesName})
                           </span>
                         ) : null}
+                        {entry.plant?.tagCode && (
+                          <span className="ml-2 text-[11px] font-semibold px-2 py-0.5 rounded-md border border-[#DDD6FE] text-[#6027D2] whitespace-nowrap">Thẻ {entry.plant.tagCode}</span>
+                        )}
                       </p>
                       <div className="flex items-center gap-1.5">
                         <Tag color={HEALTH_LABELS[entry.overallHealth]?.color || 'default'}>
@@ -605,7 +636,7 @@ function ReportsPageContent() {
                     {entry.note && <p className="text-xs text-[#6E6A8A] italic">&ldquo;{entry.note}&rdquo;</p>}
 
                     {(entry.photos ?? []).length > 0 && (
-                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2">
+                      <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 pt-2">
                         {entry.photos.map((photo, pIdx) => (
                           <a
                             key={photo.id || pIdx}

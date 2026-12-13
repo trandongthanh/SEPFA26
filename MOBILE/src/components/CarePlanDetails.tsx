@@ -8,6 +8,8 @@ import {
   PackageCarePlan,
   describeTask,
   fmtNum,
+  MONITORING_COMMITMENTS,
+  MONITORING_COMMITMENT_LABELS,
 } from '../types/carePlan';
 
 /** Nội dung gói chi tiết (trang vườn, Phụ lục hợp đồng). Dùng chung một cách hiện ở mọi nơi. */
@@ -44,6 +46,12 @@ export const CarePlanDetails: React.FC<{ plan: PackageCarePlan }> = ({ plan }) =
         <Env label="Ánh sáng" value={`${fmtNum(env.lightMinLux)}–${fmtNum(env.lightMaxLux)} lux`} />
       </View>
 
+      {(plan.monitoringCommitments ?? []).length > 0 && (
+        <>
+          <Text style={styles.h}>Ảnh và số đo cam kết mỗi kỳ</Text>
+          <Text style={styles.body}>{MONITORING_COMMITMENTS.filter((m) => plan.monitoringCommitments!.includes(m)).map((m) => MONITORING_COMMITMENT_LABELS[m]).join(' · ')}</Text>
+        </>
+      )}
       {plan.committedMetrics.length > 0 && (
         <>
           <Text style={styles.h}>Đo mỗi kỳ báo cáo</Text>

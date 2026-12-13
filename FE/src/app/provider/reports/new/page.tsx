@@ -22,8 +22,9 @@ import {
   Switch,
   message,
 } from 'antd';
+import { getApiErrorCode } from '@/lib/api';
 import { useAuthStore } from '@/lib/auth.store';
-import { COMMITTED_METRICS, COMMITTED_METRIC_LABELS, CommittedMetric, PackageCarePlan } from '@/lib/care-plan';
+import { COMMITTED_METRICS, COMMITTED_METRIC_LABELS, CommittedMetric, MONITORING_COMMITMENT_LABELS, MonitoringCommitment, PackageCarePlan } from '@/lib/care-plan';
 import { OrderCareCalendar, ddmm, getOrderCareCalendar } from '@/lib/order-care-calendar';
 import {
   CareEvidenceType,
@@ -46,11 +47,51 @@ const EVIDENCE_LABELS: Record<CareEvidenceType, string> = {
   LEAF: 'Ảnh cận lá',
   STEM: 'Ảnh cận thân',
   ROOT: 'Ảnh cận rễ',
+  SUBSTRATE: 'Ảnh giá thể',
 };
+
+const EVIDENCE_ORDER: CareEvidenceType[] = ['OVERVIEW', 'LEAF', 'STEM', 'ROOT', 'SUBSTRATE'];
+// Mục cam kết ảnh → loại ảnh (BE COMMITMENT_EVIDENCE_TYPE).
+const COMMITMENT_EVIDENCE: Partial<Record<MonitoringCommitment, CareEvidenceType>> = { LEAF_PHOTO: 'LEAF', STEM_PHOTO: 'STEM', ROOT_PHOTO: 'ROOT', SUBSTRATE_PHOTO: 'SUBSTRATE' };
+
+/** Câu tiếng Việt cho lỗi nộp báo cáo kỳ của BE (care-reports.service). Mã lạ → null, hiện message gốc. */
+// Interceptor api.ts thay message bằng câu chung, mã gốc nằm ở rawCode → đọc mã bằng getApiErrorCode.
+function reportErrorText(err: unknown): string | null {
+  const code = getApiErrorCode(err);
+  const data = (err as { response?: { data?: { details?: { item?: string; plantName?: string | null }[] } } })?.response?.data;
+  switch (code) {
+    case 'REPORT_COMMITMENT_MISSING':
+      return 'Còn thiếu mục gói đã cam kết: ' + (data?.details ?? []).map((d) => `${MONITORING_COMMITMENT_LABELS[d.item as MonitoringCommitment] ?? d.item ?? ''}${d.plantName ? ` (${d.plantName})` : ''}`).join(', ') + '.';
+    case 'REPORT_PHOTO_DUPLICATE':
+      return 'Có ảnh bị dùng 2 lần trong báo cáo. Mỗi ô cần một ảnh khác nhau.';
+    case 'REPORT_PHOTO_REUSED':
+      return 'Có ảnh đã nộp ở kỳ trước. Vui lòng chụp ảnh mới cho kỳ này.';
+    case 'REPORT_PHOTO_UPLOADED_BEFORE_WINDOW':
+      return 'Có ảnh tải lên trước ngày mở kỳ này. Vui lòng chụp và tải lại ảnh mới.';
+    case 'REPORT_PHOTO_HOST_NOT_ALLOWED':
+    case 'REPORT_PHOTO_NOT_FOUND':
+      return 'Có ảnh không tìm thấy trên hệ thống. Vui lòng xoá và tải lại ảnh đó.';
+    case 'PHOTO_VERIFICATION_UNAVAILABLE':
+      return 'Chưa kiểm tra được ảnh lúc này. Vui lòng nộp lại sau ít phút.';
+    case 'REPORT_WINDOW_NOT_OPEN':
+      return 'Kỳ báo cáo vừa đóng. Vui lòng tải lại trang.';
+    case 'PERIOD_ALREADY_SUBMITTED':
+      return 'Kỳ này đã được nộp báo cáo.';
+    case 'REPORT_PERIOD_NOT_STARTED':
+      return 'Chưa tới ngày nộp báo cáo kỳ này.';
+    case 'REPORT_METRIC_REQUIRED':
+      return 'Còn thiếu chỉ số đo gói đã cam kết. Vui lòng nhập đủ cho từng cây.';
+    case 'REPORT_PLANTS_MISMATCH':
+      return 'Danh sách cây không khớp với đơn. Vui lòng tải lại trang.';
+    default:
+      return null;
+  }
+}
 
 interface PlantFormDraft {
   plantId: string;
   plantName: string;
+  tagCode: string | null;
   speciesName?: string | null;
   substrateMoisture: SubstrateMoisture;
   leafCondition: PartCondition;
@@ -88,6 +129,7 @@ function createInitialPlantDraft(plant: OrderPlantSummary): PlantFormDraft {
   return {
     plantId: plant.id,
     plantName: plant.name,
+    tagCode: plant.tagCode ?? null,
     speciesName: plant.speciesName,
     substrateMoisture: 'MEDIUM',
     leafCondition: 'GOOD',
@@ -101,6 +143,7 @@ function createInitialPlantDraft(plant: OrderPlantSummary): PlantFormDraft {
       LEAF: [],
       STEM: [],
       ROOT: [],
+      SUBSTRATE: [],
     },
   };
 }
@@ -122,6 +165,12 @@ function NewReportPageContent() {
   const [calendar, setCalendar] = useState<OrderCareCalendar | null>(null);
   const [showMetricErrors, setShowMetricErrors] = useState(false);
   const committed: CommittedMetric[] = carePlan?.committedMetrics ?? [];
+  // Luật giám sát: chỉ đơn có khoá monitoringCommitments trong bản chụp gói (BE hasMonitoringRules).
+  const commitments: MonitoringCommitment[] = carePlan?.monitoringCommitments ?? [];
+  const openPeriod = calendar?.days.find((d) => d.report?.status === 'OPEN')?.report ?? null;
+  const periodCode = openPeriod?.periodCode ?? null;
+  const waterRequired = commitments.includes('WATER_QUALITY');
+  const [missingKeys, setMissingKeys] = useState<Set<string>>(new Set());
   const [uploadingPhotoKey, setUploadingPhotoKey] = useState<string | null>(null);
 
   const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
@@ -131,6 +180,8 @@ function NewReportPageContent() {
   const airHumidity = Form.useWatch('airHumidity', form);
   const lightIntensity = Form.useWatch('lightIntensity', form);
   const fertilized = Form.useWatch('fertilized', form);
+  const waterPh = Form.useWatch('waterPh', form);
+  const waterEc = Form.useWatch('waterEc', form);
 
   useEffect(() => {
     setMounted(true);
@@ -250,6 +301,24 @@ function NewReportPageContent() {
       return;
     }
 
+    // Mục gói cam kết (khớp BE findCommitmentGaps): thiếu là BE chặn REPORT_COMMITMENT_MISSING.
+    const gaps: string[] = [];
+    const keys = new Set<string>();
+    for (const c of commitments) {
+      const type = COMMITMENT_EVIDENCE[c];
+      if (type) {
+        for (const d of plantDrafts) if (d.photos[type].length === 0) { gaps.push(`${EVIDENCE_LABELS[type]} (${d.plantName})`); keys.add(`${d.plantId}-${type}`); }
+      } else if (values.waterPh == null || values.waterEc == null) {
+        gaps.push('pH và EC nước tưới');
+      }
+    }
+    if (gaps.length > 0) {
+      setMissingKeys(keys);
+      message.error(`Còn thiếu mục gói đã cam kết: ${gaps.join(', ')}.`);
+      return;
+    }
+    setMissingKeys(new Set());
+
     for (const draft of plantDrafts) {
       if (draft.photos.OVERVIEW.length === 0) {
         message.error(`Cây "${draft.plantName}" bắt buộc có Ảnh toàn cảnh.`);
@@ -292,7 +361,7 @@ function NewReportPageContent() {
         waterEc: values.waterEc !== undefined && values.waterEc !== null ? Number(values.waterEc) : undefined,
         plants: plantDrafts.map((draft) => {
           const photos: CreateCareReportPhotoPayload[] = (
-            ['OVERVIEW', 'LEAF', 'STEM', 'ROOT'] as CareEvidenceType[]
+            EVIDENCE_ORDER
           ).flatMap((t) =>
             draft.photos[t].map((url, i, list) => ({
               evidenceType: t,
@@ -326,7 +395,13 @@ function NewReportPageContent() {
       message.success(`Đã nộp báo cáo Kỳ ${created.periodIndex} thành công!`);
       router.push('/provider/reports');
     } catch (err: any) {
+      if (err?.response?.status === 429) {
+        message.error('Bạn nộp quá nhiều lần trong 1 phút. Vui lòng thử lại sau ít phút.');
+        return;
+      }
+      const known = reportErrorText(err);
       const msg =
+        known ||
         err?.response?.data?.message ||
         err?.message ||
         'Không thể gửi báo cáo. Vui lòng kiểm tra lại các thông tin nhập.';
@@ -435,6 +510,51 @@ function NewReportPageContent() {
                       />
                     );
                   })()}
+                  {/* Kỳ có mã (đơn trong luật giám sát): hộp mã kỳ + thẻ chậu, và danh sách cần nộp tự đếm theo cây */}
+                  {calendar?.reportRequirements && periodCode && (() => {
+                    const okPlant = (code: string) => {
+                      if (code === 'OVERVIEW_PHOTO') return plantDrafts.filter((d) => d.photos.OVERVIEW.length > 0).length;
+                      if (code === 'PLANT_CONDITION') return plantDrafts.length;
+                      const type = COMMITMENT_EVIDENCE[code as MonitoringCommitment];
+                      if (type) return plantDrafts.filter((d) => d.photos[type].length > 0).length;
+                      return plantDrafts.filter((d) => d[code as CommittedMetric] != null).length;
+                    };
+                    const okReport = (code: string) => code === 'WATER_QUALITY' ? waterPh != null && waterEc != null : airTemperature != null && airHumidity != null && lightIntensity != null;
+                    return (
+                      <div className="grid grid-cols-1 md:grid-cols-[220px_minmax(0,1fr)] gap-4">
+                        <div className="rounded-xl border border-[#DDD6FE] bg-[#F6F4FC] p-4 flex flex-col gap-3">
+                          <div>
+                            <div className="text-[11px] font-semibold text-[#6E6A8A]">Mã kỳ {openPeriod?.periodIndex}</div>
+                            <div className="text-3xl font-bold tracking-[0.2em] text-[#6027D2]">{periodCode}</div>
+                          </div>
+                          <div className="text-[11px] text-[#4B4764]">Viết mã này cạnh thẻ chậu khi chụp ảnh toàn cảnh</div>
+                          <div className="flex flex-wrap gap-1.5">
+                            {plantDrafts.map((d) => d.tagCode && (
+                              <span key={d.plantId} className="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-white border border-[#DDD6FE] text-[#1E1B2E] whitespace-nowrap">{d.tagCode}</span>
+                            ))}
+                          </div>
+                        </div>
+                        <div className="rounded-xl border border-[#ECE7FA] p-4">
+                          <div className="text-xs font-bold text-[#1E1B2E] mb-2">Kỳ này cần nộp</div>
+                          <div className="divide-y divide-[#F1EEF9]">
+                            {calendar.reportRequirements.map((r) => {
+                              const n = plantDrafts.length;
+                              const done = r.scope === 'PLANT' ? okPlant(r.code) : okReport(r.code) ? 1 : 0;
+                              const full = r.scope === 'PLANT' ? done >= n : done === 1;
+                              return (
+                                <div key={r.code} className="flex items-center gap-3 py-1.5 text-xs">
+                                  <span className={`w-4 h-4 shrink-0 rounded-full flex items-center justify-center text-[10px] ${full ? 'bg-emerald-500 text-white' : 'border border-[#C9C2E0]'}`}>{full ? '✓' : ''}</span>
+                                  <span className="flex-1 min-w-0 truncate text-[#4B4764]" title={r.label}>{r.label}</span>
+                                  {r.source === 'PACKAGE' && <span className="text-[10px] px-1.5 py-0.5 rounded bg-[#F3E8FF] text-[#6027D2] whitespace-nowrap"><span className="sm:hidden">Gói</span><span className="hidden sm:inline">Gói cam kết</span></span>}
+                                  <span className={`w-12 text-right whitespace-nowrap font-semibold ${full ? 'text-emerald-600' : 'text-[#8B86A4]'}`}>{r.scope === 'PLANT' ? `${done}/${n} cây` : full ? 'Đủ' : 'Chưa'}</span>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })()}
                   {selectedOrderSchedule && !carePlan && (
                     <Alert
                       type={selectedOrderSchedule.isReportOverdue ? 'warning' : 'info'}
@@ -531,7 +651,8 @@ function NewReportPageContent() {
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <Form.Item
                       name="waterPh"
-                      label={<span className="font-semibold text-xs text-[#4B4764]">pH nước tưới (tuỳ chọn)</span>}
+                      label={<span className="font-semibold text-xs text-[#4B4764]">{waterRequired ? 'pH nước tưới' : 'pH nước tưới (tuỳ chọn)'}</span>}
+                      rules={waterRequired ? [{ required: true, message: 'Gói cam kết đo pH' }] : []}
                       className="!mb-0"
                     >
                       <InputNumber min={0} max={14} step={0.1} className="w-full !rounded-xl" placeholder="VD: 6.2" />
@@ -539,7 +660,8 @@ function NewReportPageContent() {
 
                     <Form.Item
                       name="waterEc"
-                      label={<span className="font-semibold text-xs text-[#4B4764]">EC nước tưới mS/cm (tuỳ chọn)</span>}
+                      label={<span className="font-semibold text-xs text-[#4B4764]">{waterRequired ? 'EC nước tưới mS/cm' : 'EC nước tưới mS/cm (tuỳ chọn)'}</span>}
+                      rules={waterRequired ? [{ required: true, message: 'Gói cam kết đo EC' }] : []}
                       className="!mb-0"
                     >
                       <InputNumber min={0} max={20} step={0.05} className="w-full !rounded-xl" placeholder="VD: 0.8" />
@@ -585,6 +707,9 @@ function NewReportPageContent() {
                               </span>
                               {draft.speciesName && (
                                 <span className="text-xs text-[#6E6A8A] ml-2">({draft.speciesName})</span>
+                              )}
+                              {draft.tagCode && (
+                                <span className="ml-2 text-[11px] font-semibold px-2 py-0.5 rounded-md bg-white border border-[#DDD6FE] text-[#6027D2] whitespace-nowrap">Thẻ {draft.tagCode}</span>
                               )}
                             </div>
                             <div className="flex items-center gap-2 bg-white px-3 py-1.5 rounded-xl border border-[#ECE7FA]">
@@ -717,10 +842,13 @@ function NewReportPageContent() {
                               <span>Ảnh minh chứng</span>
                             </div>
 
-                            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                              {(['OVERVIEW', 'LEAF', 'STEM', 'ROOT'] as CareEvidenceType[]).map((type) => {
+                            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+                              {EVIDENCE_ORDER.map((type) => {
+                                const committedPhoto = commitments.some((c) => COMMITMENT_EVIDENCE[c] === type);
+                                const missing = missingKeys.has(`${draft.plantId}-${type}`) && draft.photos[type].length === 0;
                                 const isRequired =
                                   type === 'OVERVIEW' ||
+                                  committedPhoto ||
                                   (type === 'LEAF' && draft.leafCondition === 'POOR') ||
                                   (type === 'STEM' && draft.stemCondition === 'POOR') ||
                                   (type === 'ROOT' && draft.rootCondition === 'POOR');
@@ -731,7 +859,7 @@ function NewReportPageContent() {
                                 return (
                                   <div
                                     key={type}
-                                    className="bg-white rounded-xl border border-[#ECE7FA] p-3 flex flex-col gap-2.5"
+                                    className={`bg-white rounded-xl border p-3 flex flex-col gap-2.5 ${missing ? 'border-red-400' : 'border-[#ECE7FA]'}`}
                                   >
                                     <span className="text-xs font-bold text-[#1E1B2E] whitespace-nowrap">
                                       {EVIDENCE_LABELS[type]}
@@ -772,6 +900,7 @@ function NewReportPageContent() {
                                         style={{ display: 'none' }}
                                         onChange={(e) => {
                                           handleUploadPlantPhotos(idx, type, e.target.files);
+                                          setMissingKeys((prev) => { const n = new Set(prev); n.delete(`${draft.plantId}-${type}`); return n; });
                                           e.target.value = '';
                                         }}
                                       />

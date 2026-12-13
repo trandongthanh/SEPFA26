@@ -66,6 +66,7 @@ import { useOrderLiveRefresh } from '../hooks/useOrderLiveRefresh';
 import { HandoverRecordSheet } from '../components/order/HandoverRecordSheet';
 import { OrderCareCalendarCard } from '../components/order/OrderCareCalendarCard';
 import { ContractCarePlanAppendix } from '../components/order/ContractCarePlanAppendix';
+import { MONITORING_COMMITMENT_SHORT } from '../types/carePlan';
 
 interface OrderDetailScreenProps {
   navigation: any;
@@ -1326,9 +1327,16 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
           {keptPlants.length > 0 ? (
             keptPlants.map((plant, index) => (
               <View key={plant.id} style={styles.plantItem}>
-                <Text style={styles.plantName}>
-                  #{index + 1}. {plant.name}
-                </Text>
+                <View style={styles.plantNameRow}>
+                  <Text style={[styles.plantName, styles.plantNameShrink]} numberOfLines={1}>
+                    #{index + 1}. {plant.name}
+                  </Text>
+                  {plant.tagCode ? (
+                    <View style={styles.tagChip}>
+                      <Text style={styles.tagChipText} numberOfLines={1}>Thẻ {plant.tagCode}</Text>
+                    </View>
+                  ) : null}
+                </View>
                 {plant.speciesName ? (
                   <Text style={styles.plantSpecies}>Giống: {plant.speciesName}</Text>
                 ) : null}
@@ -1470,6 +1478,7 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
                   LEAF: 'Lá',
                   STEM: 'Thân',
                   ROOT: 'Rễ',
+                  SUBSTRATE: 'Giá thể',
                 };
 
                 return (
@@ -1479,6 +1488,9 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
                         <View style={styles.periodPill}>
                           <Text style={styles.periodPillText}>Kỳ {rpt.periodIndex}</Text>
                         </View>
+                        {rpt.periodCode ? (
+                          <Text style={styles.periodCodeText}>Mã {rpt.periodCode}</Text>
+                        ) : null}
                         <Text
                           style={{
                             fontSize: 11,
@@ -1513,12 +1525,31 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
                     {rpt.otherCareNote ? (
                       <Text style={styles.careNoteText}>Ghi chú: {rpt.otherCareNote}</Text>
                     ) : null}
+                    {/* Đối chiếu cam kết của gói (BE commitmentCheck): mỗi cây một dòng; null = đơn cũ, [] = gói không cam kết */}
+                    {rpt.commitmentCheck && rpt.commitmentCheck.length > 0 && (
+                      <View style={styles.commitBox}>
+                        <Text style={styles.commitTitle}>Đối chiếu cam kết của gói</Text>
+                        {[...new Map(rpt.commitmentCheck.map((c) => [c.plantId, c.plantName])).entries()].map(([plantId, plantName]) => (
+                          <View key={plantId ?? 'report'} style={styles.commitRow}>
+                            <Text style={styles.commitLabel} numberOfLines={1}>{plantName ?? 'Nước tưới'}</Text>
+                            <View style={styles.commitMarks}>
+                              {rpt.commitmentCheck!.filter((c) => c.plantId === plantId).map((c) => (
+                                <Text key={c.code} style={[styles.commitMark, c.met ? styles.commitMet : styles.commitMissed]} numberOfLines={1}>
+                                  {MONITORING_COMMITMENT_SHORT[c.code] ?? c.code} {c.met ? '✓' : '✗'}
+                                </Text>
+                              ))}
+                            </View>
+                          </View>
+                        ))}
+                      </View>
+                    )}
 
                     {(rpt.plants ?? []).map((entry, pIdx) => (
                       <View key={entry.id || pIdx} style={styles.carePlantItem}>
                         <View style={styles.carePlantHeader}>
                           <Text style={styles.carePlantName}>
                             {entry.plant?.name || `Chậu cây #${pIdx + 1}`}
+                            {entry.plant?.tagCode ? <Text style={styles.carePlantTag}>  {entry.plant.tagCode}</Text> : null}
                           </Text>
                           <Text style={styles.carePlantHealth}>
                             Tổng thể: {HEALTH_MAP[entry.overallHealth] || entry.overallHealth}
@@ -3969,6 +4000,20 @@ const styles = StyleSheet.create({
     padding: 10,
     marginBottom: 10,
   },
+  plantNameRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  plantNameShrink: { flexShrink: 1 },
+  tagChip: { paddingHorizontal: 8, paddingVertical: 2, borderRadius: 6, backgroundColor: '#F3E8FF', borderWidth: 1, borderColor: '#DDD6FE' },
+  tagChipText: { fontSize: 11.5, fontWeight: '700', color: '#6027D2' },
+  periodCodeText: { fontSize: 11, fontWeight: '700', color: '#6027D2' },
+  carePlantTag: { fontSize: 11, fontWeight: '700', color: '#6027D2' },
+  commitBox: { marginTop: 8, padding: 10, borderRadius: 10, backgroundColor: '#F8F7FD', borderWidth: 1, borderColor: '#ECE7FA', gap: 4 },
+  commitTitle: { fontSize: 12, fontWeight: '700', color: '#2D3748', marginBottom: 2 },
+  commitRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  commitLabel: { flex: 1, fontSize: 12, color: '#4A5568' },
+  commitMarks: { flexDirection: 'row', gap: 8 },
+  commitMark: { fontSize: 12, fontWeight: '700' },
+  commitMet: { color: '#16A34A' },
+  commitMissed: { color: '#DC2626' },
   rejectedPlantsBox: {
     backgroundColor: '#F8FAFC',
     borderWidth: 1,

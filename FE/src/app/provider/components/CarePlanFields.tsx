@@ -14,6 +14,9 @@ import {
   CARE_TASK_LABELS,
   COMMITTED_METRICS,
   COMMITTED_METRIC_LABELS,
+  MONITORING_COMMITMENTS,
+  MONITORING_COMMITMENT_LABELS,
+  SYSTEM_REPORT_REQUIREMENTS,
   CUSTOM_SPECIES_MAX,
   CUSTOM_SPECIES_NAME_MAX,
   SUITABLE_SPECIES_CODES_MAX,
@@ -119,6 +122,7 @@ export interface CarePlanFormValues {
   committedMetrics: string[];
   suitableSpeciesCodes: string[];
   customSpeciesNames: string[];
+  monitoringCommitments: string[];
 }
 
 /** Form → careSchedule đúng DTO BE (everyDays null = chỉ 1 lần). */
@@ -263,10 +267,32 @@ export default function CarePlanFields({ form, initialSpecies }: { form: FormIns
         </div>
       </Section>
 
-      <Section title="Chỉ số đo mỗi kỳ">
-        <Form.Item name="committedMetrics" className="!mb-0">
-          <Checkbox.Group className="grid grid-cols-2 md:grid-cols-4 gap-y-2" options={COMMITTED_METRICS.map((m) => ({ value: m, label: COMMITTED_METRIC_LABELS[m] }))} />
-        </Form.Item>
+      {/* Mỗi kỳ báo cáo nộp gì: bộ tối thiểu của hệ thống (khoá, BE luôn đòi) + cam kết thêm của gói + chỉ số đo */}
+      <Section title="Mỗi kỳ báo cáo nộp gì">
+        <div className="space-y-3">
+          <div className="space-y-1.5">
+            {label('Mọi gói đều nộp')}
+            <div className="grid grid-cols-1 gap-y-1.5">
+              {SYSTEM_REPORT_REQUIREMENTS.map((t) => (
+                <Checkbox key={t} checked disabled className="[&_.ant-checkbox-disabled+span]:!text-[#4B4764]">
+                  {t}
+                </Checkbox>
+              ))}
+            </div>
+          </div>
+          <div className="space-y-1.5">
+            {label('Ảnh và số đo gói cam kết thêm')}
+            <Form.Item name="monitoringCommitments" className="!mb-0">
+              <Checkbox.Group className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-y-2" options={MONITORING_COMMITMENTS.map((m) => ({ value: m, label: MONITORING_COMMITMENT_LABELS[m] }))} />
+            </Form.Item>
+          </div>
+          <div className="space-y-1.5">
+            {label('Chỉ số đo từng cây')}
+            <Form.Item name="committedMetrics" className="!mb-0">
+              <Checkbox.Group className="grid grid-cols-2 md:grid-cols-4 gap-y-2" options={COMMITTED_METRICS.map((m) => ({ value: m, label: COMMITTED_METRIC_LABELS[m] }))} />
+            </Form.Item>
+          </div>
+        </div>
       </Section>
 
       <Section title="Loại lan phù hợp">
@@ -302,6 +328,7 @@ export function carePlanToForm(pkg: {
   careEnvironment?: CarePlanFormValues['careEnvironment'] | null;
   committedMetrics?: string[] | null;
   suitableSpecies?: SuitableSpecies[] | null;
+  monitoringCommitments?: string[] | null;
 }) {
   return {
     careSchedule: (pkg.careSchedule ?? []).map((t) => ({
@@ -316,6 +343,7 @@ export function carePlanToForm(pkg: {
     acceptanceConditions: pkg.acceptanceConditions ?? [''],
     careEnvironment: pkg.careEnvironment ?? undefined,
     committedMetrics: pkg.committedMetrics ?? [],
+    monitoringCommitments: pkg.monitoringCommitments ?? [],
     suitableSpeciesCodes: (pkg.suitableSpecies ?? []).filter((s) => s.code).map((s) => s.code!),
     customSpeciesNames: (pkg.suitableSpecies ?? []).filter((s) => !s.code).map((s) => s.name),
   };
