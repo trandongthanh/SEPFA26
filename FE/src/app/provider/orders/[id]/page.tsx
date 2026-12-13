@@ -1678,6 +1678,9 @@ export default function ProviderOrderDetailPage() {
                       <h4 className="font-bold text-base text-[#1E1B2E]">
                         Chậu #{idx + 1}: {plant.name}
                       </h4>
+                      {plant.tagCode && (
+                        <span className="whitespace-nowrap text-xs font-bold tracking-wider px-2 py-0.5 rounded-md border border-[#D9CCF7] bg-white text-[#6027D2]">Thẻ {plant.tagCode}</span>
+                      )}
                       {plant.isValueDeclared && plant.declaredValue && (
                         <Tag color="gold" className="!rounded-md font-semibold text-xs">
                           Giá trị khai báo: {Number(plant.declaredValue).toLocaleString('vi-VN')} VNĐ
