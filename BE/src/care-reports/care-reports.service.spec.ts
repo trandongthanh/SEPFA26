@@ -3,7 +3,9 @@ import {
   ConflictException,
   ForbiddenException,
   NotFoundException,
+  ServiceUnavailableException,
 } from '@nestjs/common';
+import type { ConfigService } from '@nestjs/config';
 import type { DataSource, Repository } from 'typeorm';
 import { CareReportsService } from './care-reports.service';
 import type { CareReport } from './entities/care-report.entity';
@@ -11,6 +13,7 @@ import type { CreateCareReportDto } from './dto/create-care-report.dto';
 import type { ServiceOrder } from '../orders/entities/service-order.entity';
 import type { ProviderProfile } from '../providers/entities/provider-profile.entity';
 import type { CustomerProfile } from '../customers/entities/customer-profile.entity';
+import type { ReportPhotoVerifierService } from './report-photo-verifier.service';
 import {
   checkCareActivity,
   checkPlantPhotos,
@@ -122,11 +125,16 @@ describe('care-report.rules', () => {
 
 describe('CareReportsService.createCareReport', () => {
   const providerRepo = { findOne: jest.fn() };
-  const orderRepo = { find: jest.fn() };
+  const managerOrderRepo = { findOne: jest.fn() };
+  // Pha 1 (ngoài transaction) đọc đơn bằng orderRepo không khoá — trả cùng đơn với repo trong transaction.
+  const orderRepo = {
+    find: jest.fn(),
+    findOne: jest.fn((...args: unknown[]): unknown =>
+      managerOrderRepo.findOne(...args),
+    ),
+  };
   const customerRepo = { findOne: jest.fn() };
   const careReportRepo = { findOne: jest.fn(), find: jest.fn() };
-
-  const managerOrderRepo = { findOne: jest.fn() };
   const managerReportRepo = {
     count: jest.fn(),
     exists: jest.fn(),
@@ -377,6 +385,269 @@ describe('CareReportsService.createCareReport', () => {
       await expect(
         service.createCareReport('acc-1', 'PROVIDER', dto()),
       ).rejects.toThrow(new BadRequestException('REPORT_METRIC_REQUIRED'));
+    });
+  });
+
+  // Giám sát cây (13/12): đơn có bản chụp kèm monitoringCommitments → kiểm cam kết + ảnh 2 pha.
+  describe('đơn trong luật giám sát (monitoringCommitments)', () => {
+    const CLOUD = 'lancare';
+    const img = (id: string, version = 'v1765000000') =>
+      `https://res.cloudinary.com/${CLOUD}/image/upload/${version}/lancare-hub/provider-documents/${id}.jpg`;
+    const monitoredOrder = {
+      ...inCareOrder,
+      durationDaysSnapshot: 30,
+      serviceEndAt: null,
+      packageSnapshot: {
+        committedMetrics: [],
+        monitoringCommitments: ['ROOT_PHOTO', 'WATER_QUALITY'],
+      },
+    };
+    const plantRepo = { find: jest.fn() };
+    const verifier = {
+      isEnabled: jest.fn(() => true),
+      cloudName: jest.fn(() => CLOUD),
+      uploadedAt: jest.fn(),
+    };
+    const config = { get: jest.fn(() => undefined) };
+    const query = jest.fn();
+    let monitored: CareReportsService;
+
+    // Báo cáo đủ cam kết: mỗi cây ảnh toàn cảnh + ảnh rễ riêng, có pH và EC.
+    const fullDto = (
+      overrides: Partial<CreateCareReportDto> = {},
+    ): CreateCareReportDto =>
+      dto({
+        waterPh: 6.2,
+        waterEc: 0,
+        plants: dto().plants.map((plant) => ({
+          ...plant,
+          photos: [
+            {
+              evidenceType: 'OVERVIEW' as const,
+              photoUrl: img(`${plant.plantId}-o`),
+            },
+            {
+              evidenceType: 'ROOT' as const,
+              photoUrl: img(`${plant.plantId}-r`),
+            },
+          ],
+        })),
+        ...overrides,
+      });
+    const allUploaded = (at: string) => (ids: string[]) =>
+      Promise.resolve(new Map(ids.map((id) => [id, new Date(at)])));
+
+    beforeEach(() => {
+      jest.setSystemTime(new Date('2026-12-07T09:00:00+07:00'));
+      managerOrderRepo.findOne.mockResolvedValue(monitoredOrder);
+      managerReportRepo.exists.mockResolvedValue(false);
+      Object.assign(careReportRepo, {
+        exists: jest.fn().mockResolvedValue(false),
+      });
+      plantRepo.find.mockResolvedValue([
+        { id: 'plant-1', name: 'Lan A' },
+        { id: 'plant-2', name: 'Lan B' },
+      ]);
+      Object.assign(dataSource, { getRepository: jest.fn(() => plantRepo) });
+      Object.assign(manager, { query });
+      query.mockResolvedValue([]);
+      verifier.isEnabled.mockReturnValue(true);
+      verifier.uploadedAt.mockImplementation(
+        allUploaded('2026-12-07T01:00:00Z'),
+      );
+      monitored = new CareReportsService(
+        careReportRepo as unknown as Repository<CareReport>,
+        orderRepo as unknown as Repository<ServiceOrder>,
+        providerRepo as unknown as Repository<ProviderProfile>,
+        customerRepo as unknown as Repository<CustomerProfile>,
+        dataSource as unknown as DataSource,
+        undefined,
+        verifier as unknown as ReportPhotoVerifierService,
+        config as unknown as ConfigService,
+      );
+    });
+
+    const rejection = async (body: CreateCareReportDto) => {
+      try {
+        await monitored.createCareReport('acc-1', 'PROVIDER', body);
+      } catch (error) {
+        return error as BadRequestException;
+      }
+      throw new Error('Mong đợi lỗi');
+    };
+
+    it('đủ cam kết → 201, lưu mã kỳ 4 số, hỏi Cloudinary 1 lần với 4 public_id', async () => {
+      const result = await monitored.createCareReport(
+        'acc-1',
+        'PROVIDER',
+        fullDto(),
+      );
+      expect(result.periodCode).toMatch(/^\d{4}$/);
+      expect(verifier.uploadedAt).toHaveBeenCalledTimes(1);
+      expect(
+        (verifier.uploadedAt.mock.calls as unknown as string[][][])[0][0],
+      ).toHaveLength(4);
+    });
+
+    it('cây 2 thiếu ảnh rễ + thiếu pH → 400 REPORT_COMMITMENT_MISSING kèm đúng cây, không hỏi Cloudinary', async () => {
+      const body = fullDto({ waterPh: undefined });
+      body.plants[1].photos = [body.plants[1].photos[0]];
+      const error = await rejection(body);
+      expect(error.getResponse()).toEqual({
+        message: 'REPORT_COMMITMENT_MISSING',
+        details: [
+          { item: 'ROOT_PHOTO', plantId: 'plant-2', plantName: 'Lan B' },
+          { item: 'WATER_QUALITY', plantId: null, plantName: null },
+        ],
+      });
+      expect(verifier.uploadedAt).not.toHaveBeenCalled();
+      expect(dataSource.transaction).not.toHaveBeenCalled();
+    });
+
+    it('cùng ảnh khác version ở 2 cây → 400 REPORT_PHOTO_DUPLICATE', async () => {
+      const body = fullDto();
+      body.plants[1].photos[0].photoUrl = img('plant-1-o', 'v1');
+      const error = await rejection(body);
+      expect(error.getResponse()).toEqual({
+        message: 'REPORT_PHOTO_DUPLICATE',
+        photoUrls: [img('plant-1-o'), img('plant-1-o', 'v1')],
+      });
+    });
+
+    it('link ngoài Cloudinary của sàn → 400 REPORT_PHOTO_HOST_NOT_ALLOWED', async () => {
+      const body = fullDto();
+      body.plants[0].photos[0].photoUrl = 'https://example.com/a.jpg';
+      const error = await rejection(body);
+      expect(error.getResponse()).toEqual({
+        message: 'REPORT_PHOTO_HOST_NOT_ALLOWED',
+        photoUrls: ['https://example.com/a.jpg'],
+      });
+      expect(verifier.uploadedAt).not.toHaveBeenCalled();
+    });
+
+    it('Cloudinary lỗi → 503, không mở transaction', async () => {
+      verifier.uploadedAt.mockRejectedValue(
+        new ServiceUnavailableException('PHOTO_VERIFICATION_UNAVAILABLE'),
+      );
+      await expect(
+        monitored.createCareReport('acc-1', 'PROVIDER', fullDto()),
+      ).rejects.toThrow(
+        new ServiceUnavailableException('PHOTO_VERIFICATION_UNAVAILABLE'),
+      );
+      expect(dataSource.transaction).not.toHaveBeenCalled();
+    });
+
+    it('ảnh vắng trên Cloudinary → 400 REPORT_PHOTO_NOT_FOUND', async () => {
+      verifier.uploadedAt.mockResolvedValue(new Map());
+      const error = await rejection(fullDto());
+      expect(error.getResponse()).toMatchObject({
+        message: 'REPORT_PHOTO_NOT_FOUND',
+      });
+      expect(
+        (error.getResponse() as { photoUrls: string[] }).photoUrls,
+      ).toHaveLength(4);
+    });
+
+    it('sai chủ đơn → 404, không hỏi Cloudinary', async () => {
+      managerOrderRepo.findOne.mockResolvedValue(null);
+      await expect(
+        monitored.createCareReport('acc-1', 'PROVIDER', fullDto()),
+      ).rejects.toThrow(new NotFoundException('SERVICE_ORDER_NOT_FOUND'));
+      expect(verifier.uploadedAt).not.toHaveBeenCalled();
+    });
+
+    it('cửa sổ chưa mở / kỳ đã nộp → 409, không hỏi Cloudinary', async () => {
+      jest.setSystemTime(new Date('2026-12-03T09:00:00+07:00'));
+      await expect(
+        monitored.createCareReport('acc-1', 'PROVIDER', fullDto()),
+      ).rejects.toThrow(new ConflictException('REPORT_WINDOW_NOT_OPEN'));
+      jest.setSystemTime(new Date('2026-12-07T09:00:00+07:00'));
+      (
+        careReportRepo as unknown as { exists: jest.Mock }
+      ).exists.mockResolvedValue(true);
+      await expect(
+        monitored.createCareReport('acc-1', 'PROVIDER', fullDto()),
+      ).rejects.toThrow(new ConflictException('PERIOD_ALREADY_SUBMITTED'));
+      expect(verifier.uploadedAt).not.toHaveBeenCalled();
+    });
+
+    it('ảnh tải trước 00:00 VN ngày mở cửa sổ (06/12) → 400 REPORT_PHOTO_UPLOADED_BEFORE_WINDOW; đúng mốc thì hợp lệ', async () => {
+      // Mốc mở cửa sổ kỳ 1 = 00:00 06/12 VN = 17:00 05/12 UTC.
+      verifier.uploadedAt.mockImplementation(
+        allUploaded('2026-12-05T16:59:59Z'),
+      );
+      const error = await rejection(fullDto());
+      expect(error.getResponse()).toMatchObject({
+        message: 'REPORT_PHOTO_UPLOADED_BEFORE_WINDOW',
+      });
+      expect(
+        (error.getResponse() as { details: { windowOpenAt: string }[] })
+          .details[0].windowOpenAt,
+      ).toBe('2026-12-05T17:00:00.000Z');
+
+      verifier.uploadedAt.mockImplementation(
+        allUploaded('2026-12-05T17:00:00Z'),
+      );
+      await expect(
+        monitored.createCareReport('acc-1', 'PROVIDER', fullDto()),
+      ).resolves.toMatchObject({ periodIndex: 1 });
+    });
+
+    it('kỳ liền nhau (3 ngày/kỳ): pha 1 ở kỳ 1 lúc 23:59:59, hỏi Cloudinary qua 00:00 sang kỳ 2 → 409, không ghi sang kỳ 2', async () => {
+      // Kỳ 1: ngày 2–4 (02–04/12), kỳ 2: ngày 5–7 — hai cửa sổ chạm nhau lúc 00:00 ngày 05/12 giờ VN.
+      managerOrderRepo.findOne.mockResolvedValue({
+        ...monitoredOrder,
+        reportFrequencySnapshot: 3,
+      });
+      jest.setSystemTime(new Date('2026-12-04T23:59:59+07:00'));
+      verifier.uploadedAt.mockImplementation(async (ids: string[]) => {
+        jest.setSystemTime(new Date('2026-12-05T00:00:01+07:00'));
+        return allUploaded('2026-12-04T10:00:00+07:00')(ids);
+      });
+
+      const error = await rejection(fullDto());
+
+      expect(error).toBeInstanceOf(ConflictException);
+      expect(error.message).toBe('REPORT_WINDOW_NOT_OPEN');
+      expect(managerReportRepo.save).not.toHaveBeenCalled();
+    });
+
+    it('ảnh đã nộp ở kỳ trước (khác version) → 400 REPORT_PHOTO_REUSED', async () => {
+      query.mockResolvedValue([{ photoUrl: img('plant-1-r', 'v42') }]);
+      const error = await rejection(fullDto());
+      expect(error.getResponse()).toEqual({
+        message: 'REPORT_PHOTO_REUSED',
+        photoUrls: [img('plant-1-r')],
+      });
+    });
+
+    it('verifier tắt (dev / e2e) → không hỏi Cloudinary, link ngoài vẫn nộp được, vẫn kiểm trùng', async () => {
+      verifier.isEnabled.mockReturnValue(false);
+      const body = fullDto();
+      body.plants[0].photos[0].photoUrl = 'https://example.com/a.jpg';
+      await expect(
+        monitored.createCareReport('acc-1', 'PROVIDER', body),
+      ).resolves.toMatchObject({ periodIndex: 1 });
+      expect(verifier.uploadedAt).not.toHaveBeenCalled();
+      body.plants[1].photos[0].photoUrl = 'https://example.com/a.jpg';
+      const error = await rejection(body);
+      expect(error.getResponse()).toMatchObject({
+        message: 'REPORT_PHOTO_DUPLICATE',
+      });
+    });
+
+    it('bản chụp cũ thiếu khoá → không gọi verifier, 2 cây chung 1 link vẫn 201, periodCode null', async () => {
+      managerOrderRepo.findOne.mockResolvedValue({
+        ...monitoredOrder,
+        packageSnapshot: { committedMetrics: [] },
+      });
+      const result = await monitored.createCareReport(
+        'acc-1',
+        'PROVIDER',
+        dto(),
+      );
+      expect(result.periodCode).toBeNull();
+      expect(verifier.uploadedAt).not.toHaveBeenCalled();
     });
   });
 });

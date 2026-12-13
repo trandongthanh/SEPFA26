@@ -62,6 +62,11 @@ export class CareReport extends AppendOnlyEntity {
   @Column({ type: 'boolean', name: 'is_late', default: false })
   isLate!: boolean;
 
+  // Mã kỳ 4 số (HMAC, monitoring.rules.ts) vườn viết cạnh thẻ chậu trong ảnh — ghi lúc nộp để đổi khoá bí mật
+  // về sau không làm lệch mã của báo cáo đã nộp. Đơn ngoài luật giám sát (đặt trước 13/12) = null.
+  @Column({ type: 'varchar', length: 4, name: 'period_code', nullable: true })
+  periodCode!: string | null;
+
   // --- Môi trường (°C, %RH, Lux) ---
   @Column({
     type: 'numeric',

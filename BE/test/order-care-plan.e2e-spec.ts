@@ -152,7 +152,9 @@ describe('Gói chi tiết trong đơn (e2e)', () => {
           orderId,
         ])
       )[0].package_snapshot as unknown;
-    expect(await read()).toEqual(CARE_PLAN);
+    // Gói chưa tick cam kết giám sát → bản chụp ghi [] (đơn mới luôn trong luật giám sát, 13/12).
+    const SNAPSHOT = { ...CARE_PLAN, monitoringCommitments: [] };
+    expect(await read()).toEqual(SNAPSHOT);
 
     // Vườn đổi lộ trình gói → đơn không đổi.
     await sql(
@@ -160,13 +162,13 @@ describe('Gói chi tiết trong đơn (e2e)', () => {
         WHERE id = $1`,
       [provider.packageId],
     );
-    expect(await read()).toEqual(CARE_PLAN);
+    expect(await read()).toEqual(SNAPSHOT);
 
     const detail = await request(http)
       .get(`${API}/orders/${orderId}`)
       .set(customer.auth)
       .expect(200);
-    expect(detail.body.packageSnapshot).toEqual(CARE_PLAN);
+    expect(detail.body.packageSnapshot).toEqual(SNAPSHOT);
   });
 
   it('gói cũ chưa khai → đơn package_snapshot null', async () => {

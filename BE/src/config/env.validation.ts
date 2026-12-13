@@ -107,6 +107,13 @@ export const envValidationSchema = Joi.object({
     then: Joi.string().min(1).required(),
     otherwise: Joi.string().allow('').optional(),
   }),
+  // Khoá bí mật sinh mã kỳ 4 số trong ảnh báo cáo (giám sát cây). Production BẮT BUỘC ≥ 16 ký tự;
+  // dev/test để trống → khoá dev cố định trong code. Mã đã nộp lưu ở care_reports.period_code.
+  MONITORING_CODE_SECRET: Joi.string().when('NODE_ENV', {
+    is: 'production',
+    then: Joi.string().min(16).required(),
+    otherwise: Joi.string().allow('').optional(),
+  }),
   // Tiền bảo đảm khai giá của khách: khai vượt MIN_MULTIPLIER × giá gói thì nộp PERCENT % giá khai.
   // PERCENT = 0 → tắt tính năng. Số chốt vào từng cây lúc tạo đơn, đổi env không ảnh hưởng đơn đã tạo.
   DECLARED_DEPOSIT_PERCENT: Joi.number().integer().min(0).max(100).default(10),

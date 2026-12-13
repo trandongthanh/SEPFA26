@@ -13,6 +13,7 @@ import type {
   CareEnvironment,
   CareTask,
   CommittedMetric,
+  MonitoringCommitment,
   SuitableSpecies,
 } from '../care-plan';
 
@@ -94,6 +95,10 @@ export class ServicePackage extends BaseEntity {
   // 0–7 số đo sinh trưởng gói cam kết đo trong mỗi báo cáo kỳ.
   @Column({ type: 'jsonb', name: 'committed_metrics', nullable: true })
   committedMetrics!: CommittedMetric[] | null;
+
+  // 0–5 mục cam kết giám sát (ảnh cận lá/thân/rễ/giá thể, pH + EC) — chụp vào đơn, thiếu mục là chặn nộp báo cáo.
+  @Column({ type: 'jsonb', name: 'monitoring_commitments', nullable: true })
+  monitoringCommitments!: MonitoringCommitment[] | null;
 
   // Loại lan phù hợp — chỉ tham khảo, KHÔNG chặn khách đặt. code null = vườn tự nhập.
   @Column({ type: 'jsonb', name: 'suitable_species', nullable: true })

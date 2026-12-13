@@ -546,7 +546,9 @@ export class OrdersController {
     description:
       'Ngày 1 = ngày nhận cây (giờ VN); nhận từ 12:00 → ngày 1 là hôm sau. { configured, durationDays, reportFrequencyDays, note, startDate, today, serviceEndDay, ' +
       'days: [{ day, date, isToday, isPast, isCancelled, tasks: [{ category, detail }], ' +
-      'report: { periodIndex, status, cancelReason, openDate, closeDate, reportId, submittedAt, isLate } | null }] }. ' +
+      'report: { periodIndex, status, cancelReason, openDate, closeDate, reportId, submittedAt, isLate, periodCode } | null }], ' +
+      'reportRequirements: [{ code, label, scope: PLANT | REPORT, source: SYSTEM | PACKAGE }] }. ' +
+      'report.periodCode: mã kỳ 4 số (chuỗi) vườn viết cạnh thẻ chậu khi chụp — chỉ có khi đơn trong luật giám sát và kỳ OPEN / SUBMITTED, còn lại null. ' +
       'report.status: SUBMITTED | OPEN (đang trong cửa sổ, nộp được) | MISSED (cửa sổ đã đóng, vườn bị ghi bỏ lỡ) | UPCOMING | ' +
       'CANCELLED (không bắt nộp; cancelReason EARLY_RETURN = khách lấy sớm → FE hiện "Chưa nộp – không tính do khách lấy sớm", ' +
       'ORDER_ENDED = đơn kết thúc khi cửa sổ chưa đóng) | OVERDUE (chỉ đơn cũ không gói chi tiết). ' +
