@@ -22,6 +22,8 @@ export interface OrderCareCalendarDay {
     reportId: string | null;
     submittedAt: string | null;
     isLate: boolean | null;
+    /** Mã kỳ 4 số — chỉ kỳ OPEN / SUBMITTED của đơn có luật giám sát. */
+    periodCode: string | null;
   } | null;
 }
 
@@ -34,6 +36,15 @@ export interface OrderCareCalendar {
   today: { day: number; date: string } | null;
   serviceEndDay: number | null;
   days: OrderCareCalendarDay[];
+  /** Mỗi báo cáo kỳ phải nộp gì (BE buildReportRequirements: bộ tối thiểu → mục cam kết → số đo). */
+  reportRequirements: ReportRequirement[];
+}
+
+export interface ReportRequirement {
+  code: string;
+  label: string;
+  scope: 'PLANT' | 'REPORT';
+  source: 'SYSTEM' | 'PACKAGE';
 }
 
 export async function getOrderCareCalendar(orderId: string): Promise<OrderCareCalendar> {

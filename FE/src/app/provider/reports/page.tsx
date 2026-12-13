@@ -75,6 +75,7 @@ const EVIDENCE_LABELS: Record<CareEvidenceType, string> = {
   LEAF: 'Cận lá',
   STEM: 'Cận thân',
   ROOT: 'Cận rễ',
+  SUBSTRATE: 'Giá thể',
 };
 
 // Cờ môi trường của BE (environmentCheck): LOW / HIGH = ngoài khoảng gói cam kết; đơn cũ = null → không tô.
