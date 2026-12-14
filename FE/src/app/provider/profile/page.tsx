@@ -15,7 +15,6 @@ import {
   CheckCircleFilled,
   ClockCircleFilled,
   CloseCircleFilled,
-  CompassOutlined,
   DeleteOutlined,
   EnvironmentOutlined,
   EyeOutlined,
@@ -54,7 +53,6 @@ import {
   UpsertProfilePayload,
   providerApi,
 } from '@/lib/provider.api';
-import { reverseGeocode } from '@/lib/goong';
 import ProviderHeader from '../components/ProviderHeader';
 import ProviderSidebar from '../components/ProviderSidebar';
 import GardenAddressInput from '../components/GardenAddressInput';
@@ -164,33 +162,6 @@ export default function ProviderProfilePage() {
       fetchProfile();
     }
   }, [mounted, isAuthenticated]);
-
-  // Lấy vị trí GPS hiện tại từ trình duyệt
-  const handleGetLocation = () => {
-    if (typeof window === 'undefined' || !navigator.geolocation) {
-      message.warning('Trình duyệt không hỗ trợ tự động xác định vị trí.');
-      return;
-    }
-    message.loading({ content: 'Đang lấy tọa độ GPS...', key: 'geo' });
-    navigator.geolocation.getCurrentPosition(
-      async (pos) => {
-        const lat = Number(pos.coords.latitude.toFixed(6));
-        const lng = Number(pos.coords.longitude.toFixed(6));
-        // Dời ghim tới vị trí máy + tự điền địa chỉ, giống khi chạm vào bản đồ (địa chỉ và toạ độ luôn khớp).
-        form.setFieldsValue({ gpsLat: lat, gpsLng: lng });
-        const address = await reverseGeocode(lat, lng);
-        if (address) form.setFieldsValue({ address });
-        message.success({ content: 'Đã ghim vị trí hiện tại lên bản đồ.', key: 'geo' });
-      },
-      () => {
-        message.warning({
-          content: 'Không thể truy cập vị trí thiết bị. Vui lòng cấp quyền hoặc chọn trên bản đồ.',
-          key: 'geo',
-        });
-      },
-      { timeout: 10000 }
-    );
-  };
 
   // Vị trí đang ghim (2 field ẩn gpsLat/gpsLng vẫn được gửi lên khi Lưu như trước).
   const pinnedLat = Form.useWatch('gpsLat', form) as number | undefined;
@@ -708,7 +679,7 @@ export default function ProviderProfilePage() {
 
                 {/* KHỐI 2: ĐỊA CHỈ & ĐỊNH VỊ GPS VƯỜN */}
                 <div className="bg-white rounded-2xl border border-[#ECE7FA] p-6 shadow-xs">
-                  <div className="flex items-center justify-between mb-4 pb-3 border-b border-[#F0EDF9]">
+                  <div className="flex items-center mb-4 pb-3 border-b border-[#F0EDF9]">
                     <div className="flex items-center gap-2">
                       <div className="w-8 h-8 rounded-lg bg-[#E0E7FF] flex items-center justify-center text-[#4338CA]">
                         <EnvironmentOutlined className="text-base" />
@@ -718,14 +689,6 @@ export default function ProviderProfilePage() {
                         <p className="text-xs text-[#6E6A8A]">Tọa độ GPS dùng để tính khoảng cách và phí vận chuyển đơn hàng tự động</p>
                       </div>
                     </div>
-
-                    <Button
-                      icon={<CompassOutlined />}
-                      onClick={handleGetLocation}
-                      className="!rounded-xl text-xs font-semibold text-[#6027D2] !border-[#ECE7FA] hover:!border-[#6027D2]"
-                    >
-                      Lấy GPS tự động
-                    </Button>
                   </div>
 
                   <Row gutter={16}>
@@ -794,7 +757,7 @@ export default function ProviderProfilePage() {
                     </Col>
                   </Row>
 
-                  {/* Toạ độ chỉ lấy từ bản đồ / gợi ý / Lấy GPS tự động — đã ẩn 2 ô gõ tay Vĩ độ/Kinh độ.
+                  {/* Toạ độ chỉ lấy từ bản đồ / gợi ý địa chỉ — đã ẩn 2 ô gõ tay Vĩ độ/Kinh độ.
                       2 field ẩn vẫn nằm trong form nên Lưu gửi gpsLat/gpsLng lên BE như trước. */}
                   <Form.Item name="gpsLat" hidden>
                     <Input />
@@ -808,11 +771,11 @@ export default function ProviderProfilePage() {
                     lng={hasPin ? Number(pinnedLng) : null}
                     onPick={handlePickLocation}
                   />
-                  <p className={`mt-2 text-xs font-medium ${hasPin ? 'text-[#047857]' : 'text-[#B45309]'}`}>
-                    {hasPin
-                      ? `Đã ghim vị trí: ${Number(pinnedLat).toFixed(5)}, ${Number(pinnedLng).toFixed(5)} · Chạm vào bản đồ hoặc kéo ghim tím để đổi vị trí.`
-                      : 'Chưa ghim vị trí nhà vườn — khách chưa đặt được gói của vườn cho tới khi ghim. Chạm vào bản đồ hoặc bấm "Lấy GPS tự động".'}
-                  </p>
+                  {!hasPin && (
+                    <p className="mt-2 text-xs font-medium text-[#B45309]">
+                      Chưa ghim vị trí nhà vườn — khách chưa đặt được gói của vườn cho tới khi ghim. Chạm vào bản đồ để ghim.
+                    </p>
+                  )}
                 </div>
 
                 {/* KHỐI 3: GIẤY PHÉP KINH DOANH / CHỨNG CHỈ (TUỲ CHỌN) — không thu CCCD hay ảnh chân dung */}
