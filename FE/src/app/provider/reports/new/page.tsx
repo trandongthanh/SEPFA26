@@ -182,6 +182,8 @@ function NewReportPageContent() {
   const fertilized = Form.useWatch('fertilized', form);
   const waterPh = Form.useWatch('waterPh', form);
   const waterEc = Form.useWatch('waterEc', form);
+  const watchedOrderId = Form.useWatch('serviceOrderId', form) as string | undefined;
+  const pickedOrder = inCareOrders.find((o) => o.id === watchedOrderId) ?? null;
 
   useEffect(() => {
     setMounted(true);
@@ -463,9 +465,20 @@ function NewReportPageContent() {
               >
                 {/* Card 1: Chọn đơn hàng */}
                 <section className="bg-white rounded-2xl p-6 border border-[#ECE7FA] shadow-sm flex flex-col gap-4">
-                  <h2 className="text-sm font-bold text-[#1E1B2E]">
-                    1. Chọn đơn hàng đang chăm sóc
-                  </h2>
+                  <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+                    <h2 className="text-sm font-bold text-[#1E1B2E] whitespace-nowrap">
+                      1. Chọn đơn hàng đang chăm sóc
+                    </h2>
+                    {pickedOrder && (
+                      <a
+                        href={`/provider/orders/${pickedOrder.id}`}
+                        onClick={(e) => { e.preventDefault(); router.push(`/provider/orders/${pickedOrder.id}`); }}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-[#E4DAFB] bg-[#F6F2FF] px-3 py-1.5 text-xs font-semibold !text-[#6027D2] hover:bg-[#EDE5FF] whitespace-nowrap transition-colors"
+                      >
+                        <FileTextOutlined /> Xem chi tiết đơn
+                      </a>
+                    )}
+                  </div>
 
                   <Form.Item
                     name="serviceOrderId"
