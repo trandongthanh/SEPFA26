@@ -115,6 +115,19 @@ export const storage = {
     }
   },
 
+  // Đọc / ghi một khoá bất kỳ (dùng cho dữ liệu tạm như đơn đang đặt dở).
+  async getItem(key: string): Promise<string | null> {
+    return safeGet(key);
+  },
+
+  async setItem(key: string, value: string): Promise<void> {
+    await safeSet(key, value);
+  },
+
+  async removeItem(key: string): Promise<void> {
+    await safeRemove(key);
+  },
+
   async clearAll(): Promise<void> {
     await safeRemove(TOKEN_KEY);
     await safeRemove(REFRESH_TOKEN_KEY);
