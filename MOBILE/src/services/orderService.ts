@@ -355,8 +355,8 @@ export const orderService = {
   /**
    * Khách tạo đơn nháp (POST /orders)
    */
-  async createOrder(data: CreateOrderDto): Promise<OrderItem> {
-    const response = await apiClient.post<OrderItem>('/orders', data);
+  async createOrder(data: CreateOrderDto, options?: { timeout?: number }): Promise<OrderItem> {
+    const response = await apiClient.post<OrderItem>('/orders', data, options);
     return response.data;
   },
 
@@ -366,11 +366,13 @@ export const orderService = {
   async addInitialPhoto(
     orderId: string,
     plantId: string,
-    data: AddInitialPhotoDto
+    data: AddInitialPhotoDto,
+    options?: { timeout?: number }
   ): Promise<any> {
     const response = await apiClient.post(
       `/orders/${orderId}/plants/${plantId}/initial-photos`,
-      data
+      data,
+      options
     );
     return response.data;
   },
@@ -378,8 +380,8 @@ export const orderService = {
   /**
    * Khách gửi đơn cho nhà vườn (POST /orders/:orderId/submit)
    */
-  async submitOrder(orderId: string): Promise<OrderItem> {
-    const response = await apiClient.post<OrderItem>(`/orders/${orderId}/submit`);
+  async submitOrder(orderId: string, options?: { timeout?: number }): Promise<OrderItem> {
+    const response = await apiClient.post<OrderItem>(`/orders/${orderId}/submit`, undefined, options);
     return response.data;
   },
 

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -22,6 +22,13 @@ import { uploadService } from '../services/uploadService';
 import { providerService } from '../services/providerService';
 import { calculateRoadDistanceKm } from '../utils/distance';
 import { customerFeeFor } from '../components/order/orderMoney';
+import { shrinkPhoto } from '../utils/shrinkPhoto';
+import { runLimited, withRetry } from '../utils/requestRetry';
+
+// Up ảnh và gắn ảnh: BE nhận diện cây ngay trong request nên có thể lâu hơn 15 giây mặc định.
+const PHOTO_REQUEST_TIMEOUT_MS = 60000;
+const CREATE_ORDER_TIMEOUT_MS = 30000;
+const SUBMIT_ORDER_TIMEOUT_MS = 30000;
 
 interface CreateOrderScreenProps {
   navigation: any;
@@ -335,6 +342,35 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
     );
   };
 
+  // Ảnh đang up / đã up, theo uri ảnh trong máy → link ảnh trên server.
+  const photoUploadsRef = useRef(new Map<string, Promise<string>>());
+
+  const startPhotoUpload = (uri: string): Promise<string> => {
+    const upload = withRetry(() =>
+      uploadService.uploadDocumentImage(uri, { timeout: PHOTO_REQUEST_TIMEOUT_MS })
+    );
+    photoUploadsRef.current.set(uri, upload);
+    // Up lỗi thì xoá khỏi danh sách để lúc bấm gửi up lại; tránh cảnh báo lỗi không ai bắt.
+    upload.catch(() => {
+      if (photoUploadsRef.current.get(uri) === upload) photoUploadsRef.current.delete(uri);
+    });
+    return upload;
+  };
+
+  const getPhotoUrl = (uri: string): Promise<string> =>
+    photoUploadsRef.current.get(uri) ?? startPhotoUpload(uri);
+
+  // Đơn nháp đã tạo ở lần bấm gửi trước. Bấm lại thì gửi tiếp đơn này, không tạo đơn mới.
+  // `key` là nội dung đơn lúc tạo: khách đổi cây / địa chỉ / giờ hẹn / ghi chú thì phải tạo đơn mới
+  // (BE không có API sửa đơn nháp). `attached`: id cây trên server → link ảnh đã gắn thành công.
+  const draftRef = useRef<{
+    key: string;
+    id: string;
+    orderCode?: string;
+    plantIds: string[];
+    attached: Map<string, string>;
+  } | null>(null);
+
   const handlePickImage = async (id: string) => {
     try {
       const permission = await ImagePicker.requestCameraPermissionsAsync();
@@ -349,8 +385,12 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
         quality: 0.8,
       });
 
-      if (!result.canceled && result.assets[0]?.uri) {
-        handleUpdatePlant(id, 'imageUri', result.assets[0].uri);
+      const asset = result.canceled ? null : result.assets[0];
+      if (asset?.uri) {
+        const uri = await shrinkPhoto(asset.uri, asset.width, asset.height);
+        handleUpdatePlant(id, 'imageUri', uri);
+        // Up ngay khi chụp, chạy nền trong lúc khách điền tiếp — bấm gửi thì ảnh thường đã lên xong.
+        startPhotoUpload(uri);
       }
     } catch (error: any) {
       Alert.alert('Lỗi máy ảnh', error?.message || 'Không thể mở máy ảnh.');
@@ -393,6 +433,16 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
       return;
     }
 
+    // BE chỉ cho gửi đơn khi mọi cây có ảnh hiện trạng (MISSING_INITIAL_PHOTO) → báo ngay, không gọi BE.
+    const plantsWithoutPhoto = plants.filter((p) => !p.imageUri);
+    if (plantsWithoutPhoto.length > 0) {
+      Alert.alert(
+        'Thiếu ảnh hiện trạng',
+        `Vui lòng chụp ảnh cho: ${plantsWithoutPhoto.map((p) => p.name.trim()).join(', ')}.`
+      );
+      return;
+    }
+
     setSubmitting(true);
 
     try {
@@ -419,35 +469,109 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
         plants: plantsPayload,
       };
 
-      // Call API create draft order
-      const createdOrder = await orderService.createOrder(createDto);
+      // Ảnh nào chưa up xong lúc chụp thì up ngay bây giờ, song song với bước tạo đơn.
+      plants.forEach((p) => {
+        if (p.imageUri) getPhotoUrl(p.imageUri).catch(() => {});
+      });
 
-      // 3. Upload initial photos for each plant if picked
-      if (createdOrder.plants && createdOrder.plants.length > 0) {
-        for (let i = 0; i < plants.length; i++) {
-          const localPlant = plants[i];
-          const serverPlant = createdOrder.plants[i];
+      // 3. Tạo đơn nháp — bấm lại sau lỗi thì dùng lại đơn đã tạo nếu khách chưa đổi gì.
+      // KHÔNG tự thử lại POST /orders: BE chưa chống tạo trùng.
+      const draftKey = JSON.stringify(createDto);
+      let draft = draftRef.current;
+      if (!draft || draft.key !== draftKey) {
+        const createdOrder = await orderService.createOrder(createDto, {
+          timeout: CREATE_ORDER_TIMEOUT_MS,
+        });
+        draft = {
+          key: draftKey,
+          id: createdOrder.id,
+          orderCode: createdOrder.orderCode,
+          plantIds: (createdOrder.plants ?? []).map((sp: any) => sp.id),
+          attached: new Map(),
+        };
+        draftRef.current = draft;
+      }
+      const currentDraft = draft;
 
-          if (localPlant.imageUri && serverPlant?.id) {
-            try {
-              const photoUrl = await uploadService.uploadDocumentImage(localPlant.imageUri);
-              await orderService.addInitialPhoto(createdOrder.id, serverPlant.id, {
-                photoUrl,
-                caption: `Ảnh hiện trạng ban đầu của ${localPlant.name}`,
-              });
-            } catch (err) {
-              console.warn(`Could not upload photo for plant ${localPlant.name}:`, err);
-            }
+      // 4. Gắn ảnh vào đơn, tối đa 3 cây cùng lúc. Cây đã gắn đúng ảnh này rồi thì bỏ qua.
+      const attachPhotos = async (onlyPlantIds?: Set<string>) => {
+        const tasks = plants.map((localPlant, i) => async () => {
+          const serverPlantId = currentDraft.plantIds[i];
+          if (!serverPlantId || !localPlant.imageUri) return;
+          if (onlyPlantIds && !onlyPlantIds.has(serverPlantId)) return;
+          let photoUrl: string;
+          try {
+            photoUrl = await getPhotoUrl(localPlant.imageUri);
+          } catch {
+            photoUrl = await startPhotoUpload(localPlant.imageUri);
           }
+          if (currentDraft.attached.get(serverPlantId) === photoUrl) return;
+          await withRetry(() =>
+            orderService.addInitialPhoto(
+              currentDraft.id,
+              serverPlantId,
+              { photoUrl, caption: `Ảnh hiện trạng ban đầu của ${localPlant.name}` },
+              { timeout: PHOTO_REQUEST_TIMEOUT_MS }
+            )
+          );
+          currentDraft.attached.set(serverPlantId, photoUrl);
+        });
+        const results = await runLimited(tasks, 3);
+        results.forEach((r, i) => {
+          if (r.status === 'rejected') {
+            console.warn(`Could not attach photo for plant ${plants[i].name}:`, r.reason);
+          }
+        });
+      };
+
+      // 5. Gửi đơn cho nhà vườn (DRAFT -> PENDING_PROVIDER).
+      // Ảnh gắn lỗi vẫn thử gửi: có thể BE đã lưu ảnh dù app hết thời gian chờ. Thiếu thật thì BE trả
+      // MISSING_INITIAL_PHOTO kèm danh sách cây → gắn lại đúng các cây đó một lần rồi gửi lại.
+      const submitDraft = async () => {
+        try {
+          await withRetry(() =>
+            orderService.submitOrder(currentDraft.id, { timeout: SUBMIT_ORDER_TIMEOUT_MS })
+          );
+        } catch (err: any) {
+          // Lần gửi trước đã thành công phía BE nhưng app không nhận được phản hồi → đơn không còn nháp.
+          if (err?.response?.status === 409) {
+            const latest = await orderService.getOrderDetail(currentDraft.id).catch(() => null);
+            if (latest && latest.status !== 'DRAFT') return;
+          }
+          throw err;
+        }
+      };
+
+      const missingPlantsOf = (err: any): Array<{ id: string; name: string }> | null =>
+        err?.response?.data?.rawCode === 'MISSING_INITIAL_PHOTO' && Array.isArray(err.response.data.plants)
+          ? err.response.data.plants
+          : null;
+
+      await attachPhotos();
+      try {
+        await submitDraft();
+      } catch (err: any) {
+        const missing = missingPlantsOf(err);
+        if (!missing) throw err;
+        missing.forEach((m) => currentDraft.attached.delete(m.id));
+        await attachPhotos(new Set(missing.map((m) => m.id)));
+        try {
+          await submitDraft();
+        } catch (retryErr: any) {
+          const stillMissing = missingPlantsOf(retryErr);
+          if (!stillMissing) throw retryErr;
+          stillMissing.forEach((m) => currentDraft.attached.delete(m.id));
+          throw new Error(
+            `Chưa gửi được ảnh của: ${stillMissing.map((m) => m.name).join(', ')}. Vui lòng kiểm tra kết nối mạng rồi bấm gửi lại.`
+          );
         }
       }
 
-      // 4. Submit order to provider (DRAFT -> PENDING_PROVIDER)
-      await orderService.submitOrder(createdOrder.id);
+      draftRef.current = null;
 
       Alert.alert(
         'Thành công!',
-        `Đã tạo đơn hàng ${createdOrder.orderCode || ''} và gửi tới nhà vườn thành công!`,
+        `Đã tạo đơn hàng ${currentDraft.orderCode || ''} và gửi tới nhà vườn thành công!`,
         [
           {
             text: 'Xem đơn hàng',

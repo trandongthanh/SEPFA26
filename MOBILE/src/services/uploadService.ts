@@ -4,7 +4,7 @@ export const uploadService = {
   /**
    * Upload ảnh CCCD / giấy tờ xác minh lên server / Cloudinary thông qua POST /uploads/provider-document
    */
-  async uploadDocumentImage(fileUri: string): Promise<string> {
+  async uploadDocumentImage(fileUri: string, options?: { timeout?: number }): Promise<string> {
     const formData = new FormData();
     const filename = fileUri.split('/').pop() || 'cccd_image.jpg';
     const match = /\.(\w+)$/.exec(filename);
@@ -21,6 +21,7 @@ export const uploadService = {
       headers: {
         'Content-Type': 'multipart/form-data',
       },
+      ...(options?.timeout ? { timeout: options.timeout } : {}),
     });
 
     return response.data.url;
