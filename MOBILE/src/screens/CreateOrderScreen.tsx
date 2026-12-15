@@ -350,12 +350,27 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
       uploadService.uploadDocumentImage(uri, { timeout: PHOTO_REQUEST_TIMEOUT_MS })
     );
     photoUploadsRef.current.set(uri, upload);
-    // Up lỗi thì xoá khỏi danh sách để lúc bấm gửi up lại; tránh cảnh báo lỗi không ai bắt.
-    upload.catch(() => {
-      if (photoUploadsRef.current.get(uri) === upload) photoUploadsRef.current.delete(uri);
-    });
+    setPhotoStatus((prev) => ({ ...prev, [uri]: 'uploading' }));
+    upload.then(
+      () => {
+        if (photoUploadsRef.current.get(uri) === upload) {
+          setPhotoStatus((prev) => ({ ...prev, [uri]: 'done' }));
+        }
+      },
+      () => {
+        // Up lỗi thì xoá khỏi danh sách để lúc bấm gửi up lại.
+        if (photoUploadsRef.current.get(uri) === upload) {
+          photoUploadsRef.current.delete(uri);
+          setPhotoStatus((prev) => ({ ...prev, [uri]: 'error' }));
+        }
+      }
+    );
     return upload;
   };
+
+  // Trạng thái up ảnh của từng cây (theo uri ảnh) và bước đang chạy khi bấm gửi.
+  const [photoStatus, setPhotoStatus] = useState<Record<string, 'uploading' | 'done' | 'error'>>({});
+  const [progress, setProgress] = useState<{ text: string; pct: number } | null>(null);
 
   const getPhotoUrl = (uri: string): Promise<string> =>
     photoUploadsRef.current.get(uri) ?? startPhotoUpload(uri);
@@ -479,6 +494,7 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
       const draftKey = JSON.stringify(createDto);
       let draft = draftRef.current;
       if (!draft || draft.key !== draftKey) {
+        setProgress({ text: 'Đang tạo đơn…', pct: 10 });
         const createdOrder = await orderService.createOrder(createDto, {
           timeout: CREATE_ORDER_TIMEOUT_MS,
         });
@@ -495,7 +511,16 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
 
       // 4. Gắn ảnh vào đơn, tối đa 3 cây cùng lúc. Cây đã gắn đúng ảnh này rồi thì bỏ qua.
       const attachPhotos = async (onlyPlantIds?: Set<string>) => {
-        const tasks = plants.map((localPlant, i) => async () => {
+        // Thanh tiến độ chia theo bước: tạo đơn 10%, gửi ảnh 20-85%, gửi cho vườn 92%.
+        const total = onlyPlantIds ? onlyPlantIds.size : plants.length;
+        let finished = 0;
+        const showPhotoProgress = () =>
+          setProgress({
+            text: `Đang gửi ảnh ${Math.min(finished + 1, total)}/${total}…`,
+            pct: 20 + Math.round((finished / Math.max(total, 1)) * 65),
+          });
+        showPhotoProgress();
+        const attachOne = async (localPlant: LocalPlantItem, i: number) => {
           const serverPlantId = currentDraft.plantIds[i];
           if (!serverPlantId || !localPlant.imageUri) return;
           if (onlyPlantIds && !onlyPlantIds.has(serverPlantId)) return;
@@ -515,6 +540,16 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
             )
           );
           currentDraft.attached.set(serverPlantId, photoUrl);
+        };
+        const tasks = plants.map((localPlant, i) => async () => {
+          try {
+            await attachOne(localPlant, i);
+          } finally {
+            if (!onlyPlantIds || onlyPlantIds.has(currentDraft.plantIds[i])) {
+              finished += 1;
+              showPhotoProgress();
+            }
+          }
         });
         const results = await runLimited(tasks, 3);
         results.forEach((r, i) => {
@@ -528,6 +563,7 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
       // Ảnh gắn lỗi vẫn thử gửi: có thể BE đã lưu ảnh dù app hết thời gian chờ. Thiếu thật thì BE trả
       // MISSING_INITIAL_PHOTO kèm danh sách cây → gắn lại đúng các cây đó một lần rồi gửi lại.
       const submitDraft = async () => {
+        setProgress({ text: 'Đang gửi cho nhà vườn…', pct: 92 });
         try {
           await withRetry(() =>
             orderService.submitOrder(currentDraft.id, { timeout: SUBMIT_ORDER_TIMEOUT_MS })
@@ -611,6 +647,7 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
       );
     } finally {
       setSubmitting(false);
+      setProgress(null);
     }
   };
 
@@ -779,6 +816,27 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
                 {plant.imageUri ? (
                   <View style={styles.imagePreviewContainer}>
                     <Image source={{ uri: plant.imageUri }} style={styles.imagePreview} />
+                    {photoStatus[plant.imageUri] === 'uploading' && (
+                      <View style={[styles.photoBadge, styles.photoBadgeBusy]}>
+                        <ActivityIndicator size="small" color="#FFFFFF" />
+                        <Text style={styles.photoBadgeText} numberOfLines={1}>Đang tải ảnh</Text>
+                      </View>
+                    )}
+                    {photoStatus[plant.imageUri] === 'done' && (
+                      <View style={[styles.photoBadge, styles.photoBadgeDone]}>
+                        <Ionicons name="checkmark-circle" size={14} color="#FFFFFF" />
+                        <Text style={styles.photoBadgeText} numberOfLines={1}>Đã tải</Text>
+                      </View>
+                    )}
+                    {photoStatus[plant.imageUri] === 'error' && (
+                      <TouchableOpacity
+                        style={[styles.photoBadge, styles.photoBadgeError]}
+                        onPress={() => plant.imageUri && startPhotoUpload(plant.imageUri)}
+                      >
+                        <Ionicons name="refresh" size={14} color="#FFFFFF" />
+                        <Text style={styles.photoBadgeText} numberOfLines={1}>Tải lỗi · Thử lại</Text>
+                      </TouchableOpacity>
+                    )}
                     <TouchableOpacity
                       style={styles.changeImageButton}
                       onPress={() => handlePickImage(plant.id)}
@@ -893,6 +951,14 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
       </ScrollView>
 
       {/* Footer / Submit bar */}
+      {progress ? (
+        <View style={styles.progressBand}>
+          <Text style={styles.progressText} numberOfLines={1}>{progress.text}</Text>
+          <View style={styles.progressTrack}>
+            <View style={[styles.progressFill, { width: `${progress.pct}%` }]} />
+          </View>
+        </View>
+      ) : null}
       <View style={styles.footer}>
         <View style={styles.totalPriceContainer}>
           <Text style={styles.totalLabel}>
@@ -1397,6 +1463,55 @@ const styles = StyleSheet.create({
   },
   submitButtonDisabled: {
     opacity: 0.6,
+  },
+  photoBadge: {
+    position: 'absolute',
+    top: 8,
+    left: 8,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 16,
+  },
+  photoBadgeBusy: {
+    backgroundColor: 'rgba(0, 0, 0, 0.65)',
+  },
+  photoBadgeDone: {
+    backgroundColor: 'rgba(22, 163, 74, 0.9)',
+  },
+  photoBadgeError: {
+    backgroundColor: 'rgba(220, 38, 38, 0.92)',
+  },
+  photoBadgeText: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  progressBand: {
+    backgroundColor: '#FFFFFF',
+    borderTopWidth: 1,
+    borderTopColor: '#E2E8F0',
+    paddingHorizontal: 16,
+    paddingTop: 10,
+    gap: 6,
+  },
+  progressText: {
+    fontSize: 13,
+    color: '#6027D2',
+    fontWeight: '600',
+  },
+  progressTrack: {
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: '#EDE7FB',
+    overflow: 'hidden',
+  },
+  progressFill: {
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: '#6027D2',
   },
   submitButtonText: {
     color: '#FFFFFF',
