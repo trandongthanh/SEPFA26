@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -22,6 +22,21 @@ import { uploadService } from '../services/uploadService';
 import { providerService } from '../services/providerService';
 import { calculateRoadDistanceKm } from '../utils/distance';
 import { customerFeeFor } from '../components/order/orderMoney';
+import * as Network from 'expo-network';
+import { shrinkPhoto } from '../utils/shrinkPhoto';
+import { isTransientError, runLimited, withRetry } from '../utils/requestRetry';
+import { storage } from '../utils/storage';
+import {
+  clearOrderDraft,
+  loadOrderDraft,
+  orderDraftKey,
+  saveOrderDraft,
+} from '../utils/orderDraftStore';
+
+// Up ảnh và gắn ảnh: BE nhận diện cây ngay trong request nên có thể lâu hơn 15 giây mặc định.
+const PHOTO_REQUEST_TIMEOUT_MS = 60000;
+const CREATE_ORDER_TIMEOUT_MS = 30000;
+const SUBMIT_ORDER_TIMEOUT_MS = 30000;
 
 interface CreateOrderScreenProps {
   navigation: any;
@@ -335,6 +350,213 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
     );
   };
 
+  // Ảnh đang up / đã up, theo uri ảnh trong máy → link ảnh trên server.
+  const photoUploadsRef = useRef(new Map<string, Promise<string>>());
+
+  const startPhotoUpload = (uri: string): Promise<string> => {
+    const upload = withRetry(() =>
+      uploadService.uploadDocumentImage(uri, { timeout: PHOTO_REQUEST_TIMEOUT_MS })
+    );
+    photoUploadsRef.current.set(uri, upload);
+    setPhotoStatus((prev) => ({ ...prev, [uri]: 'uploading' }));
+    upload.then(
+      (url) => {
+        if (photoUploadsRef.current.get(uri) === upload) {
+          uploadedUrlsRef.current.set(uri, url);
+          setPhotoStatus((prev) => ({ ...prev, [uri]: 'done' }));
+        }
+      },
+      () => {
+        // Up lỗi thì xoá khỏi danh sách để lúc bấm gửi up lại.
+        if (photoUploadsRef.current.get(uri) === upload) {
+          photoUploadsRef.current.delete(uri);
+          setPhotoStatus((prev) => ({ ...prev, [uri]: 'error' }));
+        }
+      }
+    );
+    return upload;
+  };
+
+  // Trạng thái up ảnh của từng cây (theo uri ảnh) và bước đang chạy khi bấm gửi.
+  const [photoStatus, setPhotoStatus] = useState<Record<string, 'uploading' | 'done' | 'error'>>({});
+  const [progress, setProgress] = useState<{ text: string; pct: number } | null>(null);
+
+  const getPhotoUrl = (uri: string): Promise<string> =>
+    photoUploadsRef.current.get(uri) ?? startPhotoUpload(uri);
+
+  // Đơn nháp đã tạo ở lần bấm gửi trước. Bấm lại thì gửi tiếp đơn này, không tạo đơn mới.
+  // `key` là nội dung đơn lúc tạo: khách đổi cây / địa chỉ / giờ hẹn / ghi chú thì phải tạo đơn mới
+  // (BE không có API sửa đơn nháp). `attached`: id cây trên server → link ảnh đã gắn thành công.
+  const draftRef = useRef<{
+    key: string;
+    id: string;
+    orderCode?: string;
+    plantIds: string[];
+    attached: Map<string, string>;
+  } | null>(null);
+  // Tăng mỗi khi đơn nháp / ảnh đã gắn thay đổi, để lưu lại vào máy.
+  const [draftVersion, setDraftVersion] = useState(0);
+  const bumpDraft = () => setDraftVersion((v) => v + 1);
+
+  // uri ảnh → link ảnh đã up xong (để lưu vào máy).
+  const uploadedUrlsRef = useRef(new Map<string, string>());
+
+  // ---- Lưu / khôi phục phần đặt đơn đang dở trong máy (theo tài khoản + vườn + gói) ----
+  const storeKeyRef = useRef<string | null>(null);
+  const restoredRef = useRef(false);
+
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      try {
+        const user = await storage.getUser();
+        if (!alive || !user?.id) return;
+        const key = orderDraftKey(String(user.id), providerId, pkg.id);
+        storeKeyRef.current = key;
+        const saved = await loadOrderDraft(key);
+        if (!alive || !saved) return;
+        // Ảnh đã up thì hiện bằng link trên server (file tạm trong máy có thể đã bị xoá);
+        // ảnh chưa up xong thì bỏ, khách chụp lại.
+        const restoredPlants = saved.form.plants.map((p) => {
+          const url = p.imageUri ? saved.uploads[p.imageUri] : undefined;
+          return { ...p, imageUri: url ?? null };
+        });
+        const doneStatus: Record<string, 'done'> = {};
+        restoredPlants.forEach((p) => {
+          if (!p.imageUri) return;
+          photoUploadsRef.current.set(p.imageUri, Promise.resolve(p.imageUri));
+          uploadedUrlsRef.current.set(p.imageUri, p.imageUri);
+          doneStatus[p.imageUri] = 'done';
+        });
+        pickedByUserRef.current = true;
+        setPlants(restoredPlants);
+        setPickupAddress(saved.form.pickupAddress);
+        setPickupLat(saved.form.pickupLat);
+        setPickupLng(saved.form.pickupLng);
+        setScheduledPickupAt(new Date(saved.form.scheduledPickupAt));
+        setCustomerNote(saved.form.customerNote);
+        setPhotoStatus(doneStatus);
+        if (saved.draft) {
+          draftRef.current = { ...saved.draft, attached: new Map(saved.draft.attached) };
+        }
+      } finally {
+        if (alive) restoredRef.current = true;
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    const key = storeKeyRef.current;
+    if (!restoredRef.current || !key) return;
+    const timer = setTimeout(() => {
+      const uploads: Record<string, string> = {};
+      plants.forEach((p) => {
+        const url = p.imageUri ? uploadedUrlsRef.current.get(p.imageUri) : undefined;
+        if (p.imageUri && url) uploads[p.imageUri] = url;
+      });
+      const draft = draftRef.current;
+      // Chưa có ảnh nào up xong và chưa tạo đơn nháp thì không có gì đáng giữ.
+      if (!draft && Object.keys(uploads).length === 0) {
+        clearOrderDraft(key);
+        return;
+      }
+      saveOrderDraft(key, {
+        form: {
+          plants,
+          pickupAddress,
+          pickupLat,
+          pickupLng,
+          scheduledPickupAt: scheduledPickupAt.toISOString(),
+          customerNote,
+        },
+        uploads,
+        draft: draft ? { ...draft, attached: Array.from(draft.attached.entries()) } : null,
+      });
+    }, 400);
+    return () => clearTimeout(timer);
+  }, [plants, pickupAddress, pickupLat, pickupLng, scheduledPickupAt, customerNote, photoStatus, draftVersion]);
+
+  // ---- Có mạng lại thì tự tải lại các ảnh đã lỗi ----
+  const latestPlantsRef = useRef(plants);
+  latestPlantsRef.current = plants;
+  const latestPhotoStatusRef = useRef(photoStatus);
+  latestPhotoStatusRef.current = photoStatus;
+
+  useEffect(() => {
+    let wasConnected = true;
+    const subscription = Network.addNetworkStateListener((state) => {
+      const connected = state.isConnected !== false;
+      if (connected && !wasConnected) {
+        latestPlantsRef.current.forEach((p) => {
+          if (p.imageUri && latestPhotoStatusRef.current[p.imageUri] === 'error') {
+            startPhotoUpload(p.imageUri);
+          }
+        });
+      }
+      wasConnected = connected;
+    });
+    return () => subscription.remove();
+  }, []);
+
+  // ---- Bước tạo đơn mất phản hồi: tìm lại đơn nháp BE có thể đã tạo, để không tạo đơn trùng ----
+  const lastCreateFailRef = useRef<{ key: string; at: number } | null>(null);
+
+  const findCreatedDraft = async (
+    dto: {
+      servicePackageId: string;
+      scheduledPickupAt: string;
+      pickupAddress: string;
+      pickupGpsLat: number;
+      pickupGpsLng: number;
+      customerNote?: string;
+      plants: Array<{ name: string; speciesName?: string; isValueDeclared: boolean; declaredValue?: string }>;
+    },
+    since: number
+  ): Promise<{ id: string; orderCode?: string; plantIds: string[] } | null> => {
+    try {
+      const { items } = await orderService.listOrders('DRAFT', 1, 20);
+      const want = new Date(dto.scheduledPickupAt).getTime();
+      const sameNumber = (a: any, b: number) => Math.abs(Number(a) - b) < 1e-6;
+      const found = items
+        .filter((o: any) =>
+          o.status === 'DRAFT' &&
+          o.servicePackageId === dto.servicePackageId &&
+          o.providerId === providerId &&
+          o.plantCount === dto.plants.length &&
+          new Date(o.scheduledPickupAt).getTime() === want &&
+          (o.pickupAddress ?? '') === dto.pickupAddress &&
+          (o.customerNote ?? undefined) === (dto.customerNote ?? undefined) &&
+          sameNumber(o.pickupGpsLat, dto.pickupGpsLat) &&
+          sameNumber(o.pickupGpsLng, dto.pickupGpsLng) &&
+          new Date(o.createdAt).getTime() >= since - 60000
+        )
+        .sort((a: any, b: any) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())[0];
+      if (!found) return null;
+
+      // BE không giữ thứ tự cây → ghép theo tên + loài + giá khai báo. Có 2 cây giống hệt nhau thì không
+      // đoán (tránh gắn nhầm ảnh), để khách bấm gửi lại như cũ.
+      const detail = await orderService.getOrderDetail(found.id);
+      const sig = (p: { name: string; speciesName?: string | null; isValueDeclared?: boolean; declaredValue?: any }) =>
+        JSON.stringify([
+          p.name.trim(),
+          (p.speciesName ?? '').trim(),
+          !!p.isValueDeclared,
+          p.isValueDeclared && p.declaredValue != null ? Number(p.declaredValue) : null,
+        ]);
+      const serverPlants = (detail.plants ?? []) as any[];
+      const localSigs = dto.plants.map(sig);
+      if (new Set(localSigs).size !== localSigs.length || serverPlants.length !== localSigs.length) return null;
+      const plantIds = localSigs.map((s) => serverPlants.find((sp) => sig(sp) === s)?.id);
+      if (plantIds.some((id) => !id)) return null;
+      return { id: found.id, orderCode: found.orderCode, plantIds: plantIds as string[] };
+    } catch {
+      return null;
+    }
+  };
+
   const handlePickImage = async (id: string) => {
     try {
       const permission = await ImagePicker.requestCameraPermissionsAsync();
@@ -349,8 +571,12 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
         quality: 0.8,
       });
 
-      if (!result.canceled && result.assets[0]?.uri) {
-        handleUpdatePlant(id, 'imageUri', result.assets[0].uri);
+      const asset = result.canceled ? null : result.assets[0];
+      if (asset?.uri) {
+        const uri = await shrinkPhoto(asset.uri, asset.width, asset.height);
+        handleUpdatePlant(id, 'imageUri', uri);
+        // Up ngay khi chụp, chạy nền trong lúc khách điền tiếp — bấm gửi thì ảnh thường đã lên xong.
+        startPhotoUpload(uri);
       }
     } catch (error: any) {
       Alert.alert('Lỗi máy ảnh', error?.message || 'Không thể mở máy ảnh.');
@@ -393,6 +619,27 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
       return;
     }
 
+    // BE chỉ cho gửi đơn khi mọi cây có ảnh hiện trạng (MISSING_INITIAL_PHOTO) → báo ngay, không gọi BE.
+    const plantsWithoutPhoto = plants.filter((p) => !p.imageUri);
+    if (plantsWithoutPhoto.length > 0) {
+      Alert.alert(
+        'Thiếu ảnh hiện trạng',
+        `Vui lòng chụp ảnh cho: ${plantsWithoutPhoto.map((p) => p.name.trim()).join(', ')}.`
+      );
+      return;
+    }
+
+    // Máy đang mất mạng hẳn thì báo ngay, không bắt khách chờ hết thời gian chờ mới báo lỗi.
+    // Chỉ chặn khi chắc chắn không có kết nối; mạng yếu vẫn cho gửi như bình thường.
+    const net = await Network.getNetworkStateAsync().catch(() => null);
+    if (net?.isConnected === false) {
+      Alert.alert(
+        'Không có kết nối mạng',
+        'Vui lòng bật Wi-Fi hoặc dữ liệu di động rồi bấm gửi lại. Thông tin và ảnh đã nhập vẫn được giữ.'
+      );
+      return;
+    }
+
     setSubmitting(true);
 
     try {
@@ -419,35 +666,152 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
         plants: plantsPayload,
       };
 
-      // Call API create draft order
-      const createdOrder = await orderService.createOrder(createDto);
+      // Ảnh nào chưa up xong lúc chụp thì up ngay bây giờ, song song với bước tạo đơn.
+      plants.forEach((p) => {
+        if (p.imageUri) getPhotoUrl(p.imageUri).catch(() => {});
+      });
 
-      // 3. Upload initial photos for each plant if picked
-      if (createdOrder.plants && createdOrder.plants.length > 0) {
-        for (let i = 0; i < plants.length; i++) {
-          const localPlant = plants[i];
-          const serverPlant = createdOrder.plants[i];
+      // 3. Tạo đơn nháp — bấm lại sau lỗi thì dùng lại đơn đã tạo nếu khách chưa đổi gì.
+      // KHÔNG tự thử lại POST /orders: BE chưa chống tạo trùng.
+      const draftKey = JSON.stringify(createDto);
+      let draft = draftRef.current;
+      if (!draft || draft.key !== draftKey) {
+        setProgress({ text: 'Đang tạo đơn…', pct: 10 });
+        // Lần trước tạo đơn mất phản hồi với đúng nội dung này → có thể BE đã tạo, tìm lại trước.
+        const lastFail = lastCreateFailRef.current;
+        let created = lastFail && lastFail.key === draftKey ? await findCreatedDraft(createDto, lastFail.at) : null;
+        if (!created) {
+          const startedAt = Date.now();
+          try {
+            const createdOrder = await orderService.createOrder(createDto, {
+              timeout: CREATE_ORDER_TIMEOUT_MS,
+            });
+            created = {
+              id: createdOrder.id,
+              orderCode: createdOrder.orderCode,
+              plantIds: (createdOrder.plants ?? []).map((sp: any) => sp.id),
+            };
+          } catch (err) {
+            if (!isTransientError(err)) throw err;
+            lastCreateFailRef.current = { key: draftKey, at: startedAt };
+            await new Promise((resolve) => setTimeout(resolve, 2500));
+            created = await findCreatedDraft(createDto, startedAt);
+            if (!created) throw err;
+          }
+        }
+        lastCreateFailRef.current = null;
+        draft = { key: draftKey, ...created, attached: new Map() };
+        draftRef.current = draft;
+        bumpDraft();
+      }
+      const currentDraft = draft;
 
-          if (localPlant.imageUri && serverPlant?.id) {
-            try {
-              const photoUrl = await uploadService.uploadDocumentImage(localPlant.imageUri);
-              await orderService.addInitialPhoto(createdOrder.id, serverPlant.id, {
-                photoUrl,
-                caption: `Ảnh hiện trạng ban đầu của ${localPlant.name}`,
-              });
-            } catch (err) {
-              console.warn(`Could not upload photo for plant ${localPlant.name}:`, err);
+      // 4. Gắn ảnh vào đơn, tối đa 3 cây cùng lúc. Cây đã gắn đúng ảnh này rồi thì bỏ qua.
+      const attachPhotos = async (onlyPlantIds?: Set<string>) => {
+        // Thanh tiến độ chia theo bước: tạo đơn 10%, gửi ảnh 20-85%, gửi cho vườn 92%.
+        const total = onlyPlantIds ? onlyPlantIds.size : plants.length;
+        let finished = 0;
+        const showPhotoProgress = () =>
+          setProgress({
+            text: `Đang gửi ảnh ${Math.min(finished + 1, total)}/${total}…`,
+            pct: 20 + Math.round((finished / Math.max(total, 1)) * 65),
+          });
+        showPhotoProgress();
+        const attachOne = async (localPlant: LocalPlantItem, i: number) => {
+          const serverPlantId = currentDraft.plantIds[i];
+          if (!serverPlantId || !localPlant.imageUri) return;
+          if (onlyPlantIds && !onlyPlantIds.has(serverPlantId)) return;
+          let photoUrl: string;
+          try {
+            photoUrl = await getPhotoUrl(localPlant.imageUri);
+          } catch {
+            photoUrl = await startPhotoUpload(localPlant.imageUri);
+          }
+          if (currentDraft.attached.get(serverPlantId) === photoUrl) return;
+          await withRetry(() =>
+            orderService.addInitialPhoto(
+              currentDraft.id,
+              serverPlantId,
+              { photoUrl, caption: `Ảnh hiện trạng ban đầu của ${localPlant.name}` },
+              { timeout: PHOTO_REQUEST_TIMEOUT_MS }
+            )
+          );
+          currentDraft.attached.set(serverPlantId, photoUrl);
+          bumpDraft();
+        };
+        const tasks = plants.map((localPlant, i) => async () => {
+          try {
+            await attachOne(localPlant, i);
+          } finally {
+            if (!onlyPlantIds || onlyPlantIds.has(currentDraft.plantIds[i])) {
+              finished += 1;
+              showPhotoProgress();
             }
           }
+        });
+        const results = await runLimited(tasks, 3);
+        results.forEach((r, i) => {
+          if (r.status === 'rejected') {
+            console.warn(`Could not attach photo for plant ${plants[i].name}:`, r.reason);
+          }
+        });
+      };
+
+      // 5. Gửi đơn cho nhà vườn (DRAFT -> PENDING_PROVIDER).
+      // Ảnh gắn lỗi vẫn thử gửi: có thể BE đã lưu ảnh dù app hết thời gian chờ. Thiếu thật thì BE trả
+      // MISSING_INITIAL_PHOTO kèm danh sách cây → gắn lại đúng các cây đó một lần rồi gửi lại.
+      const submitDraft = async () => {
+        setProgress({ text: 'Đang gửi cho nhà vườn…', pct: 92 });
+        try {
+          await withRetry(() =>
+            orderService.submitOrder(currentDraft.id, { timeout: SUBMIT_ORDER_TIMEOUT_MS })
+          );
+        } catch (err: any) {
+          // Lần gửi trước đã thành công phía BE nhưng app không nhận được phản hồi → đơn không còn nháp.
+          if (err?.response?.status === 409) {
+            const latest = await orderService.getOrderDetail(currentDraft.id).catch(() => null);
+            if (latest && latest.status !== 'DRAFT') return;
+          }
+          throw err;
+        }
+      };
+
+      const missingPlantsOf = (err: any): Array<{ id: string; name: string }> | null =>
+        err?.response?.data?.rawCode === 'MISSING_INITIAL_PHOTO' && Array.isArray(err.response.data.plants)
+          ? err.response.data.plants
+          : null;
+
+      await attachPhotos();
+      try {
+        await submitDraft();
+      } catch (err: any) {
+        const missing = missingPlantsOf(err);
+        if (!missing) throw err;
+        missing.forEach((m) => currentDraft.attached.delete(m.id));
+        await attachPhotos(new Set(missing.map((m) => m.id)));
+        try {
+          await submitDraft();
+        } catch (retryErr: any) {
+          const stillMissing = missingPlantsOf(retryErr);
+          if (!stillMissing) throw retryErr;
+          stillMissing.forEach((m) => currentDraft.attached.delete(m.id));
+          throw new Error(
+            `Chưa gửi được ảnh của: ${stillMissing.map((m) => m.name).join(', ')}. Vui lòng kiểm tra kết nối mạng rồi bấm gửi lại.`
+          );
         }
       }
 
-      // 4. Submit order to provider (DRAFT -> PENDING_PROVIDER)
-      await orderService.submitOrder(createdOrder.id);
+      draftRef.current = null;
+      // Gửi xong: bỏ bản lưu trong máy và ngừng lưu tiếp (khách có thể còn ở màn này vài giây).
+      if (storeKeyRef.current) {
+        const key = storeKeyRef.current;
+        storeKeyRef.current = null;
+        clearOrderDraft(key);
+      }
 
       Alert.alert(
         'Thành công!',
-        `Đã tạo đơn hàng ${createdOrder.orderCode || ''} và gửi tới nhà vườn thành công!`,
+        `Đã tạo đơn hàng ${currentDraft.orderCode || ''} và gửi tới nhà vườn thành công!`,
         [
           {
             text: 'Xem đơn hàng',
@@ -487,6 +851,7 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
       );
     } finally {
       setSubmitting(false);
+      setProgress(null);
     }
   };
 
@@ -655,6 +1020,27 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
                 {plant.imageUri ? (
                   <View style={styles.imagePreviewContainer}>
                     <Image source={{ uri: plant.imageUri }} style={styles.imagePreview} />
+                    {photoStatus[plant.imageUri] === 'uploading' && (
+                      <View style={[styles.photoBadge, styles.photoBadgeBusy]}>
+                        <ActivityIndicator size="small" color="#FFFFFF" />
+                        <Text style={styles.photoBadgeText} numberOfLines={1}>Đang tải ảnh</Text>
+                      </View>
+                    )}
+                    {photoStatus[plant.imageUri] === 'done' && (
+                      <View style={[styles.photoBadge, styles.photoBadgeDone]}>
+                        <Ionicons name="checkmark-circle" size={14} color="#FFFFFF" />
+                        <Text style={styles.photoBadgeText} numberOfLines={1}>Đã tải</Text>
+                      </View>
+                    )}
+                    {photoStatus[plant.imageUri] === 'error' && (
+                      <TouchableOpacity
+                        style={[styles.photoBadge, styles.photoBadgeError]}
+                        onPress={() => plant.imageUri && startPhotoUpload(plant.imageUri)}
+                      >
+                        <Ionicons name="refresh" size={14} color="#FFFFFF" />
+                        <Text style={styles.photoBadgeText} numberOfLines={1}>Tải lỗi · Thử lại</Text>
+                      </TouchableOpacity>
+                    )}
                     <TouchableOpacity
                       style={styles.changeImageButton}
                       onPress={() => handlePickImage(plant.id)}
@@ -769,6 +1155,14 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
       </ScrollView>
 
       {/* Footer / Submit bar */}
+      {progress ? (
+        <View style={styles.progressBand}>
+          <Text style={styles.progressText} numberOfLines={1}>{progress.text}</Text>
+          <View style={styles.progressTrack}>
+            <View style={[styles.progressFill, { width: `${progress.pct}%` }]} />
+          </View>
+        </View>
+      ) : null}
       <View style={styles.footer}>
         <View style={styles.totalPriceContainer}>
           <Text style={styles.totalLabel}>
@@ -1273,6 +1667,55 @@ const styles = StyleSheet.create({
   },
   submitButtonDisabled: {
     opacity: 0.6,
+  },
+  photoBadge: {
+    position: 'absolute',
+    top: 8,
+    left: 8,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 16,
+  },
+  photoBadgeBusy: {
+    backgroundColor: 'rgba(0, 0, 0, 0.65)',
+  },
+  photoBadgeDone: {
+    backgroundColor: 'rgba(22, 163, 74, 0.9)',
+  },
+  photoBadgeError: {
+    backgroundColor: 'rgba(220, 38, 38, 0.92)',
+  },
+  photoBadgeText: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  progressBand: {
+    backgroundColor: '#FFFFFF',
+    borderTopWidth: 1,
+    borderTopColor: '#E2E8F0',
+    paddingHorizontal: 16,
+    paddingTop: 10,
+    gap: 6,
+  },
+  progressText: {
+    fontSize: 13,
+    color: '#6027D2',
+    fontWeight: '600',
+  },
+  progressTrack: {
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: '#EDE7FB',
+    overflow: 'hidden',
+  },
+  progressFill: {
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: '#6027D2',
   },
   submitButtonText: {
     color: '#FFFFFF',
