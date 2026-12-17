@@ -146,6 +146,8 @@ export interface OrderSettlementInput {
   compensation?: bigint;
   // Số dư sổ bảo đảm của đơn (tiền vườn nộp lúc nhận cây). Chưa có tiền bảo đảm = 0.
   securityBalance?: bigint;
+  // Khách chấm dứt do vườn vi phạm (bỏ báo cáo kỳ): phí lấy cây chuyển cho KHÁCH thay vì vườn. Mặc định false.
+  pickupFeeToCustomer?: boolean;
 }
 
 export interface OrderSettlement {
@@ -157,6 +159,8 @@ export interface OrderSettlement {
   serviceAmount: bigint;
   // Sổ đơn → khách: (D + R) + phần 6% tương ứng.
   customerFeeRefund: bigint;
+  // Phí lấy cây trả khách (chỉ khi `pickupFeeToCustomer`), đã gồm trong `customerRefund`.
+  pickupFeeRefunded: bigint;
   customerRefund: bigint;
   // Phí 12% vườn bị trừ; tách theo dòng hoá đơn để ghi lại vào payment_components.
   providerFee: bigint;
@@ -186,6 +190,8 @@ export interface OrderSettlement {
  *   1 cây bị từ chối       → khách 212.000 · vườn 236.000 · nền tảng 36.000
  *   R = 200.000, C = 3tr   → khách 212.000 · vườn 236.000 · nền tảng 36.000 · đền 3.000.000, về vườn 400.000
  *   R = 400.000 (hoàn hết) → khách 424.000 · vườn 60.000  · nền tảng 0
+ *   R = 373.334 + phí lấy cây về khách (vườn vi phạm, trả công 2/30 ngày)
+ *                          → khách 455.734 · vườn 23.466  · nền tảng 4.800
  * Ném RangeError khi số âm, finalTotal > packagePaid, R > S hoặc C > số dư sổ bảo đảm — nhờ vậy
  * không sổ nào âm.
  */
@@ -241,7 +247,9 @@ export function computeDisputeSettlement(
   const feeOnRefund = halfUpPercent(refundBase, CUSTOMER_FEE_PERCENT);
   const customerFeeRefund =
     feeOnRefund > feeCollected ? feeCollected : feeOnRefund;
-  const customerRefund = refundBase + customerFeeRefund;
+  // Chấm dứt do vườn vi phạm: vườn mất phí lấy cây cho khách (không dính phí 6% / 12%).
+  const pickupFeeRefunded = input.pickupFeeToCustomer ? pickupFee : 0n;
+  const customerRefund = refundBase + customerFeeRefund + pickupFeeRefunded;
 
   // Vườn: 12% trên tiền công còn giữ.
   const keptAmount = serviceAmount - refund;
@@ -258,13 +266,15 @@ export function computeDisputeSettlement(
     (sum, fee) => sum + fee,
     packageProviderFee,
   );
-  const providerReceives = keptAmount - providerFee + pickupFee;
+  const providerReceives =
+    keptAmount - providerFee + pickupFee - pickupFeeRefunded;
 
   return {
     totalPaid,
     rejectedAmount,
     serviceAmount,
     customerFeeRefund,
+    pickupFeeRefunded,
     customerRefund,
     providerFee,
     packageProviderFee,

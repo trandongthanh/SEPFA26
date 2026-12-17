@@ -106,11 +106,15 @@ describe('buildEarlyReturnPreview', () => {
   it('đơn mẫu mở màn 14:00 10/12 → đúng khối contract: 10/30 · 133.333 · 266.667 · 16.000 · 282.667', async () => {
     const { manager } = setup({});
     expect(await buildEarlyReturnPreview(manager, order(), DAY_10)).toEqual({
+      reason: 'CUSTOMER_EARLY',
       usedDays: 10,
+      missedDaysDeducted: 0,
+      paidDays: 10,
       durationDays: 30,
       usedAmount: '133333',
       refundAmount: '266667',
       feeRefund: '16000',
+      pickupFeeRefunded: '0',
       customerReceives: '282667',
       declaredDepositReturned: '300000',
       // Bấm bây giờ → hạn vườn trả 14:00 11/12.
@@ -239,11 +243,15 @@ describe('buildEarlyReturnView', () => {
       await buildEarlyReturnView(manager, order({ serviceEndAt: DAY_10 })),
     ).toEqual({
       requestedAt: DAY_10,
+      reason: 'CUSTOMER_EARLY',
       usedDays: 10,
+      missedDaysDeducted: 0,
+      paidDays: 10,
       durationDays: 30,
       usedAmount: '133333',
       refundAmount: '266667',
       feeRefund: '16000',
+      pickupFeeRefunded: '0',
       customerReceives: '282667',
     });
   });

@@ -30,6 +30,11 @@ import { Plant } from './plant.entity';
   'CHK_service_orders_cancelled_by',
   `"cancelled_by" IS NULL OR "cancelled_by" IN ('CUSTOMER','PROVIDER','SYSTEM')`,
 )
+// Tên cố định khớp sql/2026-12-17-provider-fault-termination.sql (synchronize không tạo lại).
+@Check(
+  'CHK_service_orders_fault_missed_days',
+  `"fault_missed_days" IS NULL OR ("fault_missed_days" >= 0 AND "service_end_at" IS NOT NULL)`,
+)
 // Bộ quét hạn chạy mỗi phút lọc theo trạng thái (+ giờ hẹn với hạn "vườn không tới") — không quét cả bảng.
 @Index('IDX_service_orders_status_pickup', ['status', 'scheduledPickupAt'])
 // Bộ quét hạn trả cây (nhắc 6 giờ, ghi trễ) lọc đơn IN_CARE / RETURN_IN_PROGRESS theo return_due_at.
@@ -194,6 +199,12 @@ export class ServiceOrder extends BaseEntity {
   // Lúc khách bấm "lấy cây về sớm" = mốc tính số ngày đã dùng. Null = đơn thường (chăm đủ hạn).
   @Column({ type: 'timestamptz', name: 'service_end_at', nullable: true })
   serviceEndAt!: Date | null;
+
+  // Khách chấm dứt do vườn vi phạm (bỏ báo cáo kỳ liên tiếp ≥ 6 ngày, sql/2026-12-17-provider-fault-termination.sql):
+  // tổng số ngày các kỳ bỏ lỡ, chụp lúc khách bấm — lúc chia tiền trừ khỏi số ngày trả công vườn + phí lấy cây về
+  // khách (early-return.ts `earlyReturnTerms`). Null = lấy sớm thường / đơn thường.
+  @Column({ type: 'int', name: 'fault_missed_days', nullable: true })
+  faultMissedDays!: number | null;
 
   // Hạn vườn chốt biên bản trả: lúc bấm + 24 giờ, hoặc giờ giao lại khách chọn + 30 phút.
   // Null khi đồng hồ dừng (vườn vừa báo khách vắng, khách chưa chọn giờ) hoặc đơn thường.

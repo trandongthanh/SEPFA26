@@ -704,6 +704,9 @@ export class DisputesService {
           ? {
               serviceEndAt: earlyReturn.serviceEndAt,
               usedDays: earlyReturn.usedDays,
+              // Chấm dứt do vườn vi phạm: ngày các kỳ bỏ lỡ bị trừ, ngày được trả công (lấy sớm thường: 0, = usedDays).
+              missedDays: earlyReturn.missedDays,
+              paidDays: earlyReturn.paidDays,
               durationDays: earlyReturn.durationDays,
               usedAmount: earlyReturn.used.toString(),
               refundPerPlant: earlyReturn.refundPerPlant.toString(),
