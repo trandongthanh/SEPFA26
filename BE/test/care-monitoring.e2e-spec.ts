@@ -106,7 +106,11 @@ describe('Giám sát cây đợt 1 (e2e)', () => {
         `${id}/handover/plants/${plantId}/assess`,
         c.provider.auth,
         {
+          // Đơn theo luật giám sát → phiếu chấm 3 mức bắt buộc (17/12/2026); đơn cũ vẫn nhận checklist.
           checklist: { leaf: 'xanh' },
+          leafCondition: 'GOOD',
+          stemCondition: 'GOOD',
+          rootCondition: 'GOOD',
           decision: 'ACCEPT',
           isHighRisk: false,
           photos: [{ photoUrl: 'https://example.com/in.jpg' }],
@@ -661,20 +665,40 @@ describe('Giám sát cây đợt 1 (e2e)', () => {
     );
     expect(noEc.body.message).toBe('REPORT_COMMITMENT_MISSING');
     expect(noEc.body.details).toEqual([
-      { item: 'WATER_QUALITY', plantId: null, plantName: null },
+      {
+        item: 'WATER_QUALITY',
+        plantId: null,
+        plantName: null,
+        source: 'PACKAGE',
+      },
     ]);
 
     const noPh = await submit(c, reportBody(c, full, { waterEc: 1.1 })).expect(
       400,
     );
     expect(noPh.body.details).toEqual([
-      { item: 'WATER_QUALITY', plantId: null, plantName: null },
+      {
+        item: 'WATER_QUALITY',
+        plantId: null,
+        plantName: null,
+        source: 'PACKAGE',
+      },
     ]);
 
     const both = await submit(c, reportBody(c, bNoRoot)).expect(400);
     expect(both.body.details).toEqual([
-      { item: 'ROOT_PHOTO', plantId: plantB, plantName: 'Lan 2' },
-      { item: 'WATER_QUALITY', plantId: null, plantName: null },
+      {
+        item: 'ROOT_PHOTO',
+        plantId: plantB,
+        plantName: 'Lan 2',
+        source: 'PACKAGE',
+      },
+      {
+        item: 'WATER_QUALITY',
+        plantId: null,
+        plantName: null,
+        source: 'PACKAGE',
+      },
     ]);
     expect(await reportCount(id)).toBe(0);
 
@@ -687,6 +711,53 @@ describe('Giám sát cây đợt 1 (e2e)', () => {
       [ok.body.id as string],
     );
     expect(saved).toEqual({ period_code: code, period_index: 1 });
+  });
+
+  it('E3b: cây gắn cờ rủi ro [ROOT] (gói không cam kết ảnh rễ) → kỳ nào cũng phải có ảnh cận rễ của cây đó: thiếu → 400 nguồn RISK_FLAG; đủ → 201, bảng đối chiếu có dòng RISK_FLAG', async () => {
+    const c = await toInCare([]);
+    const id = c.order.orderId;
+    const [plantA] = c.order.plantIds;
+    // Giả như lúc nhận vườn gắn cờ cây A, ghi bộ phận Rễ.
+    await sql(
+      `UPDATE plants SET handover_decision = 'ACCEPT_HIGH_RISK', is_high_risk = true, risk_parts = '{ROOT}'
+        WHERE id = $1`,
+      [plantA],
+    );
+    await setCareDay(id, 7);
+
+    const overviewOnly = (i: number) => [shot('OVERVIEW', `e3b-o${i}`)];
+    const missing = await submit(c, reportBody(c, overviewOnly)).expect(400);
+    expect(missing.body).toMatchObject({
+      message: 'REPORT_COMMITMENT_MISSING',
+    });
+    expect(missing.body.details).toEqual([
+      {
+        item: 'ROOT_PHOTO',
+        plantId: plantA,
+        plantName: 'Lan 1',
+        source: 'RISK_FLAG',
+      },
+    ]);
+
+    const withRoot = (i: number) =>
+      i === 0
+        ? [shot('OVERVIEW', 'e3b-o0'), shot('ROOT', 'e3b-r0')]
+        : overviewOnly(i);
+    const ok = await submit(c, reportBody(c, withRoot)).expect(201);
+    const report = await getReport(
+      ok.body.id as string,
+      c.customer.auth,
+    ).expect(200);
+    expect(report.body.commitmentCheck).toEqual([
+      {
+        code: 'ROOT_PHOTO',
+        label: expect.stringContaining('cây gắn cờ rủi ro'),
+        plantId: plantA,
+        plantName: 'Lan 1',
+        met: true,
+        source: 'RISK_FLAG',
+      },
+    ]);
   });
 
   it('E4: 2 link trùng trong 1 báo cáo → REPORT_PHOTO_DUPLICATE (kể cả 2 cây, kể cả khác version / đuôi); dùng lại ảnh kỳ 1 ở kỳ 2 → REPORT_PHOTO_REUSED (đổi version / đuôi không lách được); ảnh mới → 201', async () => {
@@ -968,6 +1039,7 @@ describe('Giám sát cây đợt 1 (e2e)', () => {
           plantId: plantA,
           plantName: 'Lan 1',
           met: true,
+          source: 'PACKAGE',
         },
         {
           code: 'LEAF_PHOTO',
@@ -975,6 +1047,7 @@ describe('Giám sát cây đợt 1 (e2e)', () => {
           plantId: plantB,
           plantName: 'Lan 2',
           met: true,
+          source: 'PACKAGE',
         },
         {
           code: 'WATER_QUALITY',
@@ -982,6 +1055,7 @@ describe('Giám sát cây đợt 1 (e2e)', () => {
           plantId: null,
           plantName: null,
           met: true,
+          source: 'PACKAGE',
         },
       ]);
       expect(
@@ -1142,6 +1216,7 @@ describe('Giám sát cây đợt 1 (e2e)', () => {
         item: 'SUBSTRATE_PHOTO',
         plantId: c.order.plantIds[0],
         plantName: 'Lan 1',
+        source: 'PACKAGE',
       },
     ]);
 
@@ -1225,7 +1300,12 @@ describe('Giám sát cây đợt 1 (e2e)', () => {
     ).expect(400);
     expect(gap.body).toMatchObject({ message: 'REPORT_COMMITMENT_MISSING' });
     expect(gap.body.details).toEqual([
-      { item: 'ROOT_PHOTO', plantId: plantB, plantName: 'Lan 2' },
+      {
+        item: 'ROOT_PHOTO',
+        plantId: plantB,
+        plantName: 'Lan 2',
+        source: 'PACKAGE',
+      },
     ]);
 
     // Gửi kèm cả cây bị từ chối → sai danh sách cây (luật cũ).
