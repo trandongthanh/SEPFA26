@@ -496,8 +496,18 @@ describe('CareReportsService.createCareReport', () => {
       expect(error.getResponse()).toEqual({
         message: 'REPORT_COMMITMENT_MISSING',
         details: [
-          { item: 'ROOT_PHOTO', plantId: 'plant-2', plantName: 'Lan B' },
-          { item: 'WATER_QUALITY', plantId: null, plantName: null },
+          {
+            item: 'ROOT_PHOTO',
+            plantId: 'plant-2',
+            plantName: 'Lan B',
+            source: 'PACKAGE',
+          },
+          {
+            item: 'WATER_QUALITY',
+            plantId: null,
+            plantName: null,
+            source: 'PACKAGE',
+          },
         ],
       });
       expect(verifier.uploadedAt).not.toHaveBeenCalled();

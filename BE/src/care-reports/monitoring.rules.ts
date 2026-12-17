@@ -13,7 +13,16 @@ export interface CommitmentGap {
   // null = mục cả báo cáo (WATER_QUALITY).
   plantId: string | null;
   plantName: string | null;
+  // PACKAGE = gói cam kết; RISK_FLAG = cây gắn cờ rủi ro lúc nhận → ảnh cận bộ phận đã ghi (17/12/2026).
+  source: 'PACKAGE' | 'RISK_FLAG';
 }
+
+// Bộ phận ghi trên cờ rủi ro → mục ảnh cận tương ứng (cùng loại ảnh với cam kết của gói).
+export const RISK_PART_COMMITMENT: Record<string, MonitoringCommitment> = {
+  LEAF: 'LEAF_PHOTO',
+  STEM: 'STEM_PHOTO',
+  ROOT: 'ROOT_PHOTO',
+};
 
 export interface CommitmentReportInput {
   waterPh?: number | null;
@@ -25,11 +34,17 @@ export interface CommitmentReportInput {
  * Mục cam kết còn thiếu trong báo cáo. Thứ tự cố định: mục theo hằng MONITORING_COMMITMENTS,
  * trong mỗi mục ảnh thì theo thứ tự cây đang chăm. Chỉ đòi cây đang chăm (cây bị từ chối lúc nhận không đòi);
  * cây đang chăm mà vắng trong báo cáo = không có ảnh. pH / EC = 0 hợp lệ (nước RO), chỉ thiếu khi null/undefined.
- * Vd cam kết [ROOT_PHOTO], cây A có ảnh rễ, cây B chỉ có toàn cảnh → [{ ROOT_PHOTO, B }].
+ * Vd cam kết [ROOT_PHOTO], cây A có ảnh rễ, cây B chỉ có toàn cảnh → [{ ROOT_PHOTO, B, PACKAGE }].
+ * Cây gắn cờ [LEAF] mà gói không cam kết ảnh lá, báo cáo thiếu ảnh lá → thêm { LEAF_PHOTO, cây, RISK_FLAG }.
  */
 export function findCommitmentGaps(
   commitments: readonly MonitoringCommitment[],
-  inCarePlants: { id: string; name: string }[],
+  inCarePlants: {
+    id: string;
+    name: string;
+    // Bộ phận ghi trên cờ rủi ro lúc nhận (LEAF / STEM / ROOT); không gắn cờ = [] / không có.
+    riskParts?: readonly string[] | null;
+  }[],
   report: CommitmentReportInput,
 ): CommitmentGap[] {
   const picked = new Set<string>(commitments);
@@ -51,7 +66,12 @@ export function findCommitmentGaps(
     if (evidenceType) {
       for (const plant of inCarePlants) {
         if (!typesByPlant.get(plant.id)?.has(evidenceType)) {
-          gaps.push({ item, plantId: plant.id, plantName: plant.name });
+          gaps.push({
+            item,
+            plantId: plant.id,
+            plantName: plant.name,
+            source: 'PACKAGE',
+          });
         }
       }
       continue;
@@ -63,7 +83,26 @@ export function findCommitmentGaps(
       report.waterEc === null ||
       report.waterEc === undefined
     ) {
-      gaps.push({ item, plantId: null, plantName: null });
+      gaps.push({ item, plantId: null, plantName: null, source: 'PACKAGE' });
+    }
+  }
+  // Cây gắn cờ: ảnh cận bộ phận đã ghi bắt buộc mỗi kỳ dù gói không cam kết. Gói đã cam kết cùng mục thì
+  // dòng PACKAGE ở trên đã đủ → không báo trùng. Thứ tự: theo cây, trong cây theo LEAF → STEM → ROOT.
+  for (const plant of inCarePlants) {
+    const parts = new Set(plant.riskParts ?? []);
+    for (const part of Object.keys(RISK_PART_COMMITMENT)) {
+      const item = RISK_PART_COMMITMENT[part];
+      if (!parts.has(part) || picked.has(item)) {
+        continue;
+      }
+      if (!typesByPlant.get(plant.id)?.has(part)) {
+        gaps.push({
+          item,
+          plantId: plant.id,
+          plantName: plant.name,
+          source: 'RISK_FLAG',
+        });
+      }
     }
   }
   return gaps;

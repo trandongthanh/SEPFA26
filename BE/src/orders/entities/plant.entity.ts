@@ -1,3 +1,4 @@
+import type { RiskPart } from '../handover-assessment.rules';
 import {
   Check,
   Column,
@@ -21,6 +22,11 @@ import { ServiceOrder } from './service-order.entity';
 })
 @Check(
   `"handover_decision" IS NULL OR "handover_decision" IN ('ACCEPT','ACCEPT_HIGH_RISK','REJECT')`,
+)
+// Chỉ khách mới "loại" cây sau khi vườn khám (giữ lại cây gắn cờ); vườn từ chối thì để null.
+@Check(
+  'CHK_plants_excluded_by',
+  `"excluded_by" IS NULL OR ("excluded_by" = 'CUSTOMER' AND "handover_decision" = 'REJECT')`,
 )
 export class Plant extends BaseEntity {
   @PrimaryGeneratedColumn('uuid')
@@ -80,4 +86,15 @@ export class Plant extends BaseEntity {
 
   @Column({ type: 'boolean', name: 'is_high_risk', default: false })
   isHighRisk!: boolean;
+
+  // Bộ phận ghi trên cờ rủi ro (bản thẩm định nhận cây mới nhất): 1–2 trong LEAF / STEM / ROOT.
+  // Cây gắn cờ phải có ảnh cận bộ phận này ở mỗi kỳ báo cáo. Không gắn cờ = [].
+  // Cây khách giữ lại (excluded_by CUSTOMER) vẫn giữ nguyên cờ làm lịch sử — FE đọc handoverDecision + excludedBy.
+  @Column({ type: 'text', array: true, name: 'risk_parts', default: '{}' })
+  riskParts!: RiskPart[];
+
+  // Ai loại cây khỏi đơn khi handover_decision = REJECT: null = vườn từ chối lúc khám;
+  // CUSTOMER = khách giữ lại cây gắn cờ lúc đồng ý biên bản (17/12/2026). Tiền hai trường hợp như nhau (BR-119).
+  @Column({ type: 'varchar', length: 20, name: 'excluded_by', nullable: true })
+  excludedBy!: 'CUSTOMER' | null;
 }

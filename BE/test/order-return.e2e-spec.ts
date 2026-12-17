@@ -248,7 +248,10 @@ describe('Order return IN_CARE → COMPLETED (e2e)', () => {
     expect(body.returnHandover.assessments).toHaveLength(
       c.order.plantIds.length,
     );
-    expect(body.returnHandover.assessments[0].photos).toEqual(photos);
+    // Ảnh không gửi loại (evidenceType) → null.
+    expect(body.returnHandover.assessments[0].photos).toEqual(
+      photos.map((photo) => ({ ...photo, evidenceType: null })),
+    );
     expect(body.isReturnOverdue).toBe(false);
     expect(body.careReportSchedule).toMatchObject({
       submittedCount: 0,

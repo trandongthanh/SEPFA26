@@ -21,6 +21,8 @@ import { loadCustomerSettlement } from '../payments/customer-settlement';
 import { SecurityDeposit } from '../payments/entities/security-deposit.entity';
 import { disburseHoldMs, settleOrder } from '../payments/settle-order';
 import { agreedServiceTotal } from '../payments/settlement';
+import type { PartCondition } from '../care-reports/care-report.constants';
+import { hasMonitoringRules } from '../providers/care-plan';
 import { ProviderProfile } from '../providers/entities/provider-profile.entity';
 import {
   closeAddonsForCancel,
@@ -38,6 +40,7 @@ import {
   noShowFrom,
 } from './cancel-rules';
 import { compensationCapFor } from './compensation-cap';
+import { checkAssessment, type RiskPart } from './handover-assessment.rules';
 import { AssessPlantDto } from './dto/assess-plant.dto';
 import { AssessReturnPlantDto } from './dto/assess-return-plant.dto';
 import { CancelHandoverDto } from './dto/cancel-handover.dto';
@@ -60,7 +63,10 @@ import {
   recordClosedMisses,
 } from './report-misses';
 import { generateSecurityDepositCode } from './order-code';
-import { OrderCancelService } from './order-cancel.service';
+import {
+  OrderCancelService,
+  declineIsProviderFault,
+} from './order-cancel.service';
 import { OrderStateService } from './order-state.service';
 import { assertTransition } from './order-status';
 import {
@@ -183,6 +189,7 @@ export class HandoverService {
     if ((dto.decision === 'ACCEPT_HIGH_RISK') !== dto.isHighRisk) {
       throw new BadRequestException('HIGH_RISK_FLAG_MISMATCH');
     }
+    const sheet = assessmentSheetOf(order, dto);
     const handover = await this.getActiveHandover(order.id);
 
     const result = await this.dataSource.transaction(async (manager) => {
@@ -197,8 +204,12 @@ export class HandoverService {
           plantId: plant.id,
           handoverId: handover.id,
           assessorId: accountId,
-          checklist: dto.checklist,
+          checklist: sheet.checklist,
           note: dto.note ?? null,
+          leafCondition: sheet.leafCondition,
+          stemCondition: sheet.stemCondition,
+          rootCondition: sheet.rootCondition,
+          riskParts: sheet.riskParts.length > 0 ? sheet.riskParts : null,
         }),
       );
       await manager.save(
@@ -207,6 +218,7 @@ export class HandoverService {
             assessmentId: assessment.id,
             photoUrl: photo.photoUrl,
             caption: photo.caption ?? null,
+            evidenceType: photo.evidenceType ?? null,
             gpsLat: photo.gpsLat !== undefined ? String(photo.gpsLat) : null,
             gpsLng: photo.gpsLng !== undefined ? String(photo.gpsLng) : null,
           }),
@@ -214,6 +226,7 @@ export class HandoverService {
       );
       plant.handoverDecision = dto.decision;
       plant.isHighRisk = dto.isHighRisk;
+      plant.riskParts = sheet.riskParts;
       await manager.save(plant);
       return { assessmentId: assessment.id, decision: dto.decision };
     });
@@ -373,6 +386,18 @@ export class HandoverService {
         throw new ConflictException('ORDER_DEADLINE_PASSED');
       }
 
+      // Khách giữ lại cây gắn cờ rủi ro (17/12/2026) — làm TRƯỚC khi tính tiền bảo đảm để số bảo đảm tự giảm.
+      const plants = await manager.find(Plant, {
+        where: { serviceOrderId: order.id },
+      });
+      const withdrawnPlantIds = await withdrawFlaggedPlants(
+        manager,
+        locked,
+        plants,
+        dto.keepPlantIds ?? [],
+        now,
+      );
+
       // Chữ ký giai đoạn HANDOVER — cùng bảng chữ ký online, phase khác.
       const agreement = await manager.findOne(ServiceAgreement, {
         where: { serviceOrderId: order.id },
@@ -410,10 +435,8 @@ export class HandoverService {
         );
       }
 
-      // Tiền bảo đảm = Σ mức đền (protection_cap đã ghi lúc vườn chốt biên bản) của cây được nhận.
-      const plants = await manager.find(Plant, {
-        where: { serviceOrderId: order.id },
-      });
+      // Tiền bảo đảm = Σ mức đền (protection_cap đã ghi lúc vườn chốt biên bản) của cây được nhận
+      // (cây khách vừa giữ lại đã thành REJECT ở trên → không tính).
       const amount = plants
         .filter(
           (plant) =>
@@ -443,13 +466,19 @@ export class HandoverService {
         finalTotal: locked.finalTotal,
         securityDepositAmount: deposit.amount,
         depositDueAt: deposit.dueAt,
+        // Cây gắn cờ khách giữ lại (không giao cho vườn); [] nếu không giữ cây nào.
+        withdrawnPlantIds,
       };
     });
 
+    const withdrawnNote =
+      result.withdrawnPlantIds.length > 0
+        ? ` Khách giữ lại ${result.withdrawnPlantIds.length} cây gắn cờ rủi ro, tiền bảo đảm đã tính trên số cây còn lại.`
+        : '';
     await this.notifications?.notifyOrderProviderSafe(order, {
       type: 'HANDOVER_CONFIRMED',
       title: 'Khách hàng đã đồng ý biên bản nhận cây',
-      body: `Khách hàng đã ký biên bản nhận cây đơn ${order.orderCode}. Vui lòng nộp tiền bảo đảm ${formatVnd(result.securityDepositAmount)}đ trong vòng 2 giờ.`,
+      body: `Khách hàng đã ký biên bản nhận cây đơn ${order.orderCode}. Vui lòng nộp tiền bảo đảm ${formatVnd(result.securityDepositAmount)}đ trong vòng 2 giờ.${withdrawnNote}`,
       refEntity: 'ORDER',
       refId: order.id,
       metadata: {
@@ -457,6 +486,8 @@ export class HandoverService {
         orderCode: order.orderCode,
         securityDepositAmount: result.securityDepositAmount,
         depositDueAt: result.depositDueAt.toISOString(),
+        withdrawnPlantIds: result.withdrawnPlantIds,
+        finalTotal: result.finalTotal,
       },
     });
     return result;
@@ -466,6 +497,8 @@ export class HandoverService {
    * POST /orders/:id/handover/decline — khách KHÔNG giao cây sau khi xem biên bản (phiên đang
    * AWAITING_CUSTOMER, vườn chưa nộp gì). Đơn → CANCELLED. Vườn đã mất công tới nơi nên giữ phí lấy cây;
    * khách nhận lại giá gói + 6%; nền tảng không thu. Đơn mẫu: khách 424.000, vườn 60.000.
+   * Ngoại lệ (BR-191): mọi cây vườn nhận đều gắn cờ rủi ro → tính như vườn không nhận (PROVIDER_CANNOT_SERVE):
+   * khách 484.000, vườn 0, +1 lần bỏ đơn. Response có `cancelCode` để FE biết nhánh nào.
    * Khách đã đồng ý biên bản rồi (phiên AWAITING_DEPOSIT) → 409, vì khách đã ký.
    */
   async declineHandover(
@@ -495,6 +528,29 @@ export class HandoverService {
       });
       if (pending && isPastDue(pending.customerConfirmDueAt, now)) {
         throw new ConflictException('ORDER_DEADLINE_PASSED');
+      }
+      // Mọi cây vườn nhận đều gắn cờ rủi ro (BR-191, chỉ đơn theo luật giám sát): khách không giao cây nào =
+      // vườn thực chất không nhận → khách nhận lại 100% kể cả phí lấy cây, vườn 0, +1 lần bỏ đơn.
+      // Chặn lỗ hổng: vườn gắn cờ hết để khách tự bỏ mà vườn vẫn giữ phí lấy cây. Đơn mẫu: khách 484.000.
+      // Bộ quét 2 giờ (khách im lặng) và số xem trước dùng cùng hàm declineIsProviderFault.
+      if (pending) {
+        if (await declineIsProviderFault(manager, locked)) {
+          const { customerRefund, declaredReturn } =
+            await this.orderCancel.closeOrder(manager, locked, {
+              by: 'CUSTOMER',
+              code: 'PROVIDER_CANNOT_SERVE',
+              reason: dto.reason,
+              refund: 'FULL',
+              countsAgainstProvider: true,
+              now,
+            });
+          return {
+            status: locked.status,
+            refundAmount: customerRefund.toString(),
+            declaredDepositReturned: declaredReturn.toString(),
+            cancelCode: 'PROVIDER_CANNOT_SERVE' as const,
+          };
+        }
       }
       await this.orderState.apply(manager, locked, 'CANCELLED');
       // Điều kiện status trong câu UPDATE: phiên đã sang AWAITING_DEPOSIT thì không dòng nào đổi → 409,
@@ -539,19 +595,23 @@ export class HandoverService {
         refundAmount: customerRefund.toString(),
         // Tiền bảo đảm khai giá khách đã nộp, trả lại đủ (đơn không có khoản này → "0").
         declaredDepositReturned: declaredReturn.toString(),
+        cancelCode: 'CUSTOMER_DECLINED' as const,
       };
     });
 
     await this.notifications?.notifyOrderProviderSafe(order, {
       type: 'ORDER_CANCELLED',
       title: `Đơn ${order.orderCode} đã bị huỷ`,
-      body: `Khách hàng từ chối giao cây sau khi xem biên bản bàn giao đơn ${order.orderCode}. Lý do: ${dto.reason}.`,
+      body:
+        result.cancelCode === 'PROVIDER_CANNOT_SERVE'
+          ? `Khách hàng không giao cây đơn ${order.orderCode} vì mọi cây đều bị gắn cờ rủi ro — tính như vườn không nhận cây, khách được hoàn 100%. Lý do: ${dto.reason}.`
+          : `Khách hàng từ chối giao cây sau khi xem biên bản bàn giao đơn ${order.orderCode}. Lý do: ${dto.reason}.`,
       refEntity: 'ORDER',
       refId: order.id,
       metadata: {
         orderId: order.id,
         orderCode: order.orderCode,
-        cancelCode: 'CUSTOMER_DECLINED',
+        cancelCode: result.cancelCode,
         reason: dto.reason,
       },
     });
@@ -883,6 +943,7 @@ export class HandoverService {
             assessmentId: assessment.id,
             photoUrl: photo.photoUrl,
             caption: photo.caption ?? null,
+            evidenceType: photo.evidenceType ?? null,
             gpsLat: photo.gpsLat !== undefined ? String(photo.gpsLat) : null,
             gpsLng: photo.gpsLng !== undefined ? String(photo.gpsLng) : null,
           }),
@@ -1329,4 +1390,133 @@ function parseCoordinate(
   }
   const n = Number(value);
   return Number.isFinite(n) ? n : null;
+}
+
+/**
+ * Phiếu chấm của 1 lần thẩm định nhận cây. Đơn theo luật giám sát (bản chụp gói có monitoringCommitments,
+ * đặt từ 13/12/2026): bắt buộc 3 mức Lá / Thân / Rễ + luật ảnh cận + bộ phận cờ (checkAssessment);
+ * checklist không gửi thì BE ghi bản tóm tắt 3 mức (cột NOT NULL, màn cũ vẫn đọc được).
+ * Đơn cũ: giữ luật cũ — checklist tự do, 3 mức tuỳ chọn (gửi thì vẫn lưu), riskParts bỏ qua.
+ */
+function assessmentSheetOf(
+  order: Pick<ServiceOrder, 'packageSnapshot'>,
+  dto: AssessPlantDto,
+): {
+  checklist: Record<string, unknown>;
+  leafCondition: PartCondition | null;
+  stemCondition: PartCondition | null;
+  rootCondition: PartCondition | null;
+  riskParts: RiskPart[];
+} {
+  const leafCondition = dto.leafCondition ?? null;
+  const stemCondition = dto.stemCondition ?? null;
+  const rootCondition = dto.rootCondition ?? null;
+  if (!hasMonitoringRules(order.packageSnapshot)) {
+    // Đơn cũ: riskParts (nếu FE gửi chung form) bị bỏ qua — cờ của đơn cũ không có bộ phận.
+    const hasAllConditions = !!(
+      leafCondition &&
+      stemCondition &&
+      rootCondition
+    );
+    if (!dto.checklist && !hasAllConditions) {
+      throw new BadRequestException('ASSESSMENT_CONDITIONS_REQUIRED');
+    }
+    return {
+      checklist: dto.checklist ?? {
+        leaf: leafCondition,
+        stem: stemCondition,
+        root: rootCondition,
+      },
+      leafCondition,
+      stemCondition,
+      rootCondition,
+      riskParts: [],
+    };
+  }
+  if (!leafCondition || !stemCondition || !rootCondition) {
+    throw new BadRequestException('ASSESSMENT_CONDITIONS_REQUIRED');
+  }
+  const error = checkAssessment({
+    decision: dto.decision,
+    isHighRisk: dto.isHighRisk,
+    leafCondition,
+    stemCondition,
+    rootCondition,
+    riskParts: dto.riskParts,
+    photos: dto.photos,
+  });
+  if (error) {
+    throw new BadRequestException(error);
+  }
+  return {
+    checklist: dto.checklist ?? {
+      leaf: leafCondition,
+      stem: stemCondition,
+      root: rootCondition,
+    },
+    leafCondition,
+    stemCondition,
+    rootCondition,
+    riskParts: dto.riskParts ?? [],
+  };
+}
+
+/**
+ * Khách giữ lại cây vườn gắn cờ rủi ro lúc đồng ý biên bản nhận cây (chốt 17/12/2026). Gọi trong transaction,
+ * sau khi đã khoá đơn. Mỗi id phải là cây của đơn đang ACCEPT_HIGH_RISK (PLANT_NOT_FLAGGED) và phải còn
+ * ≥ 1 cây giao cho vườn (ALL_PLANTS_WITHDRAWN — không giao cây nào thì dùng /handover/decline).
+ * Cây giữ lại → REJECT + excluded_by CUSTOMER + bỏ mức đền; đóng đề xuất add-on của cây đó;
+ * giá công chốt tính lại bằng agreedServiceTotal như lúc vườn từ chối cây (BR-119 lo phần hoàn cuối đơn).
+ * Đơn mẫu 2 cây × 200.000, giữ lại cây B: finalTotal 400.000 → 200.000; chia tiền cuối khách được hoàn
+ * 200.000 + 6% = 212.000 cho cây B. Sửa `plants` tại chỗ để nơi gọi tính tiền bảo đảm trên cây còn lại.
+ */
+async function withdrawFlaggedPlants(
+  manager: EntityManager,
+  locked: ServiceOrder,
+  plants: Plant[],
+  keepPlantIds: string[],
+  now: Date,
+): Promise<string[]> {
+  if (keepPlantIds.length === 0) {
+    return [];
+  }
+  // Không hồi tố: đơn ký trước luật giám sát (13/12) không có quyền giữ lại cây gắn cờ.
+  if (!hasMonitoringRules(locked.packageSnapshot)) {
+    throw new BadRequestException('KEEP_PLANTS_NOT_SUPPORTED');
+  }
+  const byId = new Map(plants.map((plant) => [plant.id, plant]));
+  const withdrawn: Plant[] = [];
+  for (const id of keepPlantIds) {
+    const plant = byId.get(id);
+    if (!plant) {
+      throw new NotFoundException('PLANT_NOT_FOUND');
+    }
+    if (plant.handoverDecision !== 'ACCEPT_HIGH_RISK') {
+      throw new BadRequestException('PLANT_NOT_FLAGGED');
+    }
+    withdrawn.push(plant);
+  }
+  const remaining = plants.filter(
+    (plant) =>
+      plant.handoverDecision !== null &&
+      plant.handoverDecision !== 'REJECT' &&
+      !keepPlantIds.includes(plant.id),
+  );
+  if (remaining.length === 0) {
+    throw new BadRequestException('ALL_PLANTS_WITHDRAWN');
+  }
+  for (const plant of withdrawn) {
+    plant.handoverDecision = 'REJECT';
+    plant.excludedBy = 'CUSTOMER';
+    plant.protectionCap = null;
+  }
+  await manager.save(withdrawn);
+  await closeAddonsForRejectedPlants(manager, locked.id, keepPlantIds, now);
+  locked.finalTotal = agreedServiceTotal(
+    BigInt(locked.provisionalTotal),
+    remaining.length,
+    plants.length,
+  ).toString();
+  await manager.save(locked);
+  return withdrawn.map((plant) => plant.id);
 }

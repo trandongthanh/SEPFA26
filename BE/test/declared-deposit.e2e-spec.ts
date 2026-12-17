@@ -470,6 +470,7 @@ describe('Tiền bảo đảm khai giá của khách (e2e)', () => {
       refundAmount: '424000',
       declaredDepositReturned: '300000',
       pickupFeeKept: '60000',
+      cancelCode: 'CUSTOMER_DECLINED',
     });
     expect(await detail(id, c.provider.auth)).not.toHaveProperty(
       'declinePreview',
@@ -481,6 +482,7 @@ describe('Tiền bảo đảm khai giá của khách (e2e)', () => {
       status: 'CANCELLED',
       refundAmount: preview.refundAmount,
       declaredDepositReturned: preview.declaredDepositReturned,
+      cancelCode: 'CUSTOMER_DECLINED',
     });
     // Đơn đã huỷ thì không còn gì để xem trước.
     expect((await detail(id, c.customer.auth)).declinePreview).toBeNull();

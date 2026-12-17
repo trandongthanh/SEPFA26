@@ -64,6 +64,9 @@ export const SYSTEM_CANCEL_REASONS = {
     'Quá giờ hẹn lấy cây 24 giờ, vườn chưa chốt biên bản nhận cây — hệ thống tự huỷ đơn',
   CONFIRM_TIMEOUT:
     'Hết hạn 2 giờ khách chưa trả lời biên bản nhận cây — hệ thống tự huỷ đơn',
+  // Cùng hạn 2 giờ nhưng mọi cây vườn nhận đều gắn cờ rủi ro → tính như vườn không nhận cây (BR-191).
+  CONFIRM_TIMEOUT_ALL_FLAGGED:
+    'Hết hạn 2 giờ khách chưa trả lời biên bản nhận cây, mọi cây vườn nhận đều gắn cờ rủi ro — tính như vườn không nhận cây, hệ thống tự huỷ đơn',
 } as const;
 
 export const CANCELLED_BY = ['CUSTOMER', 'PROVIDER', 'SYSTEM'] as const;

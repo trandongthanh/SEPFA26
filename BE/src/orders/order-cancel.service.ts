@@ -17,6 +17,7 @@ import {
 } from '../payments/cancel-order-refund';
 import { disburseHoldMs } from '../payments/settle-order';
 import { PaymentComponent } from '../payments/entities/payment-component.entity';
+import { hasMonitoringRules } from '../providers/care-plan';
 import { ProviderProfile } from '../providers/entities/provider-profile.entity';
 import { closeAddonsForCancel } from './addon-expiry';
 import {
@@ -32,6 +33,8 @@ import {
 } from './cancel-rules';
 import { CancelOrderDto } from './dto/cancel-order.dto';
 import { Handover } from './entities/handover.entity';
+import { Plant } from './entities/plant.entity';
+import { allAcceptedPlantsFlagged } from './handover-assessment.rules';
 import { ServiceAgreement } from './entities/service-agreement.entity';
 import { ServiceOrder } from './entities/service-order.entity';
 import { OrderStateService } from './order-state.service';
@@ -362,8 +365,9 @@ export class OrderCancelService {
   /**
    * "Không giao cây thì nhận lại bao nhiêu" cho màn chi tiết đơn của KHÁCH ở bước xem biên bản nhận cây.
    * Chỉ có số khi khách bấm thật sẽ thành công (isDeclineOpen); dùng đúng cách chia của route
-   * POST /orders/:id/handover/decline (vườn giữ phí lấy cây) nên hai số luôn khớp.
-   * Đơn mẫu: { refundAmount 424.000, declaredDepositReturned 300.000, pickupFeeKept 60.000 }.
+   * POST /orders/:id/handover/decline nên hai số luôn khớp: thường vườn giữ phí lấy cây (CUSTOMER_DECLINED);
+   * mọi cây vườn nhận đều gắn cờ (BR-191) → hoàn 100% (PROVIDER_CANNOT_SERVE).
+   * Đơn mẫu: { refundAmount 424.000, declaredDepositReturned 300.000, pickupFeeKept 60.000, cancelCode CUSTOMER_DECLINED }.
    * `handover` = phiên NHẬN cây mới nhất (chi tiết đơn đã đọc sẵn). Sổ lệch → null.
    */
   async previewDecline(
@@ -382,15 +386,22 @@ export class OrderCancelService {
       return null;
     }
     try {
+      const providerFault = await declineIsProviderFault(
+        this.dataSource.manager,
+        order,
+      );
       const amounts = await computeCancelRefund(
         this.dataSource.manager,
         order,
-        'KEEP_PICKUP_FEE',
+        providerFault ? 'FULL' : 'KEEP_PICKUP_FEE',
       );
       return {
         refundAmount: amounts.customerRefund.toString(),
         declaredDepositReturned: amounts.declaredReturn.toString(),
         pickupFeeKept: amounts.providerReceives.toString(),
+        cancelCode: providerFault
+          ? ('PROVIDER_CANNOT_SERVE' as const)
+          : ('CUSTOMER_DECLINED' as const),
       };
     } catch {
       return null;
@@ -429,4 +440,22 @@ export class OrderCancelService {
     }
     return order;
   }
+}
+
+/**
+ * Khách không giao cây lúc này có phải lỗi vườn không (BR-191): đơn theo luật giám sát (không hồi tố) và
+ * mọi cây vườn nhận đều gắn cờ rủi ro. Dùng chung cho nút "không giao cây", số xem trước và bộ quét 2 giờ.
+ */
+export async function declineIsProviderFault(
+  manager: EntityManager,
+  order: Pick<ServiceOrder, 'id' | 'packageSnapshot'>,
+): Promise<boolean> {
+  if (!hasMonitoringRules(order.packageSnapshot)) {
+    return false;
+  }
+  const plants = await manager.find(Plant, {
+    where: { serviceOrderId: order.id },
+    select: { id: true, handoverDecision: true },
+  });
+  return allAcceptedPlantsFlagged(plants);
 }

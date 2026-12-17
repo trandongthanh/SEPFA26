@@ -6,6 +6,7 @@ import {
   ManyToOne,
   PrimaryGeneratedColumn,
 } from 'typeorm';
+import type { AssessmentEvidenceType } from '../handover-assessment.rules';
 import { AppendOnlyEntity } from '../../common/entities/append-only.entity';
 import { PlantAssessment } from './plant-assessment.entity';
 
@@ -32,6 +33,15 @@ export class AssessmentPhoto extends AppendOnlyEntity {
 
   @Column({ type: 'varchar', length: 500, nullable: true })
   caption!: string | null;
+
+  // Loại ảnh (17/12/2026): OVERVIEW / LEAF / STEM / ROOT — ảnh cận chứng minh bộ phận chấm Xấu. Ảnh cũ = null.
+  @Column({
+    type: 'varchar',
+    length: 20,
+    name: 'evidence_type',
+    nullable: true,
+  })
+  evidenceType!: AssessmentEvidenceType | null;
 
   @Column({
     type: 'numeric',

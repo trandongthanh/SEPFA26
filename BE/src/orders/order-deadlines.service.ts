@@ -20,6 +20,7 @@ import { ServiceOrder } from './entities/service-order.entity';
 import { HandoverService } from './handover.service';
 import {
   OrderCancelService,
+  declineIsProviderFault,
   orderExpiredNotice,
   systemCancelledNotice,
 } from './order-cancel.service';
@@ -472,6 +473,7 @@ export class OrderDeadlinesService {
    * Hạn 2 giờ khách trả lời biên bản nhận cây: phiên nhận cây còn AWAITING_CUSTOMER mà đã quá
    * `customer_confirm_due_at` → đơn CANCELLED (SYSTEM, CONFIRM_TIMEOUT), chia tiền như khách không giao cây
    * (đơn mẫu: khách 424.000, vườn giữ phí lấy cây 60.000). Khách vừa đồng ý / vừa bấm không giao cây → bỏ qua.
+   * Mọi cây vườn nhận đều gắn cờ rủi ro (BR-191, đơn theo luật giám sát) → PROVIDER_CANNOT_SERVE: khách 484.000, vườn +1.
    */
   async cancelUnconfirmedHandovers(now: Date = new Date()): Promise<number> {
     const candidates = await this.handoverRepo
@@ -510,20 +512,24 @@ export class OrderDeadlinesService {
         ) {
           return false;
         }
+        // Mọi cây vườn nhận đều gắn cờ rủi ro (BR-191): khách im lặng cũng là không giao cây → tính như vườn
+        // không nhận (hoàn 100%, vườn +1), giống khách bấm "không giao cây" trước hạn.
+        const providerFault = await declineIsProviderFault(manager, order);
+        const code = providerFault
+          ? 'PROVIDER_CANNOT_SERVE'
+          : 'CONFIRM_TIMEOUT';
+        const reason = providerFault
+          ? SYSTEM_CANCEL_REASONS.CONFIRM_TIMEOUT_ALL_FLAGGED
+          : SYSTEM_CANCEL_REASONS.CONFIRM_TIMEOUT;
         await this.orderCancel.closeOrder(manager, order, {
           by: 'SYSTEM',
-          code: 'CONFIRM_TIMEOUT',
-          reason: SYSTEM_CANCEL_REASONS.CONFIRM_TIMEOUT,
-          refund: 'KEEP_PICKUP_FEE',
-          countsAgainstProvider: false,
+          code,
+          reason,
+          refund: providerFault ? 'FULL' : 'KEEP_PICKUP_FEE',
+          countsAgainstProvider: providerFault,
           now,
         });
-        return () =>
-          this.notifyOrderSystemCancelled(
-            order,
-            'CONFIRM_TIMEOUT',
-            SYSTEM_CANCEL_REASONS.CONFIRM_TIMEOUT,
-          );
+        return () => this.notifyOrderSystemCancelled(order, code, reason);
       },
     );
   }
