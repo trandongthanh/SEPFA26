@@ -146,6 +146,8 @@ export interface OrderItem {
   handoverStatus?: string | null;
   // Chặng trả cây (cột của đơn, có trong danh sách): lấy sớm, hạn trả, khách vắng, khách bỏ cây.
   serviceEndAt?: string | null;
+  // Khác null = khách chấm dứt do vườn bỏ báo cáo kỳ: tổng ngày các kỳ bỏ lỡ bị trừ (BE f7549c2).
+  faultMissedDays?: number | null;
   returnDueAt?: string | null;
   returnLateAt?: string | null;
   customerAbsentCount?: number;

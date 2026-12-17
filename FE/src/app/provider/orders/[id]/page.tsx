@@ -1342,7 +1342,11 @@ export default function ProviderOrderDetailPage() {
 
             {/* Lịch chăm của đơn (GET /orders/:id/care-calendar) — chỉ khi đơn đã nhận cây */}
             {['IN_CARE', 'RETURN_IN_PROGRESS', 'RETURN_AWAITING_CONFIRM', 'COMPLETED', 'DISPUTED'].includes(order.status) && (
-              <OrderCarePlan orderId={order.id} refreshKey={order.updatedAt} />
+              <OrderCarePlan
+                orderId={order.id}
+                refreshKey={order.updatedAt}
+                fault={order.earlyReturn?.reason === 'PROVIDER_FAULT'}
+              />
             )}
           </div>
 

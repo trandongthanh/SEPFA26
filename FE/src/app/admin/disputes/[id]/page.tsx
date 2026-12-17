@@ -566,21 +566,6 @@ export default function AdminDisputeDetailPage() {
                   {d.order.careStartedAt ? dayjs(d.order.careStartedAt).format('DD/MM/YYYY') : '—'} →{' '}
                   {d.order.careDueAt ? dayjs(d.order.careDueAt).format('DD/MM/YYYY') : '—'}
                 </dd>
-                {d.order.earlyReturn && (
-                  <>
-                    <dt className="text-[#6E6A8A]">Lấy cây về sớm</dt>
-                    <dd className="m-0">
-                      <Tag color="purple" className="!rounded-md !text-[10px] !m-0 !mr-1.5">
-                        {dayjs(d.order.earlyReturn.serviceEndAt).format('DD/MM/YYYY HH:mm')}
-                      </Tag>
-                      Đã chăm <b>{d.order.earlyReturn.usedDays}/{d.order.earlyReturn.durationDays}</b> ngày
-                      <div className="text-[11px] text-[#8B86A4] mt-0.5">
-                        Phần công đã dùng {formatVnd(d.order.earlyReturn.usedAmount)} · mỗi cây lỗi hoàn tối đa{' '}
-                        {formatVnd(d.order.earlyReturn.refundPerPlant)}
-                      </div>
-                    </dd>
-                  </>
-                )}
                 <dt className="text-[#6E6A8A]">Báo cáo chăm</dt>
                 <dd className="m-0">
                   Đã nộp <b>{d.careReports.submittedCount}</b> kỳ
@@ -593,6 +578,41 @@ export default function AdminDisputeDetailPage() {
                   )}
                 </dd>
               </dl>
+              {d.order.earlyReturn &&
+                (() => {
+                  // Khung riêng dưới "Đơn hàng": mỗi ý một dòng (nhãn trái, số phải). missedDays > 0 = chấm dứt do vườn vi phạm.
+                  const er = d.order.earlyReturn;
+                  const fault = (er.missedDays ?? 0) > 0;
+                  const Item = ({ label, value, danger }: { label: string; value: string; danger?: boolean }) => (
+                    <div className="flex items-center justify-between gap-3 whitespace-nowrap">
+                      <span className="text-[#6E6A8A]">{label}</span>
+                      <span className={`font-semibold tabular-nums ${danger ? 'text-[#B42318]' : 'text-[#1E1B2E]'}`}>{value}</span>
+                    </div>
+                  );
+                  return (
+                    <div
+                      className={`mt-3 rounded-xl border px-3 py-2.5 flex flex-col gap-1.5 text-xs ${
+                        fault ? 'border-[#FECDCA] bg-[#FFFBFA]' : 'border-[#DDD6FE] bg-[#FAF8FF]'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-3 whitespace-nowrap">
+                        <span className={`font-bold ${fault ? 'text-[#B42318]' : 'text-[#4E1BA8]'}`}>
+                          {fault ? 'Chấm dứt do vườn vi phạm' : 'Khách lấy cây về sớm'}
+                        </span>
+                        <span className="text-[11px] text-[#8B86A4]">{dayjs(er.serviceEndAt).format('HH:mm DD/MM/YYYY')}</span>
+                      </div>
+                      <Item label="Đã chăm" value={`${er.usedDays} / ${er.durationDays} ngày`} />
+                      {fault && (
+                        <>
+                          <Item label="Trừ ngày bỏ báo cáo" value={`−${er.missedDays} ngày`} danger />
+                          <Item label="Vườn được trả công" value={`${er.paidDays ?? 0} ngày`} />
+                        </>
+                      )}
+                      <Item label="Tiền công vườn được tính" value={formatVnd(er.usedAmount)} />
+                      <Item label="Mỗi cây lỗi hoàn tối đa" value={formatVnd(er.refundPerPlant)} />
+                    </div>
+                  );
+                })()}
             </Section>
 
             <Section title={`Cây trong đơn (${d.orderPlants.length})`}>

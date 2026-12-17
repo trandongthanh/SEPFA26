@@ -187,7 +187,7 @@ const FE_ERROR_CODE_MAP: Record<string, string> = {
   ADDON_OPEN: 'Còn dịch vụ thêm khách đã thanh toán. Hãy báo hoàn tất hoặc trả lại tiền dịch vụ đó trước khi trả cây.',
   ADDON_AWAITING_PAYMENT: 'Còn dịch vụ thêm khách đã đồng ý và đang trong 24 giờ thanh toán. Chờ khách thanh toán hoặc hết hạn rồi mới trả cây.',
   ADDON_INVALID_STATE: 'Dịch vụ thêm này không còn ở trạng thái thực hiện được thao tác này. Vui lòng tải lại trang.',
-  ADDON_BLOCKED_RETURNING: 'Khách đã bấm lấy cây về sớm hoặc vườn đã báo khách vắng, không đề xuất thêm dịch vụ được nữa.',
+  ADDON_BLOCKED_RETURNING: 'Khách đã lấy cây về sớm hoặc chấm dứt đơn, hoặc vườn đã báo khách vắng, không đề xuất thêm dịch vụ được nữa.',
   // Trả cây: khách vắng / chờ khách chọn giờ / chờ Admin (handover.service — return/start, return/cancel)
   AWAITING_REDELIVERY_TIME: 'Khách vắng 1 lần và chưa chọn giờ giao lại. Chờ khách chọn giờ rồi mới bắt đầu trả cây.',
   AWAITING_ADMIN_REVIEW: 'Đơn đang chờ Admin xét "khách bỏ cây", chưa bắt đầu trả cây được.',

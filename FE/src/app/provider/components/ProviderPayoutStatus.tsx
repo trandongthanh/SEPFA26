@@ -27,6 +27,8 @@ interface SettlementView {
   serviceAmount?: string | null;
   providerFee?: string | null;
   pickupFee?: string | null;
+  // Khách chấm dứt do vườn vi phạm: phí lấy cây hoàn về khách, vườn không nhận (BE f7549c2). Đơn khác "0".
+  pickupFeeForfeited?: string | null;
   providerReceives?: string | null;
   refundAmount?: string | null;
   compensationAmount?: string | null;
@@ -46,7 +48,7 @@ interface PayoutOrder {
   providerDisbursements?: ProviderDisbursement[] | null;
   securityDeposit?: { status?: string | null; amount?: string | number | null } | null;
   dispute?: { id: string } | null;
-  earlyReturn?: unknown;
+  earlyReturn?: { reason?: string | null } | null;
 }
 
 const num = (v: unknown) => {
@@ -188,7 +190,8 @@ export default function ProviderPayoutStatus({ order }: { order: PayoutOrder }) 
   const forfeitPayout = byType('DECLARED_FORFEIT');
   const overpay = byType('OVERPAY_RETURN');
   const fee = num(s.providerFee);
-  const pickup = num(s.pickupFee);
+  const forfeited = num(s.pickupFeeForfeited);
+  const pickup = num(s.pickupFee) - forfeited;
   const receives = num(s.providerReceives);
   // Tiền công được tính, suy từ số thật đã chia (= serviceAmount với đơn thường). Đơn tranh chấp: serviceAmount
   // của BE chưa trừ phần hoàn công theo thoả thuận / phân xử, nên lấy theo lệnh chi để các số cộng khớp.
@@ -202,7 +205,10 @@ export default function ProviderPayoutStatus({ order }: { order: PayoutOrder }) 
 
   const payoutPaid = payout?.status === 'PAID';
 
-  const refundReason = disputed
+  const fault = order.earlyReturn?.reason === 'PROVIDER_FAULT';
+  const refundReason = fault
+    ? 'Hoàn khách khi chấm dứt do vườn bỏ báo cáo: phần công không trả vườn và phí lấy cây (đã gồm 6%)'
+    : disputed
     ? order.earlyReturn
       ? 'Hoàn tiền dịch vụ cho khách: phần công chưa dùng (lấy cây sớm) và theo kết quả tranh chấp (đã gồm 6%)'
       : 'Hoàn tiền dịch vụ cho khách theo kết quả tranh chấp (đã gồm 6%)'
@@ -255,7 +261,11 @@ export default function ProviderPayoutStatus({ order }: { order: PayoutOrder }) 
         <Line
           title="Tiền công"
           amount={receives}
-          reason={`${vnd(serviceAmount)} tiền công được tính − ${vnd(fee)} phí nền tảng 12% + ${vnd(pickup)} phí lấy cây`}
+          reason={
+            forfeited > 0
+              ? `${vnd(serviceAmount)} tiền công được tính − ${vnd(fee)} phí nền tảng 12% (phí lấy cây ${vnd(forfeited)} đã hoàn khách)`
+              : `${vnd(serviceAmount)} tiền công được tính − ${vnd(fee)} phí nền tảng 12% + ${vnd(pickup)} phí lấy cây`
+          }
           status={<TransferStatus payout={payout} label="tiền công" />}
         />
         {deposit > 0 && (
