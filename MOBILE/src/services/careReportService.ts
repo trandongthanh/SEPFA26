@@ -72,6 +72,8 @@ export interface CommitmentCheckRow {
   plantId: string | null;
   plantName: string | null;
   met: boolean;
+  // PACKAGE = mục gói cam kết; RISK_FLAG = ảnh cận bộ phận vườn ghi trên cờ rủi ro lúc nhận cây (BE c123795).
+  source?: 'PACKAGE' | 'RISK_FLAG';
 }
 
 export const careReportService = {

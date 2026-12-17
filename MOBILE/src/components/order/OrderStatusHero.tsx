@@ -279,13 +279,18 @@ export const OrderStatusHero: React.FC<Props> = ({ order, payAmount, onOpenRecor
       if (dueIso) due = { text: `Còn ${formatRemaining(new Date(dueIso).getTime() - now)}`, hot: true };
       const decided = plants.filter((p) => p.handoverDecision);
       const kept = decided.filter((p) => p.handoverDecision !== 'REJECT');
-      const rejected = decided.filter((p) => p.handoverDecision === 'REJECT');
+      // Cây bạn giữ lại (excludedBy CUSTOMER) không phải vườn từ chối.
+      const rejected = decided.filter((p) => p.handoverDecision === 'REJECT' && p.excludedBy !== 'CUSTOMER');
+      const keptByMe = decided.filter((p) => p.excludedBy === 'CUSTOMER');
       title = `Vườn nhận ${kept.length}/${plants.length} cây`;
       sub = dueIso
         ? `Xem biên bản rồi xác nhận trước ${formatDateTime(dueIso, true)} để bắt đầu chăm sóc.`
         : 'Xem biên bản rồi xác nhận để bắt đầu chăm sóc.';
-      const photoOf = (plantId: string) =>
-        order.handover?.assessments?.find((a) => a.plantId === plantId)?.photos?.[0]?.photoUrl;
+      // Ảnh toàn cảnh vườn chụp (OVERVIEW); bản ghi cũ không có loại ảnh → ảnh đầu.
+      const photoOf = (plantId: string) => {
+        const photos = order.handover?.assessments?.find((a) => a.plantId === plantId)?.photos ?? [];
+        return (photos.find((ph) => ph.evidenceType === 'OVERVIEW') ?? photos[0])?.photoUrl;
+      };
       const many = plants.length > 2;
       const thumbs = plants.map((p) => {
         const d = p.handoverDecision ? DECISION[p.handoverDecision] : null;
@@ -317,6 +322,11 @@ export const OrderStatusHero: React.FC<Props> = ({ order, payAmount, onOpenRecor
           {rejected.length > 0 && (
             <Text style={[styles.note, { color: TONES.bad.fg }]} maxFontSizeMultiplier={MAX_SCALE}>
               Không nhận: {rejected.map((p) => p.name).join(', ')} (không tính tiền).
+            </Text>
+          )}
+          {keptByMe.length > 0 && (
+            <Text style={styles.note} maxFontSizeMultiplier={MAX_SCALE}>
+              Bạn giữ lại: {keptByMe.map((p) => p.name).join(', ')} (không tính tiền).
             </Text>
           )}
           {plants.length > 0 &&

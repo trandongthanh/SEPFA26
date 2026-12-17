@@ -55,7 +55,11 @@ export async function getOrderCareCalendar(orderId: string): Promise<OrderCareCa
 export const ddmm = (date: string | null) => (date ? `${date.slice(8, 10)}/${date.slice(5, 7)}` : '—');
 
 /** Nhãn + màu trạng thái kỳ báo cáo (câu EARLY_RETURN theo đúng gợi ý của BE). */
-export function reportStatusView(r: NonNullable<OrderCareCalendarDay['report']>): { label: string; cls: string; note?: string; title?: string } {
+// fault = khách chấm dứt do vườn bỏ báo cáo kỳ (earlyReturn.reason PROVIDER_FAULT): BE vẫn trả cancelReason EARLY_RETURN.
+export function reportStatusView(
+  r: NonNullable<OrderCareCalendarDay['report']>,
+  fault = false,
+): { label: string; cls: string; note?: string; title?: string } {
   switch (r.status) {
     case 'SUBMITTED':
       return { label: r.isLate ? 'Đã nộp (trễ)' : 'Đã nộp', cls: 'bg-emerald-50 text-emerald-700 border-emerald-200' };
@@ -67,6 +71,8 @@ export function reportStatusView(r: NonNullable<OrderCareCalendarDay['report']>)
       return { label: 'Quá hạn', cls: 'bg-rose-50 text-rose-700 border-rose-200' };
     case 'CANCELLED':
       // Nhãn ngắn cho vừa ô; câu đầy đủ theo gợi ý BE nằm ở title.
+      if (r.cancelReason === 'EARLY_RETURN' && fault)
+        return { label: 'Không tính', note: 'Do khách chấm dứt', title: 'Chưa nộp – không tính do khách chấm dứt đơn vì vườn bỏ báo cáo', cls: 'bg-slate-50 text-slate-500 border-slate-200' };
       return r.cancelReason === 'EARLY_RETURN'
         ? { label: 'Không tính', note: 'Do khách lấy sớm', title: 'Chưa nộp – không tính do khách lấy sớm', cls: 'bg-slate-50 text-slate-500 border-slate-200' }
         : { label: 'Không tính', note: 'Đơn đã kết thúc', title: 'Không tính – đơn đã kết thúc trước khi hết hạn nộp', cls: 'bg-slate-50 text-slate-500 border-slate-200' };

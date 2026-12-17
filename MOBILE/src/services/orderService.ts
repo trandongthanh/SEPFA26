@@ -49,6 +49,10 @@ export interface OrderPlantItem {
   initialPhotos?: OrderPlantPhoto[];
   // Thẻ chậu LC-XXXX (BE sinh khi tạo đơn); ảnh báo cáo kỳ của vườn phải thấy thẻ này. Cây đơn cũ = null.
   tagCode?: string | null;
+  // Bộ phận vườn ghi trên cờ rủi ro lúc nhận (LEAF / STEM / ROOT) — BE c123795; cây không gắn cờ = null / [].
+  riskParts?: string[] | null;
+  // CUSTOMER = bạn giữ lại cây gắn cờ khi xác nhận biên bản (handoverDecision thành REJECT, không tính tiền).
+  excludedBy?: 'CUSTOMER' | null;
 }
 
 export interface CareReportSchedule {
@@ -112,11 +116,17 @@ export interface OrderItem {
     status: string;
     customerConfirmDueAt?: string;
     // Lần thẩm định mới nhất của từng cây lúc vườn NHẬN cây (kèm ảnh vườn tự chụp).
+    // Phiếu chấm Lá / Thân / Rễ (GOOD | NORMAL | POOR) + bộ phận ghi trên cờ (BE c123795); bản ghi cũ = null.
+    // Ảnh có evidenceType: OVERVIEW = toàn cảnh, LEAF / STEM / ROOT = ảnh cận bộ phận; bản ghi cũ = null.
     assessments?: Array<{
       plantId: string;
       note?: string | null;
       assessedAt?: string;
-      photos?: Array<{ photoUrl: string; caption?: string | null }>;
+      leafCondition?: string | null;
+      stemCondition?: string | null;
+      rootCondition?: string | null;
+      riskParts?: string[] | null;
+      photos?: Array<{ photoUrl: string; caption?: string | null; evidenceType?: string | null }>;
     }>;
   } | null;
   handoverStatus?: string | null;
@@ -161,6 +171,8 @@ export interface OrderItem {
   // Cột của đơn (có cả trong danh sách đơn).
   serviceEndAt?: string | null;
   returnDueAt?: string | null;
+  // Khách chấm dứt do vườn vi phạm: tổng ngày các kỳ bỏ lỡ bị trừ (BE f7549c2); null = lấy sớm thường / đơn thường.
+  faultMissedDays?: number | null;
   customerAbsentCount?: number;
   absentReportedAt?: string | null;
   redeliveryAt?: string | null;
@@ -171,6 +183,8 @@ export interface OrderItem {
   plantsCollectedAt?: string | null;
   // Chỉ khách, chỉ khi bấm "lấy cây về sớm" được (BE buildEarlyReturnPreview) — null = ẩn nút.
   earlyReturnPreview?: EarlyReturnPreview | null;
+  // Chỉ khách, chỉ khi bấm "chấm dứt do vườn vi phạm" được (BE buildProviderFaultPreview) — null = ẩn nút.
+  providerFaultPreview?: ProviderFaultPreview | null;
   // Khách ĐÃ bấm lấy sớm (cả hai bên) — null với đơn thường.
   earlyReturn?: EarlyReturnView | null;
   // Hạn trả / khách vắng / chờ Admin — null khi chưa có hạn trả, chưa vắng lần nào, chưa từng trễ.
@@ -181,7 +195,12 @@ export interface OrderItem {
 
 // Số tiền của việc lấy sớm (BE early-return-view.ts EarlyReturnAmountsView) — chuỗi số đồng.
 export interface EarlyReturnAmounts {
+  // CUSTOMER_EARLY = khách lấy cây về sớm; PROVIDER_FAULT = khách chấm dứt do vườn bỏ báo cáo kỳ (BE f7549c2).
+  reason?: 'CUSTOMER_EARLY' | 'PROVIDER_FAULT';
   usedDays: number;
+  // Số ngày các kỳ vườn bỏ lỡ bị trừ (lấy sớm thường: 0) và số ngày vườn được trả công = usedDays − missedDaysDeducted.
+  missedDaysDeducted?: number;
+  paidDays?: number;
   durationDays: number;
   // Tiền công phần đã chăm (vườn được tính).
   usedAmount: string;
@@ -189,8 +208,16 @@ export interface EarlyReturnAmounts {
   refundAmount: string;
   // Phí dịch vụ 6% hoàn kèm phần chưa chăm.
   feeRefund: string;
-  // = refundAmount + feeRefund.
+  // Phí lấy cây khách nhận lại (chỉ PROVIDER_FAULT; lấy sớm thường "0").
+  pickupFeeRefunded?: string;
+  // = refundAmount + feeRefund + pickupFeeRefunded.
   customerReceives: string;
+}
+
+// Khối providerFaultPreview (chỉ khách, chỉ khi vườn bỏ báo cáo kỳ liên tiếp ≥ 6 ngày).
+export interface ProviderFaultPreview extends EarlyReturnPreview {
+  // Số ngày của chuỗi kỳ bỏ lỡ liên tiếp hiện tại.
+  missedRunDays: number;
 }
 
 export interface EarlyReturnPreview extends EarlyReturnAmounts {
@@ -274,7 +301,21 @@ export interface DeclinePreview {
   refundAmount: string;
   declaredDepositReturned: string;
   pickupFeeKept: string;
+  // CUSTOMER_DECLINED: vườn giữ phí lấy cây. PROVIDER_CANNOT_SERVE: mọi cây vườn nhận đều gắn cờ rủi ro
+  // → hoàn 100% kể cả phí lấy cây (BE c123795). BE cũ chưa trả trường này.
+  cancelCode?: 'CUSTOMER_DECLINED' | 'PROVIDER_CANNOT_SERVE';
 }
+
+/** Body POST /orders/:id/handover/confirm (BE ConfirmHandoverDto). */
+export interface ConfirmHandoverInput {
+  keepPlantIds?: string[];
+  objectionNote?: string;
+  /** URL ảnh đã tải lên, tối đa HANDOVER_OBJECTION_MAX_PHOTOS. */
+  objectionPhotos?: string[];
+}
+// BE HANDOVER_OBJECTION_MAX_PHOTOS / MaxLength objectionNote.
+export const HANDOVER_OBJECTION_MAX_PHOTOS = 10;
+export const HANDOVER_OBJECTION_NOTE_MAX = 2000;
 
 export interface OrderDisputeSummary {
   id: string;
@@ -461,10 +502,21 @@ export const orderService = {
   },
 
   /**
-   * Khách xác nhận bàn giao cây (POST /orders/:orderId/handover/confirm)
+   * Khách xác nhận bàn giao cây (POST /orders/:orderId/handover/confirm).
+   * keepPlantIds = cây gắn cờ rủi ro khách giữ lại (BE c123795): cây đó không giao vườn, không tính tiền.
+   * Giữ lại hết số cây vườn nhận → BE báo ALL_PLANTS_WITHDRAWN, phải dùng "Không giao cây" (/handover/decline).
    */
-  async confirmHandover(orderId: string): Promise<any> {
-    const response = await apiClient.post(`/orders/${orderId}/handover/confirm`, {});
+  async confirmHandover(orderId: string, opts: ConfirmHandoverInput = {}): Promise<any> {
+    // ConfirmHandoverDto: keepPlantIds (cây gắn cờ khách giữ lại), objectionNote + objectionPhotos (ý kiến khách
+    // không đồng ý chỗ vườn ghi, khoá cùng biên bản làm bằng chứng nếu tranh chấp khi trả cây). Đều tuỳ chọn.
+    const body: Record<string, unknown> = {};
+    if (opts.keepPlantIds && opts.keepPlantIds.length > 0) body.keepPlantIds = opts.keepPlantIds;
+    const note = opts.objectionNote?.trim();
+    if (note) body.objectionNote = note;
+    if (opts.objectionPhotos && opts.objectionPhotos.length > 0) {
+      body.objectionPhotos = opts.objectionPhotos.map((photoUrl) => ({ photoUrl }));
+    }
+    const response = await apiClient.post(`/orders/${orderId}/handover/confirm`, body);
     return response.data;
   },
 
@@ -504,6 +556,20 @@ export const orderService = {
     addonDecisions: { addonId: string; decision: EarlyReturnAddonDecision }[],
   ): Promise<EarlyReturnResult> {
     const response = await apiClient.post<EarlyReturnResult>(`/orders/${orderId}/early-return`, {
+      addonDecisions,
+    });
+    return response.data;
+  },
+
+  /**
+   * Khách chấm dứt do vườn vi phạm (POST /orders/:orderId/provider-fault-termination) — cùng body và kết quả với lấy sớm.
+   * 409: PROVIDER_FAULT_NOT_REACHED | PROVIDER_FAULT_NOT_SUPPORTED | EARLY_RETURN_ALREADY_REQUESTED | RETURN_ABSENCE_PENDING | INVALID_STATE_TRANSITION.
+   */
+  async requestProviderFaultTermination(
+    orderId: string,
+    addonDecisions: { addonId: string; decision: EarlyReturnAddonDecision }[],
+  ): Promise<EarlyReturnResult> {
+    const response = await apiClient.post<EarlyReturnResult>(`/orders/${orderId}/provider-fault-termination`, {
       addonDecisions,
     });
     return response.data;

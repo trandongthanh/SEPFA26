@@ -14,6 +14,7 @@ import {
   EarlyReturnAddonDecision,
   EarlyReturnPreview,
   OrderItem,
+  ProviderFaultPreview,
   orderService,
 } from '../../services/orderService';
 import { formatDateTime, formatVnd, toNumber } from './orderMoney';
@@ -26,12 +27,19 @@ import { formatDateTime, formatVnd, toNumber } from './orderMoney';
  *  - Add-on đã trả mà vườn chưa làm (`paidAddons`): mỗi cái bắt buộc chọn KEEP / CANCEL (thiếu → 400 ADDON_DECISION_REQUIRED).
  *    CANCEL → hoàn ngay đúng số `amount`. Đề xuất đang chờ đồng ý / chờ thanh toán → BE tự đóng.
  *  - Sau khi bấm: khối `earlyReturn` (đứng yên) + hạn vườn trả `returnSchedule.returnDueAt` (24 giờ).
+ * Khách chấm dứt do vườn vi phạm (BE f7549c2, provider-fault.ts):
+ *  - Vườn bỏ báo cáo kỳ liền nhau ≥ 6 ngày → BE trả `providerFaultPreview`. Có khối này thì thẻ đỏ "Chấm dứt do vườn
+ *    vi phạm" THAY thẻ lấy sớm (BE: bấm lấy sớm thường trước thì mất quyền chấm dứt do vườn).
+ *  - POST /orders/:id/provider-fault-termination, cùng body addonDecisions; sau khi bấm `earlyReturn.reason` = PROVIDER_FAULT.
+ *  - Tổng khách nhận lại = customerReceives + tiền bảo đảm khai giá trả lại — cùng một số ở bảng xác nhận, thông báo, thẻ sau khi bấm.
  */
 
 type Decisions = Record<string, EarlyReturnAddonDecision | undefined>;
 
 // Mã lỗi nghĩa là đơn đã đổi ở nơi khác → đóng bảng, tải lại đơn.
 const STALE_CODES = [
+  'PROVIDER_FAULT_NOT_REACHED',
+  'PROVIDER_FAULT_NOT_SUPPORTED',
   'ADDON_DECISION_REQUIRED',
   'EARLY_RETURN_ALREADY_REQUESTED',
   'CARE_ALREADY_DUE',
@@ -51,11 +59,14 @@ interface Props {
   onChanged: () => void;
 }
 
+type Kind = 'EARLY' | 'FAULT';
+
 export const EarlyReturnSection: React.FC<Props> = ({ order, onChanged }) => {
   const [visible, setVisible] = useState(false);
+  const [kind, setKind] = useState<Kind>('EARLY');
   const [opening, setOpening] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const [preview, setPreview] = useState<EarlyReturnPreview | null>(null);
+  const [preview, setPreview] = useState<EarlyReturnPreview | ProviderFaultPreview | null>(null);
   const [decisions, setDecisions] = useState<Decisions>({});
   const [now, setNow] = useState(() => Date.now());
 
@@ -68,6 +79,8 @@ export const EarlyReturnSection: React.FC<Props> = ({ order, onChanged }) => {
 
   // ----- Đã bấm lấy sớm: thẻ thông tin + hạn vườn trả -----
   if (er) {
+    const fault = er.reason === 'PROVIDER_FAULT';
+    const declaredBack = toNumber(order.declaredDepositTotal);
     const dueAt = order.returnSchedule?.returnDueAt ?? null;
     const returning = order.status === 'IN_CARE' || order.status === 'RETURN_IN_PROGRESS';
     const leftMs = dueAt ? new Date(dueAt).getTime() - now : null;
@@ -75,19 +88,34 @@ export const EarlyReturnSection: React.FC<Props> = ({ order, onChanged }) => {
     // Đang chờ chọn giờ giao lại / chờ Admin → khối khách vắng lo phần hạn (hạn trả đã dừng).
     const absent = (order.returnSchedule?.absentCount ?? order.customerAbsentCount ?? 0) > 0;
     return (
-      <View style={styles.doneCard}>
+      <View style={[styles.doneCard, fault && styles.faultDone]}>
         <View style={styles.headRow}>
-          <View style={styles.iconBox}>
-            <Ionicons name="return-down-back-outline" size={18} color="#6027D2" />
+          <View style={[styles.iconBox, fault && styles.iconBoxFault]}>
+            <Ionicons
+              name={fault ? 'alert-circle-outline' : 'return-down-back-outline'}
+              size={fault ? 20 : 18}
+              color={fault ? DANGER : '#6027D2'}
+            />
           </View>
           <View style={{ flex: 1, gap: 2 }}>
-            <Text style={styles.doneTitle}>Bạn đã lấy cây về sớm</Text>
+            <Text style={[styles.doneTitle, fault && { color: DANGER }]}>
+              {fault ? 'Bạn đã chấm dứt do vườn vi phạm' : 'Bạn đã lấy cây về sớm'}
+            </Text>
             <Text style={styles.note}>Yêu cầu lúc {formatDateTime(er.requestedAt)}</Text>
           </View>
         </View>
         <View style={styles.innerBox}>
           <Row label="Đã chăm" value={`${er.usedDays} / ${er.durationDays} ngày`} />
-          <Row label="Được hoàn (công chưa dùng + 6%)" value={formatVnd(er.customerReceives)} accent />
+          {fault ? (
+            <>
+              <Row label="Vườn bỏ báo cáo" value={`−${er.missedDaysDeducted ?? 0} ngày`} danger />
+              <Row label="Hoàn do chấm dứt" value={formatVnd(er.customerReceives)} />
+              {declaredBack > 0 && <Row label="Trả lại tiền bảo đảm khai giá" value={formatVnd(declaredBack)} />}
+              <Row label="Bạn nhận lại" value={formatVnd(toNumber(er.customerReceives) + declaredBack)} total />
+            </>
+          ) : (
+            <Row label="Được hoàn (công chưa dùng + 6%)" value={formatVnd(er.customerReceives)} accent />
+          )}
         </View>
         {returning && dueAt && !absent && (
           <View style={[styles.dueBox, late && styles.dueBoxLate]}>
@@ -107,19 +135,26 @@ export const EarlyReturnSection: React.FC<Props> = ({ order, onChanged }) => {
   }
 
   // ----- Chưa bấm: chỉ hiện khi BE cho phép -----
-  if (!order.earlyReturnPreview || order.status !== 'IN_CARE') return null;
+  // Có providerFaultPreview → thẻ chấm dứt do vườn vi phạm thay thẻ lấy sớm.
+  const faultCard = !!order.providerFaultPreview;
+  if (order.status !== 'IN_CARE' || (!faultCard && !order.earlyReturnPreview)) return null;
 
-  const open = async () => {
+  const open = async (k: Kind) => {
     setOpening(true);
     try {
       // Lấy số mới nhất: số ngày tính theo khối 24 giờ tại lúc xem.
       const fresh = await orderService.getOrderDetail(order.id);
-      if (!fresh.earlyReturnPreview) {
-        Alert.alert('Không còn lấy sớm được', 'Đơn vừa thay đổi trạng thái. Màn hình sẽ tải lại.');
+      const next = k === 'FAULT' ? fresh.providerFaultPreview : fresh.earlyReturnPreview;
+      if (!next) {
+        Alert.alert(
+          k === 'FAULT' ? 'Không còn chấm dứt được' : 'Không còn lấy sớm được',
+          'Đơn vừa thay đổi trạng thái. Màn hình sẽ tải lại.',
+        );
         onChanged();
         return;
       }
-      setPreview(fresh.earlyReturnPreview);
+      setKind(k);
+      setPreview(next);
       setDecisions({});
       setVisible(true);
     } catch (err: any) {
@@ -139,16 +174,21 @@ export const EarlyReturnSection: React.FC<Props> = ({ order, onChanged }) => {
     if (!preview || !allDecided) return;
     setSubmitting(true);
     try {
-      const res = await orderService.requestEarlyReturn(
-        order.id,
-        paidAddons.map((a) => ({ addonId: a.addonId, decision: decisions[a.addonId] as EarlyReturnAddonDecision })),
-      );
+      const body = paidAddons.map((a) => ({ addonId: a.addonId, decision: decisions[a.addonId] as EarlyReturnAddonDecision }));
+      const res =
+        kind === 'FAULT'
+          ? await orderService.requestProviderFaultTermination(order.id, body)
+          : await orderService.requestEarlyReturn(order.id, body);
       setVisible(false);
       const refunded = res.refundedAddons.reduce((sum, a) => sum + toNumber(a.amount), 0);
       let msg = `Nhà vườn sẽ trả cây trước ${formatDateTime(res.returnDueAt)}.`;
-      if (res.earlyReturn) msg += `\nBạn được hoàn ${formatVnd(res.earlyReturn.customerReceives)} khi đơn hoàn tất.`;
+      if (res.earlyReturn)
+        msg +=
+          kind === 'FAULT'
+            ? `\nBạn nhận lại ${formatVnd(toNumber(res.earlyReturn.customerReceives) + toNumber(preview.declaredDepositReturned))} khi nhận lại cây và đơn hoàn tất.`
+            : `\nBạn được hoàn ${formatVnd(res.earlyReturn.customerReceives)} khi đơn hoàn tất.`;
       if (refunded > 0) msg += `\nĐã hoàn ngay ${formatVnd(refunded)} cho dịch vụ thêm bạn huỷ.`;
-      Alert.alert('Đã gửi yêu cầu lấy cây về sớm', msg);
+      Alert.alert(kind === 'FAULT' ? 'Đã chấm dứt do vườn vi phạm' : 'Đã gửi yêu cầu lấy cây về sớm', msg);
       onChanged();
     } catch (err: any) {
       const code = err?.response?.data?.rawCode;
@@ -165,40 +205,102 @@ export const EarlyReturnSection: React.FC<Props> = ({ order, onChanged }) => {
 
   const declared = toNumber(preview?.declaredDepositReturned);
   const total = toNumber(preview?.customerReceives) + declared;
+  const pickupBack = toNumber(preview?.pickupFeeRefunded);
+  const isFault = kind === 'FAULT';
 
   return (
-    <View style={styles.card}>
-      <View style={{ gap: 4 }}>
-        <Text style={styles.cardTitle}>Muốn nhận cây sớm hơn?</Text>
-        <Text style={styles.note}>Bạn được hoàn phần công chưa dùng. Nhà vườn trả cây trong 24 giờ.</Text>
-      </View>
-      <TouchableOpacity style={styles.outlineBtn} onPress={open} disabled={opening} activeOpacity={0.85}>
-        {opening ? (
-          <ActivityIndicator size="small" color="#6027D2" />
-        ) : (
-          <Text style={styles.outlineBtnText}>Lấy cây về sớm</Text>
-        )}
-      </TouchableOpacity>
+    <View style={faultCard ? styles.faultCard : styles.card}>
+      {faultCard ? (
+        <>
+          <View style={styles.headRow}>
+            <View style={[styles.iconBox, styles.iconBoxFault]}>
+              <Ionicons name="alert-circle-outline" size={20} color={DANGER} />
+            </View>
+            <View style={{ flex: 1, gap: 2 }}>
+              <Text style={styles.faultTitle} numberOfLines={1}>
+                Vườn bỏ báo cáo {order.providerFaultPreview?.missedRunDays ?? 0} ngày liền
+              </Text>
+              <Text style={styles.note}>Bạn được chấm dứt hợp đồng, lấy cây về và nhận lại cả phí lấy cây.</Text>
+            </View>
+          </View>
+          <TouchableOpacity
+            style={styles.dangerBtn}
+            onPress={() => open('FAULT')}
+            disabled={opening}
+            activeOpacity={0.85}
+            accessibilityRole="button"
+          >
+            {opening ? (
+              <ActivityIndicator size="small" color={DANGER} />
+            ) : (
+              <Text style={styles.dangerBtnText} numberOfLines={1}>
+                Chấm dứt do vườn vi phạm
+              </Text>
+            )}
+          </TouchableOpacity>
+        </>
+      ) : (
+        <>
+          <View style={{ gap: 4 }}>
+            <Text style={styles.cardTitle}>Muốn nhận cây sớm hơn?</Text>
+            <Text style={styles.note}>Bạn được hoàn phần công chưa dùng. Nhà vườn trả cây trong 24 giờ.</Text>
+          </View>
+          <TouchableOpacity style={styles.outlineBtn} onPress={() => open('EARLY')} disabled={opening} activeOpacity={0.85}>
+            {opening ? (
+              <ActivityIndicator size="small" color="#6027D2" />
+            ) : (
+              <Text style={styles.outlineBtnText}>Lấy cây về sớm</Text>
+            )}
+          </TouchableOpacity>
+        </>
+      )}
 
       <Modal visible={visible} transparent animationType="slide" onRequestClose={() => !submitting && setVisible(false)}>
         <View style={styles.overlay}>
           <View style={styles.sheet}>
             <View style={styles.sheetHeader}>
-              <Text style={styles.sheetTitle}>Lấy cây về sớm?</Text>
+              <Text style={styles.sheetTitle}>{isFault ? 'Chấm dứt do vườn vi phạm?' : 'Lấy cây về sớm?'}</Text>
               <TouchableOpacity onPress={() => setVisible(false)} disabled={submitting}>
                 <Ionicons name="close-circle" size={24} color="#A0AEC0" />
               </TouchableOpacity>
             </View>
             {preview && (
               <ScrollView contentContainerStyle={{ gap: 12 }}>
-                <View style={styles.innerBoxTinted}>
-                  <Row label="Đã chăm" value={`${preview.usedDays} / ${preview.durationDays} ngày`} />
-                  <Row label="Hoàn phần công chưa dùng" value={formatVnd(preview.refundAmount)} />
-                  <Row label="Hoàn phí dịch vụ 6%" value={formatVnd(preview.feeRefund)} />
-                  {declared > 0 && <Row label="Trả lại tiền bảo đảm khai giá" value={formatVnd(declared)} />}
-                  <Row label="Bạn nhận lại" value={formatVnd(total)} total />
-                  <Text style={styles.note}>Tiền về tài khoản của bạn khi nhận lại cây và đơn hoàn tất.</Text>
-                </View>
+                {isFault ? (
+                  <>
+                    <View style={{ gap: 6 }}>
+                      <Text style={styles.groupLabel}>Số ngày</Text>
+                      <View style={styles.innerBoxTinted}>
+                        <Row label="Đã chăm" value={`${preview.usedDays} / ${preview.durationDays} ngày`} />
+                        <Row label="Vườn bỏ báo cáo" value={`−${preview.missedDaysDeducted ?? 0} ngày`} danger />
+                        <Row label="Vườn được trả công" value={`${preview.paidDays ?? 0} ngày`} />
+                      </View>
+                    </View>
+                    <View style={{ gap: 6 }}>
+                      <Text style={styles.groupLabel}>Bạn nhận lại</Text>
+                      <View style={styles.innerBoxTinted}>
+                        <Row
+                          label={`Hoàn tiền công ${preview.durationDays - (preview.paidDays ?? 0)} ngày`}
+                          value={formatVnd(preview.refundAmount)}
+                        />
+                        <Row label="Hoàn phí dịch vụ 6%" value={formatVnd(preview.feeRefund)} />
+                        {pickupBack > 0 && <Row label="Hoàn phí lấy cây" value={formatVnd(pickupBack)} />}
+                        {declared > 0 && <Row label="Trả lại tiền bảo đảm khai giá" value={formatVnd(declared)} />}
+                        <Row label="Tổng" value={formatVnd(total)} total />
+                      </View>
+                      <Text style={styles.note}>Tiền về tài khoản khi bạn nhận lại cây và đơn hoàn tất.</Text>
+                    </View>
+                  </>
+                ) : (
+                  <View style={styles.innerBoxTinted}>
+                    <Row label="Đã chăm" value={`${preview.usedDays} / ${preview.durationDays} ngày`} />
+                    <Row label="Hoàn phần công chưa dùng" value={formatVnd(preview.refundAmount)} />
+                    <Row label="Hoàn phí dịch vụ 6%" value={formatVnd(preview.feeRefund)} />
+                    {declared > 0 && <Row label="Trả lại tiền bảo đảm khai giá" value={formatVnd(declared)} />}
+                    <Row label="Bạn nhận lại" value={formatVnd(total)} total />
+                    <Text style={styles.note}>Tiền về tài khoản của bạn khi nhận lại cây và đơn hoàn tất.</Text>
+                  </View>
+                )}
 
                 {paidAddons.length > 0 && (
                   <View style={{ gap: 8 }}>
@@ -244,8 +346,9 @@ export const EarlyReturnSection: React.FC<Props> = ({ order, onChanged }) => {
                 <View style={styles.warnBox}>
                   <Text style={styles.warnText}>
                     {/* Hạn 24 giờ chỉ bắt đầu khi bấm xác nhận — giờ cụ thể (res.returnDueAt) báo sau khi gửi. */}
-                    Nhà vườn trả cây trong 24 giờ kể từ lúc bạn bấm "Xác nhận lấy sớm". Báo cáo chăm sóc dừng lại; đề xuất
-                    dịch vụ thêm đang chờ bạn đồng ý hoặc chờ thanh toán sẽ tự đóng. Sau khi xác nhận không huỷ được.
+                    {isFault
+                      ? 'Vườn trả cây trong 24 giờ và bị ghi 1 lần bỏ đơn. Sau khi xác nhận không huỷ được.'
+                      : 'Nhà vườn trả cây trong 24 giờ kể từ lúc bạn bấm "Xác nhận lấy sớm". Báo cáo chăm sóc dừng lại; đề xuất dịch vụ thêm đang chờ bạn đồng ý hoặc chờ thanh toán sẽ tự đóng. Sau khi xác nhận không huỷ được.'}
                   </Text>
                 </View>
               </ScrollView>
@@ -255,14 +358,20 @@ export const EarlyReturnSection: React.FC<Props> = ({ order, onChanged }) => {
                 <Text style={styles.cancelBtnText}>Để sau</Text>
               </TouchableOpacity>
               <TouchableOpacity
-                style={[styles.confirmBtn, (!allDecided || submitting) && { opacity: 0.5 }]}
+                style={[
+                  styles.confirmBtn,
+                  isFault && { backgroundColor: DANGER },
+                  (!allDecided || submitting) && { opacity: 0.5 },
+                ]}
                 onPress={submit}
                 disabled={!allDecided || submitting}
               >
                 {submitting ? (
                   <ActivityIndicator size="small" color="#FFFFFF" />
                 ) : (
-                  <Text style={styles.confirmBtnText}>Xác nhận lấy sớm</Text>
+                  <Text style={styles.confirmBtnText} numberOfLines={1}>
+                    {isFault ? 'Xác nhận chấm dứt' : 'Xác nhận lấy sớm'}
+                  </Text>
                 )}
               </TouchableOpacity>
             </View>
@@ -278,15 +387,20 @@ export const EarlyReturnSection: React.FC<Props> = ({ order, onChanged }) => {
   );
 };
 
-const Row: React.FC<{ label: string; value: string; total?: boolean; accent?: boolean }> = ({
+const DANGER = '#B42318';
+
+const Row: React.FC<{ label: string; value: string; total?: boolean; accent?: boolean; danger?: boolean }> = ({
   label,
   value,
   total,
   accent,
+  danger,
 }) => (
   <View style={[styles.row, total && styles.totalRow]}>
     <Text style={total ? styles.totalLabel : styles.rowLabel}>{label}</Text>
-    <Text style={total ? styles.totalValue : [styles.rowValue, accent && { color: '#6027D2' }]}>{value}</Text>
+    <Text style={total ? styles.totalValue : [styles.rowValue, accent && { color: '#6027D2' }, danger && { color: DANGER }]}>
+      {value}
+    </Text>
   </View>
 );
 
@@ -333,6 +447,30 @@ const styles = StyleSheet.create({
   dueBox: { backgroundColor: '#FFFFFF', borderRadius: 12, padding: 12, gap: 4, borderWidth: 1, borderColor: '#ECE7FA' },
   dueBoxLate: { borderColor: '#FECDCA', backgroundColor: '#FEF3F2' },
   dueTitle: { fontSize: 14, fontWeight: '700', color: '#1A202C' },
+  faultCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 16,
+    padding: 14,
+    marginBottom: 14,
+    borderWidth: 1,
+    borderColor: '#FECDCA',
+    gap: 12,
+  },
+  faultDone: { backgroundColor: '#FFFBFA', borderColor: '#FECDCA' },
+  iconBoxFault: { backgroundColor: '#FEE4E2' },
+  faultTitle: { fontSize: 15, fontWeight: '800', color: '#B42318' },
+  groupLabel: { fontSize: 13, fontWeight: '700', color: '#4A5568' },
+  dangerBtn: {
+    minHeight: 46,
+    borderRadius: 12,
+    borderWidth: 1.5,
+    borderColor: '#B42318',
+    backgroundColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 12,
+  },
+  dangerBtnText: { color: '#B42318', fontWeight: '700', fontSize: 15 },
   outlineBtn: {
     minHeight: 46,
     borderRadius: 12,

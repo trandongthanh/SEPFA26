@@ -9,7 +9,16 @@ import { TaskChip } from './CareCalendarView';
  * Lịch chăm của ĐƠN (GET /orders/:id/care-calendar): hàng kỳ báo cáo + việc sắp tới theo ngày thật.
  * Đơn cũ không có bản chụp gói: BE trả configured=false → chỉ còn hàng kỳ báo cáo.
  */
-export default function OrderCarePlan({ orderId, refreshKey }: { orderId: string; refreshKey?: unknown }) {
+export default function OrderCarePlan({
+  orderId,
+  refreshKey,
+  fault = false,
+}: {
+  orderId: string;
+  refreshKey?: unknown;
+  // Khách chấm dứt do vườn vi phạm → kỳ sau lúc chấm dứt ghi "Do khách chấm dứt" thay "Do khách lấy sớm".
+  fault?: boolean;
+}) {
   const [cal, setCal] = useState<OrderCareCalendar | null>(null);
   const [error, setError] = useState(false);
   const [showAll, setShowAll] = useState(false);
@@ -51,7 +60,7 @@ export default function OrderCarePlan({ orderId, refreshKey }: { orderId: string
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
           {periods.map((d) => {
             const r = d.report!;
-            const v = reportStatusView(r);
+            const v = reportStatusView(r, fault);
             return (
               <div key={d.day} className={`rounded-xl border px-3 py-2 ${r.status === 'OPEN' ? 'border-[#6027D2] bg-[#F7F3FF]' : 'border-[#ECE7FA] bg-white'}`}>
                 <div className="flex items-center justify-between gap-2">

@@ -67,6 +67,10 @@ import { useReadToEnd } from '../../components/useReadToEnd';
 import { useOrderLiveRefresh } from '@/lib/useOrderLiveRefresh';
 import dayjs from 'dayjs';
 
+// Phiếu chấm lúc nhận cây (BE c123795): mức Lá / Thân / Rễ và bộ phận ghi trên cờ rủi ro.
+const PART_CONDITION_LABEL: Record<string, string> = { GOOD: 'Tốt', NORMAL: 'Bình thường', POOR: 'Xấu' };
+const RISK_PART_LABEL: Record<string, string> = { LEAF: 'Lá', STEM: 'Thân', ROOT: 'Rễ' };
+
 const CALL_ELIGIBLE_STATUSES = new Set([
   'PENDING_PROVIDER',
   'AGREEMENT_PENDING',
@@ -1338,7 +1342,11 @@ export default function ProviderOrderDetailPage() {
 
             {/* Lịch chăm của đơn (GET /orders/:id/care-calendar) — chỉ khi đơn đã nhận cây */}
             {['IN_CARE', 'RETURN_IN_PROGRESS', 'RETURN_AWAITING_CONFIRM', 'COMPLETED', 'DISPUTED'].includes(order.status) && (
-              <OrderCarePlan orderId={order.id} refreshKey={order.updatedAt} />
+              <OrderCarePlan
+                orderId={order.id}
+                refreshKey={order.updatedAt}
+                fault={order.earlyReturn?.reason === 'PROVIDER_FAULT'}
+              />
             )}
           </div>
 
@@ -1654,12 +1662,24 @@ export default function ProviderOrderDetailPage() {
             </h3>
 
             {/* Cây vườn từ chối lúc nhận: ở lại nhà khách, không tính tiền → không nằm trong danh sách chăm. */}
-            {(order.plants || []).some((p: any) => p.handoverDecision === 'REJECT') && (
+            {/* Cây gắn cờ khách giữ lại khi xác nhận biên bản: BE ghi REJECT + excludedBy CUSTOMER (c123795). */}
+            {(order.plants || []).some((p: any) => p.handoverDecision === 'REJECT' && p.excludedBy !== 'CUSTOMER') && (
               <div className="p-3 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] text-xs text-[#64748B]">
                 Đã từ chối nhận (cây ở lại với khách, không tính tiền):{' '}
                 <span className="font-semibold text-[#475569]">
                   {(order.plants || [])
-                    .filter((p: any) => p.handoverDecision === 'REJECT')
+                    .filter((p: any) => p.handoverDecision === 'REJECT' && p.excludedBy !== 'CUSTOMER')
+                    .map((p: any) => p.name)
+                    .join(', ')}
+                </span>
+              </div>
+            )}
+            {(order.plants || []).some((p: any) => p.excludedBy === 'CUSTOMER') && (
+              <div className="p-3 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] text-xs text-[#64748B]">
+                Khách giữ lại (cây gắn cờ rủi ro, không tính tiền):{' '}
+                <span className="font-semibold text-[#475569]">
+                  {(order.plants || [])
+                    .filter((p: any) => p.excludedBy === 'CUSTOMER')
                     .map((p: any) => p.name)
                     .join(', ')}
                 </span>
@@ -1706,10 +1726,19 @@ export default function ProviderOrderDetailPage() {
                             {plant.handoverDecision === 'ACCEPT_HIGH_RISK' ? 'Nhận rủi ro cao' : 'Tiếp nhận an toàn'}
                           </Tag>
                         </div>
-                        <p className="text-[#4B4764]">
-                          Tình trạng lá: <strong>{assessment.leafCondition || '--'}</strong> | Tình trạng rễ: <strong>{assessment.rootCondition || '--'}</strong>
-                          {assessment.hasPest ? ' | ⚠️ Phát hiện sâu bệnh' : ''}
-                        </p>
+                        {/* Phiếu chấm Lá / Thân / Rễ (BE c123795); bản ghi cũ không có → ẩn. */}
+                        {(assessment.leafCondition || assessment.stemCondition || assessment.rootCondition) && (
+                          <p className="text-[#4B4764]">
+                            Lá: <strong>{PART_CONDITION_LABEL[assessment.leafCondition] ?? '--'}</strong> | Thân:{' '}
+                            <strong>{PART_CONDITION_LABEL[assessment.stemCondition] ?? '--'}</strong> | Rễ:{' '}
+                            <strong>{PART_CONDITION_LABEL[assessment.rootCondition] ?? '--'}</strong>
+                          </p>
+                        )}
+                        {plant.handoverDecision === 'ACCEPT_HIGH_RISK' && (plant.riskParts?.length ?? 0) > 0 && (
+                          <p className="text-[#B45309] font-semibold">
+                            Bộ phận rủi ro: {plant.riskParts.map((r: string) => RISK_PART_LABEL[r] ?? r).join(', ')}
+                          </p>
+                        )}
                         {assessment.note && <p className="text-[#6E6A8A] italic">Ghi chú thẩm định: {assessment.note}</p>}
                         {(assessment.photos?.length ?? 0) > 0 && (
                           <div>

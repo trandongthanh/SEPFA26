@@ -63,6 +63,10 @@ export interface UpsertProfilePayload {
 }
 
 // Body POST /orders/:id/handover/cancel (BE: orders/dto/cancel-handover.dto.ts).
+// Phiếu chấm lúc nhận cây (BE handover-assessment.rules.ts): mức Lá / Thân / Rễ dùng PartCondition của báo cáo kỳ.
+// Bộ phận chấm / ghi trên cờ rủi ro — trùng loại ảnh cận cùng tên.
+export type AssessmentPartKey = 'LEAF' | 'STEM' | 'ROOT';
+
 export type HandoverCancelReasonCode = 'CUSTOMER_ABSENT' | 'PROVIDER_CANNOT_SERVE';
 export const HANDOVER_CANCEL_MAX_PHOTOS = 5;
 export const HANDOVER_CANCEL_REASON_MAX = 500;
@@ -116,6 +120,10 @@ export interface OrderPlantSummary {
   handoverDecision?: string | null;
   // Thẻ chậu LC-XXXX (sinh khi tạo đơn) — null với cây đơn cũ.
   tagCode?: string | null;
+  // Bộ phận ghi trên cờ rủi ro lúc nhận (BE c123795): mỗi kỳ báo cáo phải có ảnh cận bộ phận đó.
+  riskParts?: AssessmentPartKey[] | null;
+  // CUSTOMER = khách giữ lại cây gắn cờ khi xác nhận biên bản (handoverDecision thành REJECT).
+  excludedBy?: 'CUSTOMER' | null;
 }
 
 export interface OrderItem {
@@ -138,6 +146,8 @@ export interface OrderItem {
   handoverStatus?: string | null;
   // Chặng trả cây (cột của đơn, có trong danh sách): lấy sớm, hạn trả, khách vắng, khách bỏ cây.
   serviceEndAt?: string | null;
+  // Khác null = khách chấm dứt do vườn bỏ báo cáo kỳ: tổng ngày các kỳ bỏ lỡ bị trừ (BE f7549c2).
+  faultMissedDays?: number | null;
   returnDueAt?: string | null;
   returnLateAt?: string | null;
   customerAbsentCount?: number;
@@ -314,6 +324,8 @@ export interface CommitmentCheckRow {
   plantId: string | null;
   plantName: string | null;
   met: boolean;
+  // PACKAGE = mục gói cam kết; RISK_FLAG = ảnh cận bộ phận ghi trên cờ rủi ro của cây (BE c123795).
+  source?: 'PACKAGE' | 'RISK_FLAG';
 }
 
 export interface CreateCareReportPhotoPayload {
@@ -540,16 +552,28 @@ export const providerApi = {
     return res.data;
   },
 
-  // Thẩm định cây tại vườn (POST /api/v1/orders/:orderId/handover/plants/:plantId/assess)
+  // Thẩm định cây tại vườn (POST /api/v1/orders/:orderId/handover/plants/:plantId/assess) — khớp AssessPlantDto (BE c123795):
+  // đơn đặt từ 13/12 bắt buộc 3 mức Lá / Thân / Rễ; bộ phận POOR cần ảnh cận đúng evidenceType;
+  // ACCEPT_HIGH_RISK ghi riskParts 1–2 bộ phận đã chấm POOR. checklist chỉ còn cho đơn cũ (tuỳ chọn).
   assessPlant: async (
     orderId: string,
     plantId: string,
     payload: {
-      checklist: Record<string, unknown>;
-      decision: 'ACCEPT' | 'ACCEPT_HIGH_RISK' | 'ADJUST' | 'REJECT';
+      leafCondition?: PartCondition;
+      stemCondition?: PartCondition;
+      rootCondition?: PartCondition;
+      decision: 'ACCEPT' | 'ACCEPT_HIGH_RISK' | 'REJECT';
       isHighRisk: boolean;
-      photos: { photoUrl: string; caption?: string; gpsLat?: number; gpsLng?: number }[];
+      riskParts?: AssessmentPartKey[];
+      photos: {
+        photoUrl: string;
+        caption?: string;
+        evidenceType?: 'OVERVIEW' | AssessmentPartKey;
+        gpsLat?: number;
+        gpsLng?: number;
+      }[];
       note?: string;
+      checklist?: Record<string, unknown>;
     }
   ) => {
     const res = await api.post(`/api/v1/orders/${orderId}/handover/plants/${plantId}/assess`, payload);

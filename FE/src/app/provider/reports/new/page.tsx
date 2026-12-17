@@ -58,10 +58,11 @@ const COMMITMENT_EVIDENCE: Partial<Record<MonitoringCommitment, CareEvidenceType
 // Interceptor api.ts thay message bằng câu chung, mã gốc nằm ở rawCode → đọc mã bằng getApiErrorCode.
 function reportErrorText(err: unknown): string | null {
   const code = getApiErrorCode(err);
-  const data = (err as { response?: { data?: { details?: { item?: string; plantName?: string | null }[] } } })?.response?.data;
+  const data = (err as { response?: { data?: { details?: { item?: string; plantName?: string | null; source?: string }[] } } })?.response?.data;
   switch (code) {
     case 'REPORT_COMMITMENT_MISSING':
-      return 'Còn thiếu mục gói đã cam kết: ' + (data?.details ?? []).map((d) => `${MONITORING_COMMITMENT_LABELS[d.item as MonitoringCommitment] ?? d.item ?? ''}${d.plantName ? ` (${d.plantName})` : ''}`).join(', ') + '.';
+      // source RISK_FLAG = ảnh cận bộ phận ghi trên cờ rủi ro của cây (BE c123795).
+      return 'Còn thiếu ảnh bắt buộc: ' + (data?.details ?? []).map((d) => `${MONITORING_COMMITMENT_LABELS[d.item as MonitoringCommitment] ?? d.item ?? ''}${d.plantName ? ` (${d.plantName}${d.source === 'RISK_FLAG' ? ', cây gắn cờ rủi ro' : ''})` : ''}`).join(', ') + '.';
     case 'REPORT_PHOTO_DUPLICATE':
       return 'Có ảnh bị dùng 2 lần trong báo cáo. Mỗi ô cần một ảnh khác nhau.';
     case 'REPORT_PHOTO_REUSED':
@@ -108,7 +109,16 @@ interface PlantFormDraft {
   budCount?: number;
   flowerCount?: number;
   photos: Record<CareEvidenceType, string[]>;
+  // Bộ phận ghi trên cờ rủi ro lúc nhận: mỗi kỳ bắt buộc ảnh cận bộ phận đó (BE c123795, source RISK_FLAG).
+  riskParts: Array<'LEAF' | 'STEM' | 'ROOT'>;
 }
+
+// Bộ phận cờ rủi ro → mục ảnh cận cùng loại (BE RISK_PART_COMMITMENT).
+const RISK_PART_COMMITMENT: Record<'LEAF' | 'STEM' | 'ROOT', MonitoringCommitment> = {
+  LEAF: 'LEAF_PHOTO',
+  STEM: 'STEM_PHOTO',
+  ROOT: 'ROOT_PHOTO',
+};
 
 /** BE CareReportPlantDto.photos: 1–8 ảnh mỗi cây, mỗi loại được nhiều ảnh. */
 const MAX_PHOTOS_PER_PLANT = 8;
@@ -130,6 +140,7 @@ function createInitialPlantDraft(plant: OrderPlantSummary): PlantFormDraft {
     plantId: plant.id,
     plantName: plant.name,
     tagCode: plant.tagCode ?? null,
+    riskParts: plant.riskParts ?? [],
     speciesName: plant.speciesName,
     substrateMoisture: 'MEDIUM',
     leafCondition: 'GOOD',
@@ -314,9 +325,19 @@ function NewReportPageContent() {
         gaps.push('pH và EC nước tưới');
       }
     }
+    // Cây gắn cờ rủi ro lúc nhận: ảnh cận bộ phận đã ghi, mục gói chưa cam kết (khớp BE dòng RISK_FLAG).
+    for (const d of plantDrafts) {
+      for (const part of d.riskParts) {
+        if (commitments.includes(RISK_PART_COMMITMENT[part])) continue;
+        if (d.photos[part].length === 0) {
+          gaps.push(`${EVIDENCE_LABELS[part]} (${d.plantName}, cây gắn cờ rủi ro)`);
+          keys.add(`${d.plantId}-${part}`);
+        }
+      }
+    }
     if (gaps.length > 0) {
       setMissingKeys(keys);
-      message.error(`Còn thiếu mục gói đã cam kết: ${gaps.join(', ')}.`);
+      message.error(`Còn thiếu ảnh bắt buộc: ${gaps.join(', ')}.`);
       return;
     }
     setMissingKeys(new Set());
@@ -560,6 +581,23 @@ function NewReportPageContent() {
                                   <span className="flex-1 min-w-0 truncate text-[#4B4764]" title={r.label}>{r.label}</span>
                                   {r.source === 'PACKAGE' && <span className="text-[10px] px-1.5 py-0.5 rounded bg-[#F3E8FF] text-[#6027D2] whitespace-nowrap"><span className="sm:hidden">Gói</span><span className="hidden sm:inline">Gói cam kết</span></span>}
                                   <span className={`w-12 text-right whitespace-nowrap font-semibold ${full ? 'text-emerald-600' : 'text-[#8B86A4]'}`}>{r.scope === 'PLANT' ? `${done}/${n} cây` : full ? 'Đủ' : 'Chưa'}</span>
+                                </div>
+                              );
+                            })}
+                            {/* Cây gắn cờ rủi ro lúc nhận: ảnh cận bộ phận đã ghi, gói chưa cam kết mục đó (BE dòng RISK_FLAG). */}
+                            {(['LEAF', 'STEM', 'ROOT'] as const).map((part) => {
+                              if (commitments.includes(RISK_PART_COMMITMENT[part])) return null;
+                              const flagged = plantDrafts.filter((d) => d.riskParts.includes(part));
+                              if (flagged.length === 0) return null;
+                              const done = flagged.filter((d) => d.photos[part].length > 0).length;
+                              const full = done >= flagged.length;
+                              const label = `${EVIDENCE_LABELS[part]}: ${flagged.map((d) => d.plantName).join(', ')}`;
+                              return (
+                                <div key={`risk-${part}`} className="flex items-center gap-3 py-1.5 text-xs">
+                                  <span className={`w-4 h-4 shrink-0 rounded-full flex items-center justify-center text-[10px] ${full ? 'bg-emerald-500 text-white' : 'border border-[#C9C2E0]'}`}>{full ? '✓' : ''}</span>
+                                  <span className="flex-1 min-w-0 truncate text-[#4B4764]" title={label}>{label}</span>
+                                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-[#FFF4E0] text-[#A35A00] whitespace-nowrap"><span className="sm:hidden">Rủi ro</span><span className="hidden sm:inline">Cây rủi ro</span></span>
+                                  <span className={`w-12 text-right whitespace-nowrap font-semibold ${full ? 'text-emerald-600' : 'text-[#8B86A4]'}`}>{`${done}/${flagged.length} cây`}</span>
                                 </div>
                               );
                             })}
@@ -862,6 +900,7 @@ function NewReportPageContent() {
                                 const isRequired =
                                   type === 'OVERVIEW' ||
                                   committedPhoto ||
+                                  draft.riskParts.some((part) => part === type) ||
                                   (type === 'LEAF' && draft.leafCondition === 'POOR') ||
                                   (type === 'STEM' && draft.stemCondition === 'POOR') ||
                                   (type === 'ROOT' && draft.rootCondition === 'POOR');

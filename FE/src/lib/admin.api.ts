@@ -546,6 +546,9 @@ export interface DisputeEarlyReturn {
   durationDays: number;
   usedAmount: string;
   refundPerPlant: string;
+  // Chấm dứt do vườn bỏ báo cáo kỳ (BE f7549c2): ngày bị trừ (lấy sớm thường 0) và ngày được trả công.
+  missedDays?: number;
+  paidDays?: number;
 }
 
 export interface AdminDisputeDetail {

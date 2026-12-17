@@ -165,6 +165,8 @@ const ERROR_CODE_MAP: Record<string, string> = {
   // Lấy cây về sớm (POST /orders/:id/early-return)
   ADDON_DECISION_REQUIRED: 'Vui lòng chọn Giữ hoặc Huỷ cho từng dịch vụ thêm đã thanh toán. Danh sách có thể vừa thay đổi, hãy tải lại đơn.',
   EARLY_RETURN_ALREADY_REQUESTED: 'Bạn đã yêu cầu lấy cây về sớm cho đơn này rồi.',
+  PROVIDER_FAULT_NOT_REACHED: 'Vườn chưa bỏ báo cáo đủ 6 ngày liền nên chưa chấm dứt được.',
+  PROVIDER_FAULT_NOT_SUPPORTED: 'Đơn này đặt trước khi có luật giám sát nên không chấm dứt do vườn vi phạm được.',
   CARE_ALREADY_DUE: 'Gói chăm sóc đã tới hạn. Nhà vườn sẽ trả cây theo lịch bình thường.',
   RETURN_ABSENCE_PENDING: 'Nhà vườn đã báo không gặp được bạn khi trả cây. Hãy chọn giờ giao lại thay vì lấy sớm.',
   // Chọn giờ giao lại (POST /orders/:id/return/reschedule)
@@ -202,6 +204,10 @@ const ERROR_CODE_MAP: Record<string, string> = {
   REFUND_BANK_ACCOUNT_REQUIRED: 'Vui lòng cập nhật đầy đủ thông tin tài khoản ngân hàng (Tên ngân hàng, Số TK, Tên chủ TK) trong Hồ sơ cá nhân để nhận tiền hoàn/bồi thường trước khi mở khiếu nại.',
   DISPUTE_WINDOW_CLOSED: 'Đã quá thời hạn 48 giờ để mở khiếu nại tranh chấp.',
   PLANT_NOT_IN_CARE: 'Chậu cây được chọn không nằm trong danh sách chăm sóc của đơn hàng.',
+  // Xác nhận biên bản nhận cây kèm cây giữ lại (BE c123795 — /handover/confirm keepPlantIds)
+  PLANT_NOT_FLAGGED: 'Chỉ giữ lại được cây vườn nhận kèm rủi ro. Vui lòng tải lại biên bản.',
+  ALL_PLANTS_WITHDRAWN: 'Bạn đang giữ lại tất cả cây. Hãy chọn "Không giao cây" thay vì xác nhận bàn giao.',
+  KEEP_PLANTS_NOT_SUPPORTED: 'Đơn này không hỗ trợ giữ lại cây gắn cờ. Hãy xác nhận bàn giao hoặc chọn "Không giao cây".',
   DISPUTE_ALREADY_OPENED: 'Đơn hàng này đã mở khiếu nại trước đó.',
   DISPUTE_NOT_FOUND: 'Không tìm thấy tranh chấp của đơn này. Vui lòng tải lại đơn.',
   DISPUTE_CLOSED: 'Tranh chấp đã kết thúc nên không nộp thêm ảnh được nữa.',

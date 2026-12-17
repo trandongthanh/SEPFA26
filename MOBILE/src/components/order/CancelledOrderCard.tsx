@@ -77,7 +77,10 @@ export const CancelledOrderCard: React.FC<Props> = ({ order }) => {
   const [title, detail] =
     code === 'PROVIDER_NO_SHOW'
       ? noShowCopy(order.cancelledBy)
-      : CUSTOMER_COPY[code] ?? ['Đơn đã bị huỷ', ''];
+      : code === 'PROVIDER_CANNOT_SERVE' && (order.plants ?? []).some((p) => p.handoverDecision === 'ACCEPT_HIGH_RISK')
+        ? // BE c123795: mọi cây vườn nhận đều gắn cờ rủi ro, bạn không giao cây → tính như vườn không nhận.
+          (['Mọi cây vườn nhận đều kèm rủi ro', 'Bạn không giao cây nên được hoàn đủ, kể cả phí lấy cây.'] as const)
+        : CUSTOMER_COPY[code] ?? ['Đơn đã bị huỷ', ''];
   const by = order.cancelledBy ? WHO[order.cancelledBy] : null;
   const meta = [formatDateTime(order.cancelledAt), by].filter(Boolean).join(' · ');
   // Câu hệ thống ghi đã nằm trong tiêu đề → chỉ hiện ghi chú người bấm huỷ tự gõ.

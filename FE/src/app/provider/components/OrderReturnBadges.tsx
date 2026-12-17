@@ -12,6 +12,8 @@ import dayjs from 'dayjs';
 export interface OrderReturnFields {
   status: string;
   serviceEndAt?: string | null;
+  // Khách chấm dứt do vườn bỏ báo cáo kỳ (BE f7549c2): tổng ngày bị trừ; null = lấy sớm thường / đơn thường.
+  faultMissedDays?: number | null;
   returnDueAt?: string | null;
   returnLateAt?: string | null;
   customerAbsentCount?: number;
@@ -54,7 +56,8 @@ export function OrderReturnTags({ order }: { order: OrderReturnFields }) {
   const late = !!order.returnLateAt && LATE_VISIBLE.includes(order.status);
   return (
     <>
-      {order.serviceEndAt && !abandoned && <Pill tone="purple">Khách lấy cây về sớm</Pill>}
+      {order.serviceEndAt && !abandoned && order.faultMissedDays == null && <Pill tone="purple">Khách lấy cây về sớm</Pill>}
+      {order.serviceEndAt && !abandoned && order.faultMissedDays != null && <Pill tone="red">Khách chấm dứt do vi phạm</Pill>}
       {absent > 0 && !abandoned && <Pill tone={absent >= 2 ? 'red' : 'amber'}>Khách vắng {absent}/2</Pill>}
       {late && <Pill tone="red">Trả trễ</Pill>}
       {abandoned && <Pill tone="red">Khách bỏ cây</Pill>}

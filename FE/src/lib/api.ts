@@ -187,7 +187,7 @@ const FE_ERROR_CODE_MAP: Record<string, string> = {
   ADDON_OPEN: 'Còn dịch vụ thêm khách đã thanh toán. Hãy báo hoàn tất hoặc trả lại tiền dịch vụ đó trước khi trả cây.',
   ADDON_AWAITING_PAYMENT: 'Còn dịch vụ thêm khách đã đồng ý và đang trong 24 giờ thanh toán. Chờ khách thanh toán hoặc hết hạn rồi mới trả cây.',
   ADDON_INVALID_STATE: 'Dịch vụ thêm này không còn ở trạng thái thực hiện được thao tác này. Vui lòng tải lại trang.',
-  ADDON_BLOCKED_RETURNING: 'Khách đã bấm lấy cây về sớm hoặc vườn đã báo khách vắng, không đề xuất thêm dịch vụ được nữa.',
+  ADDON_BLOCKED_RETURNING: 'Khách đã lấy cây về sớm hoặc chấm dứt đơn, hoặc vườn đã báo khách vắng, không đề xuất thêm dịch vụ được nữa.',
   // Trả cây: khách vắng / chờ khách chọn giờ / chờ Admin (handover.service — return/start, return/cancel)
   AWAITING_REDELIVERY_TIME: 'Khách vắng 1 lần và chưa chọn giờ giao lại. Chờ khách chọn giờ rồi mới bắt đầu trả cây.',
   AWAITING_ADMIN_REVIEW: 'Đơn đang chờ Admin xét "khách bỏ cây", chưa bắt đầu trả cây được.',
@@ -204,6 +204,14 @@ const FE_ERROR_CODE_MAP: Record<string, string> = {
   TRANSACTION_NOT_REFUNDABLE: 'Khoản tiền này đã được ghi vào đơn nên không hoàn ở đây.',
   UNMATCHED_TRANSACTION_NOT_FOUND: 'Không tìm thấy khoản tiền chưa khớp này.',
   PLANT_NOT_IN_CARE: 'Chậu cây này không thuộc danh sách đang chăm sóc.',
+  // Thẩm định nhận cây: phiếu chấm Lá / Thân / Rễ + cờ rủi ro (BE c123795 — handover/plants/:id/assess)
+  ASSESSMENT_CONDITIONS_REQUIRED: 'Vui lòng chấm đủ Lá, Thân và Rễ.',
+  PART_PHOTO_REQUIRED: 'Bộ phận chấm Xấu cần ảnh cận đúng bộ phận đó.',
+  RISK_PARTS_REQUIRED: 'Nhận rủi ro cao cần chọn bộ phận rủi ro.',
+  RISK_PARTS_TOO_MANY: 'Chỉ ghi tối đa 2 bộ phận rủi ro. Cả 3 bộ phận đều xấu thì nên Từ chối.',
+  RISK_PART_NOT_POOR: 'Bộ phận rủi ro phải là bộ phận đã chấm Xấu.',
+  RISK_PARTS_NOT_ALLOWED: 'Chỉ ghi bộ phận rủi ro khi chọn Nhận, rủi ro cao.',
+  HIGH_RISK_FLAG_MISMATCH: 'Quyết định và cờ rủi ro không khớp. Vui lòng chọn lại quyết định.',
   REPORT_PLANTS_MISMATCH: 'Danh sách cây trong báo cáo không khớp với các cây đang chăm sóc của đơn hàng.',
   PLANT_PHOTO_REQUIRED: 'Mỗi cây cần ảnh toàn cảnh; bộ phận đánh giá Kém hoặc có sâu bệnh cần thêm ảnh cận tương ứng.',
   CARE_ACTIVITY_INVALID: 'Vui lòng nhập đầy đủ lượng nước khi đã tưới hoặc loại phân khi đã bón.',

@@ -188,8 +188,10 @@ export const CustomerCancelSection: React.FC<Props> = ({ order, onChanged, openS
     // Đơn đã thanh toán: giờ hẹn, mốc huỷ miễn phí, hạn tự huỷ nằm ở thẻ "Lịch lấy cây" (PickupScheduleNotice).
     hint = order.handover?.customerConfirmDueAt ? (
       <Text style={styles.note}>
-        Hạn trả lời biên bản: {formatDateTime(order.handover.customerConfirmDueAt)}. Không giao cây thì vườn giữ
-        phí lấy cây.
+        Hạn trả lời biên bản: {formatDateTime(order.handover.customerConfirmDueAt)}.{' '}
+        {order.declinePreview?.cancelCode === 'PROVIDER_CANNOT_SERVE'
+          ? 'Không giao cây thì bạn được hoàn đủ, kể cả phí lấy cây.'
+          : 'Không giao cây thì vườn giữ phí lấy cây.'}
       </Text>
     ) : null;
   }
@@ -212,9 +214,15 @@ export const CustomerCancelSection: React.FC<Props> = ({ order, onChanged, openS
       const refund = toNumber(declinePrev.refundAmount);
       const declared = toNumber(declinePrev.declaredDepositReturned);
       const kept = toNumber(declinePrev.pickupFeeKept);
+      // Mọi cây vườn nhận đều gắn cờ rủi ro → tính như vườn không nhận: hoàn 100% (BE c123795).
+      const providerFault = declinePrev.cancelCode === 'PROVIDER_CANNOT_SERVE';
       return (
         <>
-          <Box tone="warn">Vườn đã tới nơi và khám cây nên vườn giữ phí lấy cây.</Box>
+          {providerFault ? (
+            <Box tone="ok">Mọi cây vườn nhận đều kèm rủi ro nên bạn được hoàn đủ, kể cả phí lấy cây.</Box>
+          ) : (
+            <Box tone="warn">Vườn đã tới nơi và khám cây nên vườn giữ phí lấy cây.</Box>
+          )}
           <Row label="Hoàn tiền đơn" value={formatVnd(refund)} />
           {declared > 0 && <Row label="Trả lại tiền bảo đảm khai giá" value={formatVnd(declared)} />}
           {kept > 0 && <Row label="Vườn giữ (phí lấy cây)" value={formatVnd(kept)} />}
