@@ -39,6 +39,18 @@ const HANDOVER_STATUS_LABELS: Record<string, string> = {
   DISPUTED: 'Đang tranh chấp',
   CANCELLED: 'Đã huỷ',
 };
+
+// Phiếu chấm lúc nhận cây: đơn mới BE ghi tóm tắt { leaf, stem, root } (GOOD | NORMAL | POOR) vào checklist (c123795).
+const PART_CONDITION_LABEL: Record<string, string> = { GOOD: 'Tốt', NORMAL: 'Bình thường', POOR: 'Xấu' };
+function conditionSummary(checklist: Record<string, unknown> | null | undefined) {
+  const parts = [
+    ['Lá', checklist?.leaf],
+    ['Thân', checklist?.stem],
+    ['Rễ', checklist?.root],
+  ] as const;
+  const known = parts.filter(([, v]) => typeof v === 'string' && PART_CONDITION_LABEL[v]);
+  return known.length > 0 ? known : null;
+}
 const fmtDate = (value: string | null | undefined) =>
   value ? dayjs(value).format('DD/MM/YYYY HH:mm') : '—';
 
@@ -150,6 +162,16 @@ function HandoverBlock({
             {plantName(assessment.plantId) || 'Cây'}{' '}
             <span className="font-normal text-[#8B86A4]">· {fmtDate(assessment.assessedAt)}</span>
           </div>
+          {conditionSummary(assessment.checklist) && (
+            <div className="flex flex-wrap gap-x-3 gap-y-0.5">
+              {conditionSummary(assessment.checklist)!.map(([label, v]) => (
+                <span key={label} className="text-[11px] text-[#4B4764] whitespace-nowrap">
+                  {label}:{' '}
+                  <b className={v === 'POOR' ? 'text-[#B42318]' : undefined}>{PART_CONDITION_LABEL[v as string]}</b>
+                </span>
+              ))}
+            </div>
+          )}
           {assessment.note && <p className="text-xs text-[#4B4764] m-0">{assessment.note}</p>}
           <PhotoGrid photos={assessment.photos} />
         </div>

@@ -48,7 +48,14 @@ function CommitmentCheck({ rows }: { rows: CommitmentCheckRow[] }) {
           <div key={id ?? 'report'} className="flex items-center gap-3 py-1.5 text-xs">
             <span className="flex-1 min-w-0 truncate text-[#4B4764]">{name ?? 'Nước tưới'}</span>
             {rows.filter((r) => r.plantId === id).map((r) => (
-              <span key={r.code} className={`whitespace-nowrap font-semibold ${r.met ? 'text-emerald-600' : 'text-rose-600'}`}>{short(r.code)} {r.met ? '✓' : '✗'}</span>
+              <span
+                key={`${r.code}-${r.source ?? 'PACKAGE'}`}
+                title={r.source === 'RISK_FLAG' ? 'Ảnh cận bộ phận ghi trên cờ rủi ro lúc nhận cây' : undefined}
+                className={`whitespace-nowrap font-semibold ${r.met ? 'text-emerald-600' : 'text-rose-600'}`}
+              >
+                {short(r.code)}
+                {r.source === 'RISK_FLAG' ? ' (rủi ro)' : ''} {r.met ? '✓' : '✗'}
+              </span>
             ))}
           </div>
         ))}

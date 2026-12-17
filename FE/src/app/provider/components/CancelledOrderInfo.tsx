@@ -81,6 +81,8 @@ export interface CancelledOrderSource {
   } | null;
   // Lệnh chi trả về vườn (BE providerDisbursements) — lấy lệnh PAYOUT = phí lấy cây vườn giữ.
   providerDisbursements?: ProviderDisbursement[] | null;
+  // Để phân biệt PROVIDER_CANNOT_SERVE do mọi cây vườn nhận đều gắn cờ rủi ro (BR-191, c123795).
+  plants?: { handoverDecision?: string | null }[] | null;
 }
 
 export default function CancelledOrderInfo({ order }: { order: CancelledOrderSource }) {
@@ -88,7 +90,12 @@ export default function CancelledOrderInfo({ order }: { order: CancelledOrderSou
 
   const code = order.cancelCode ?? '';
   const known = code === 'PROVIDER_NO_SHOW' ? noShowCopy(order.cancelledBy) : PROVIDER_COPY[code];
-  const [title, detail, fault] = known ?? ['Đơn đã bị huỷ', '', false];
+  // BE c123795: khách không giao / im lặng khi mọi cây vườn nhận đều gắn cờ rủi ro cũng ghi PROVIDER_CANNOT_SERVE.
+  const allFlagged =
+    code === 'PROVIDER_CANNOT_SERVE' && (order.plants ?? []).some((p) => p.handoverDecision === 'ACCEPT_HIGH_RISK');
+  const [title, detail, fault] = allFlagged
+    ? ['Mọi cây vườn nhận đều gắn cờ rủi ro', 'Khách không giao cây nên được hoàn đủ. Vườn bị tính 1 lần bỏ đơn.', true]
+    : (known ?? ['Đơn đã bị huỷ', '', false]);
   const meta = [
     order.cancelledAt ? dayjs(order.cancelledAt).format('HH:mm DD/MM/YYYY') : null,
     order.cancelledBy ? WHO[order.cancelledBy] : null,
