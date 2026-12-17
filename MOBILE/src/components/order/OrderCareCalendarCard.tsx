@@ -10,7 +10,8 @@ type Report = NonNullable<OrderCareCalendar['days'][number]['report']>;
  * Nhãn kỳ báo cáo cho khách. Kỳ CANCELLED (BE: chưa nộp, không tính): nhãn "Không tính" + lý do ở dòng dưới,
  * viết theo góc nhìn của khách (EARLY_RETURN = chính khách bấm lấy sớm).
  */
-const statusView = (r: Report): { label: string; color: string; bg: string; note?: string } => {
+// fault = khách chấm dứt do vườn vi phạm: BE vẫn trả cancelReason EARLY_RETURN cho các kỳ sau lúc chấm dứt.
+const statusView = (r: Report, fault = false): { label: string; color: string; bg: string; note?: string } => {
   switch (r.status) {
     case 'SUBMITTED':
       return { label: r.isLate ? 'Đã nộp (trễ)' : 'Đã nộp', color: '#16A34A', bg: '#DCFCE7' };
@@ -27,7 +28,9 @@ const statusView = (r: Report): { label: string; color: string; bg: string; note
         bg: '#F1F5F9',
         note:
           r.cancelReason === 'EARLY_RETURN'
-            ? 'Do bạn lấy cây về sớm'
+            ? fault
+              ? 'Do bạn chấm dứt đơn'
+              : 'Do bạn lấy cây về sớm'
             : 'Đơn đã kết thúc trước hạn nộp',
       };
     default:
@@ -36,7 +39,11 @@ const statusView = (r: Report): { label: string; color: string; bg: string; note
 };
 
 /** Lịch chăm của đơn (GET /orders/:id/care-calendar): các kỳ báo cáo + việc vườn làm hôm nay / sắp tới. */
-export const OrderCareCalendarCard: React.FC<{ orderId: string; refreshKey?: unknown }> = ({ orderId, refreshKey }) => {
+export const OrderCareCalendarCard: React.FC<{ orderId: string; refreshKey?: unknown; fault?: boolean }> = ({
+  orderId,
+  refreshKey,
+  fault = false,
+}) => {
   const [cal, setCal] = useState<OrderCareCalendar | null>(null);
   const [showAll, setShowAll] = useState(false);
 
@@ -66,7 +73,7 @@ export const OrderCareCalendarCard: React.FC<{ orderId: string; refreshKey?: unk
       <Text style={styles.h}>Kỳ báo cáo</Text>
       {periods.map((d) => {
         const r = d.report!;
-        const v = statusView(r);
+        const v = statusView(r, fault);
         return (
           <View key={d.day} style={styles.periodRow}>
             <View style={styles.flex}>

@@ -61,9 +61,11 @@ export function returnNoticeOf(order: OrderItem, now = Date.now()): ReturnNotice
     return { tag: 'Đã vắng 1 lần', tone: 'info', hint: `Nhà vườn giao lại lúc ${formatDateTime(order.redeliveryAt)}`, needsAction: false };
   }
   if (order.serviceEndAt) {
+    // Khách chấm dứt do vườn bỏ báo cáo kỳ (BE f7549c2): cột faultMissedDays khác null.
+    const fault = order.faultMissedDays !== null && order.faultMissedDays !== undefined;
     return {
-      tag: 'Lấy cây về sớm',
-      tone: 'info',
+      tag: fault ? 'Chấm dứt do vườn vi phạm' : 'Lấy cây về sớm',
+      tone: fault ? 'danger' : 'info',
       hint: order.returnDueAt ? `Nhà vườn trả cây trước ${formatDateTime(order.returnDueAt)}` : 'Nhà vườn đang chuẩn bị trả cây',
       needsAction: false,
     };

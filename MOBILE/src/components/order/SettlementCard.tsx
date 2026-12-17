@@ -13,6 +13,8 @@ export function describeDisbursement(type: string, order: OrderItem): { title: s
   switch (type) {
     case 'REFUND':
       if (disputed) return { title: 'Hoàn tiền dịch vụ', reason: 'Theo kết quả tranh chấp · đã gồm phí 6%' };
+      if (order.earlyReturn?.reason === 'PROVIDER_FAULT')
+        return { title: 'Hoàn tiền dịch vụ', reason: 'Phần công không trả vườn và phí lấy cây (vườn vi phạm) · đã gồm phí 6%' };
       if (order.earlyReturn) return { title: 'Hoàn tiền dịch vụ', reason: 'Phần công chưa dùng khi bạn lấy cây về sớm · đã gồm phí 6%' };
       return { title: 'Hoàn tiền dịch vụ', reason: 'Cây vườn không nhận hoặc đơn bị huỷ · đã gồm phí 6%' };
     case 'COMPENSATION':
@@ -56,7 +58,12 @@ export const SettlementCard: React.FC<Props> = ({ order }) => {
   if (toNumber(s.declaredDeposit) > 0) payRows.push(['Tiền bảo đảm khai giá', s.declaredDeposit]);
 
   const backRows: Array<[string, string]> = [];
-  if (toNumber(s.refundAmount) > 0) backRows.push(['Tiền hoàn (đã gồm 6%)', s.refundAmount]);
+  // Chấm dứt do vườn vi phạm: refundAmount của BE đã gồm phí lấy cây hoàn về khách (BE f7549c2).
+  if (toNumber(s.refundAmount) > 0)
+    backRows.push([
+      order.earlyReturn?.reason === 'PROVIDER_FAULT' ? 'Tiền hoàn (gồm 6% và phí lấy cây)' : 'Tiền hoàn (đã gồm 6%)',
+      s.refundAmount,
+    ]);
   if (toNumber(s.compensationAmount) > 0) backRows.push(['Tiền đền giá trị cây', s.compensationAmount]);
   if (toNumber(s.declaredDepositReturned) > 0)
     backRows.push(['Tiền bảo đảm khai giá đã trả lại', s.declaredDepositReturned]);

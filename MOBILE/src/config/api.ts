@@ -165,6 +165,8 @@ const ERROR_CODE_MAP: Record<string, string> = {
   // Lấy cây về sớm (POST /orders/:id/early-return)
   ADDON_DECISION_REQUIRED: 'Vui lòng chọn Giữ hoặc Huỷ cho từng dịch vụ thêm đã thanh toán. Danh sách có thể vừa thay đổi, hãy tải lại đơn.',
   EARLY_RETURN_ALREADY_REQUESTED: 'Bạn đã yêu cầu lấy cây về sớm cho đơn này rồi.',
+  PROVIDER_FAULT_NOT_REACHED: 'Vườn chưa bỏ báo cáo đủ 6 ngày liền nên chưa chấm dứt được.',
+  PROVIDER_FAULT_NOT_SUPPORTED: 'Đơn này đặt trước khi có luật giám sát nên không chấm dứt do vườn vi phạm được.',
   CARE_ALREADY_DUE: 'Gói chăm sóc đã tới hạn. Nhà vườn sẽ trả cây theo lịch bình thường.',
   RETURN_ABSENCE_PENDING: 'Nhà vườn đã báo không gặp được bạn khi trả cây. Hãy chọn giờ giao lại thay vì lấy sớm.',
   // Chọn giờ giao lại (POST /orders/:id/return/reschedule)

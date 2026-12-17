@@ -171,6 +171,8 @@ export interface OrderItem {
   // Cột của đơn (có cả trong danh sách đơn).
   serviceEndAt?: string | null;
   returnDueAt?: string | null;
+  // Khách chấm dứt do vườn vi phạm: tổng ngày các kỳ bỏ lỡ bị trừ (BE f7549c2); null = lấy sớm thường / đơn thường.
+  faultMissedDays?: number | null;
   customerAbsentCount?: number;
   absentReportedAt?: string | null;
   redeliveryAt?: string | null;
@@ -181,6 +183,8 @@ export interface OrderItem {
   plantsCollectedAt?: string | null;
   // Chỉ khách, chỉ khi bấm "lấy cây về sớm" được (BE buildEarlyReturnPreview) — null = ẩn nút.
   earlyReturnPreview?: EarlyReturnPreview | null;
+  // Chỉ khách, chỉ khi bấm "chấm dứt do vườn vi phạm" được (BE buildProviderFaultPreview) — null = ẩn nút.
+  providerFaultPreview?: ProviderFaultPreview | null;
   // Khách ĐÃ bấm lấy sớm (cả hai bên) — null với đơn thường.
   earlyReturn?: EarlyReturnView | null;
   // Hạn trả / khách vắng / chờ Admin — null khi chưa có hạn trả, chưa vắng lần nào, chưa từng trễ.
@@ -191,7 +195,12 @@ export interface OrderItem {
 
 // Số tiền của việc lấy sớm (BE early-return-view.ts EarlyReturnAmountsView) — chuỗi số đồng.
 export interface EarlyReturnAmounts {
+  // CUSTOMER_EARLY = khách lấy cây về sớm; PROVIDER_FAULT = khách chấm dứt do vườn bỏ báo cáo kỳ (BE f7549c2).
+  reason?: 'CUSTOMER_EARLY' | 'PROVIDER_FAULT';
   usedDays: number;
+  // Số ngày các kỳ vườn bỏ lỡ bị trừ (lấy sớm thường: 0) và số ngày vườn được trả công = usedDays − missedDaysDeducted.
+  missedDaysDeducted?: number;
+  paidDays?: number;
   durationDays: number;
   // Tiền công phần đã chăm (vườn được tính).
   usedAmount: string;
@@ -199,8 +208,16 @@ export interface EarlyReturnAmounts {
   refundAmount: string;
   // Phí dịch vụ 6% hoàn kèm phần chưa chăm.
   feeRefund: string;
-  // = refundAmount + feeRefund.
+  // Phí lấy cây khách nhận lại (chỉ PROVIDER_FAULT; lấy sớm thường "0").
+  pickupFeeRefunded?: string;
+  // = refundAmount + feeRefund + pickupFeeRefunded.
   customerReceives: string;
+}
+
+// Khối providerFaultPreview (chỉ khách, chỉ khi vườn bỏ báo cáo kỳ liên tiếp ≥ 6 ngày).
+export interface ProviderFaultPreview extends EarlyReturnPreview {
+  // Số ngày của chuỗi kỳ bỏ lỡ liên tiếp hiện tại.
+  missedRunDays: number;
 }
 
 export interface EarlyReturnPreview extends EarlyReturnAmounts {
@@ -539,6 +556,20 @@ export const orderService = {
     addonDecisions: { addonId: string; decision: EarlyReturnAddonDecision }[],
   ): Promise<EarlyReturnResult> {
     const response = await apiClient.post<EarlyReturnResult>(`/orders/${orderId}/early-return`, {
+      addonDecisions,
+    });
+    return response.data;
+  },
+
+  /**
+   * Khách chấm dứt do vườn vi phạm (POST /orders/:orderId/provider-fault-termination) — cùng body và kết quả với lấy sớm.
+   * 409: PROVIDER_FAULT_NOT_REACHED | PROVIDER_FAULT_NOT_SUPPORTED | EARLY_RETURN_ALREADY_REQUESTED | RETURN_ABSENCE_PENDING | INVALID_STATE_TRANSITION.
+   */
+  async requestProviderFaultTermination(
+    orderId: string,
+    addonDecisions: { addonId: string; decision: EarlyReturnAddonDecision }[],
+  ): Promise<EarlyReturnResult> {
+    const response = await apiClient.post<EarlyReturnResult>(`/orders/${orderId}/provider-fault-termination`, {
       addonDecisions,
     });
     return response.data;

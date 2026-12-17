@@ -1474,7 +1474,11 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
             {/* Lịch chăm của đơn (GET /orders/:id/care-calendar) — chỉ khi đơn đã nhận cây */}
             {['IN_CARE', 'RETURN_IN_PROGRESS', 'RETURN_AWAITING_CONFIRM', 'COMPLETED', 'DISPUTED'].includes(order.status) && (
               <View style={styles.careCalendarWrap}>
-                <OrderCareCalendarCard orderId={order.id} refreshKey={order.status} />
+                <OrderCareCalendarCard
+                  orderId={order.id}
+                  refreshKey={order.status}
+                  fault={order.earlyReturn?.reason === 'PROVIDER_FAULT'}
+                />
               </View>
             )}
 
@@ -1844,7 +1848,9 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
                               : ad.expiredReason === 'ORDER_RETURNING'
                               ? 'Đơn hàng đã chuyển sang giai đoạn trả cây.'
                               : ad.expiredReason === 'EARLY_RETURN'
-                              ? 'Bạn đã yêu cầu lấy cây về sớm nên đề xuất tự đóng.'
+                              ? order.earlyReturn?.reason === 'PROVIDER_FAULT'
+                                ? 'Bạn đã chấm dứt đơn do vườn vi phạm nên đề xuất tự đóng.'
+                                : 'Bạn đã yêu cầu lấy cây về sớm nên đề xuất tự đóng.'
                               : ad.expiredReason === 'NOT_PAID'
                               ? 'Quá hạn thanh toán.'
                               : 'Hết thời gian phản hồi.'}
