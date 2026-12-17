@@ -98,6 +98,7 @@ import { assertTransition, type OrderStatus } from './order-status';
 import {
   buildEarlyReturnPreview,
   buildEarlyReturnView,
+  buildProviderFaultPreview,
 } from './early-return-view';
 import { buildAbandonment, buildReturnSchedule } from './return-schedule-view';
 import {
@@ -1060,6 +1061,11 @@ export class OrdersService {
       earlyReturnPreview:
         role === 'CUSTOMER'
           ? await buildEarlyReturnPreview(this.dataSource.manager, order, now)
+          : null,
+      // Xem trước "chấm dứt do vườn vi phạm" (vườn bỏ báo cáo kỳ liên tiếp ≥ 6 ngày) — chỉ khách, chỉ khi bấm được.
+      providerFaultPreview:
+        role === 'CUSTOMER'
+          ? await buildProviderFaultPreview(this.dataSource.manager, order, now)
           : null,
       earlyReturn: await buildEarlyReturnView(this.dataSource.manager, order),
       returnSchedule: buildReturnSchedule(order, role, now),

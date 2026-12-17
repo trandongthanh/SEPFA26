@@ -73,13 +73,57 @@ export class ReturnFlow {
     >;
   }
 
-  /** Đơn mẫu đi bằng API thật tới IN_CARE (vừa bắt đầu chăm, hạn chăm +30 ngày). */
-  async toInCare(): Promise<ReturnCtx> {
+  /**
+   * Đơn mẫu đi bằng API thật tới IN_CARE (vừa bắt đầu chăm, hạn chăm +30 ngày).
+   * `monitored`: bản chụp gói có luật giám sát (đơn từ 13/12) + gói `durationDays` ngày, báo cáo mỗi
+   * `reportFrequencyDays` ngày; thẩm định nhận cây gửi phiếu chấm 3 mức (bắt buộc với đơn này).
+   */
+  async toInCare(
+    opts: {
+      monitored?: { durationDays: number; reportFrequencyDays: number };
+    } = {},
+  ): Promise<ReturnCtx> {
     const { seed } = this;
     const customer = await seed.customer();
     const provider = await seed.provider();
     const order = await seed.draftOrder(customer, provider);
     const id = order.orderId;
+    if (opts.monitored) {
+      await this.sql(
+        `UPDATE service_orders
+            SET package_snapshot = $2, duration_days_snapshot = $3, report_frequency_snapshot = $4
+          WHERE id = $1`,
+        [
+          id,
+          JSON.stringify({
+            careSchedule: [
+              {
+                category: 'WATERING',
+                everyDays: 2,
+                startDay: 1,
+                detail: 'Tưới gốc',
+              },
+            ],
+            inclusions: ['Tưới theo lộ trình'],
+            exclusions: null,
+            acceptanceConditions: ['Cây không thối nhũn'],
+            careEnvironment: {
+              tempMinC: 22,
+              tempMaxC: 32,
+              humidityMinPct: 65,
+              humidityMaxPct: 80,
+              lightMinLux: 10000,
+              lightMaxLux: 20000,
+            },
+            committedMetrics: ['leafCount'],
+            suitableSpecies: null,
+            monitoringCommitments: [],
+          }),
+          opts.monitored.durationDays,
+          opts.monitored.reportFrequencyDays,
+        ],
+      );
+    }
     const [plantA, plantB] = order.plantIds;
     await this.sql(
       `UPDATE plants SET is_value_declared = true, declared_value = 3000000,
@@ -106,6 +150,13 @@ export class ReturnFlow {
         provider.auth,
         {
           checklist: { leaf: 'xanh' },
+          ...(opts.monitored
+            ? {
+                leafCondition: 'GOOD',
+                stemCondition: 'GOOD',
+                rootCondition: 'GOOD',
+              }
+            : {}),
           decision: 'ACCEPT',
           isHighRisk: false,
           photos: [{ photoUrl: 'https://example.com/in.jpg' }],
@@ -119,13 +170,17 @@ export class ReturnFlow {
   }
 
   /** Giả như đã chăm 9 ngày 6 giờ trong gói 30 ngày → bấm lấy sớm bây giờ tính 10 ngày. */
-  setCareElapsed(orderId: string, elapsed = '9 days 6 hours') {
+  setCareElapsed(
+    orderId: string,
+    elapsed = '9 days 6 hours',
+    durationDays = 30,
+  ) {
     return this.sql(
       `UPDATE service_orders
           SET care_started_at = now() - $2::interval,
-              care_due_at = now() - $2::interval + interval '30 days'
+              care_due_at = now() - $2::interval + make_interval(days => $3::int)
         WHERE id = $1`,
-      [orderId, elapsed],
+      [orderId, elapsed, durationDays],
     );
   }
 

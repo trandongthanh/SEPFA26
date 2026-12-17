@@ -31,6 +31,8 @@ export interface ProviderSettlement extends CustomerSettlement {
   serviceAmount: string;
   providerFee: string;
   providerReceives: string;
+  // Phí lấy cây vườn mất cho khách vì khách chấm dứt do vườn vi phạm; đơn khác "0".
+  pickupFeeForfeited: string;
   // Tiền bảo đảm khai giá của khách chuyển sang vườn (lệnh chi riêng, không nằm trong providerReceives).
   declaredForfeitReceived: string;
   // Tiền bảo đảm vườn nộp DƯ đã được trả lại ngay lúc tiền về; không có → "0".
@@ -195,6 +197,14 @@ export async function loadProviderSettlement(
       .reduce((sum, component) => sum + BigInt(component.providerFee), 0n)
       .toString(),
     providerReceives: payout?.amount ?? '0',
+    // Khách chấm dứt do vườn vi phạm: phí lấy cây về khách (dòng PICKUP_FEE REFUNDED) → vườn không nhận khoản này.
+    // Màn vườn cộng: serviceAmount − providerFee + pickupFee − pickupFeeForfeited = providerReceives.
+    pickupFeeForfeited:
+      components.find(
+        (component) =>
+          component.componentType === 'PICKUP_FEE' &&
+          component.status === 'REFUNDED',
+      )?.amount ?? '0',
     declaredForfeitReceived: customerPart.declaredDepositForfeited,
     securityOverpayReturned: securityOverpayReturned.toString(),
     payout: payout

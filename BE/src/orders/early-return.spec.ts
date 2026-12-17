@@ -4,6 +4,7 @@ import {
   computeEarlyReturnRefund,
   countUsedDays,
   earlyReturnRefundForOrder,
+  earlyReturnTerms,
   perPlantUsedPortion,
   previewEarlyReturn,
 } from './early-return';
@@ -192,7 +193,7 @@ describe('early-return', () => {
       ) => computeEarlyReturnRefund({ finalTotal, durationDays, usedDays });
       expect(() => call(-1n, 30, 10)).toThrow(RangeError);
       expect(() => call(400_000n, 0, 1)).toThrow(RangeError);
-      expect(() => call(400_000n, 30, 0)).toThrow(RangeError);
+      expect(() => call(400_000n, 30, -1)).toThrow(RangeError);
       expect(() => call(400_000n, 30, 31)).toThrow(RangeError);
       expect(() => call(400_000n, 30, 1.5)).toThrow(RangeError);
     });
@@ -258,7 +259,10 @@ describe('early-return', () => {
         previewEarlyReturn({ ...SAMPLE, at: at('2026-12-10T14:00:00') }),
       ).toEqual({
         usedDays: 10,
+        missedDays: 0,
+        paidDays: 10,
         durationDays: 30,
+        pickupFeeRefunded: 0n,
         usedAmount: 133_333n,
         refundAmount: 266_667n,
         feeRefund: 16_000n,
@@ -273,7 +277,10 @@ describe('early-return', () => {
         previewEarlyReturn({ ...SAMPLE, at: at('2026-12-01T10:00:00') }),
       ).toEqual({
         usedDays: 1,
+        missedDays: 0,
+        paidDays: 1,
         durationDays: 30,
+        pickupFeeRefunded: 0n,
         usedAmount: 13_333n,
         refundAmount: 386_667n,
         feeRefund: 23_200n,
@@ -288,7 +295,10 @@ describe('early-return', () => {
         previewEarlyReturn({ ...SAMPLE, at: at('2026-12-30T09:00:00') }),
       ).toEqual({
         usedDays: 30,
+        missedDays: 0,
+        paidDays: 30,
         durationDays: 30,
+        pickupFeeRefunded: 0n,
         usedAmount: 400_000n,
         refundAmount: 0n,
         feeRefund: 0n,
@@ -487,6 +497,164 @@ describe('early-return', () => {
           refund: total,
         }),
       ).not.toThrow();
+    });
+  });
+
+  describe('chấm dứt do vườn vi phạm — earlyReturnTerms + previewEarlyReturn (trừ ngày bỏ lỡ, phí lấy cây về khách)', () => {
+    const faultOrder = (
+      serviceEndAt: Date,
+      faultMissedDays: number | null,
+    ) => ({
+      ...sampleOrder(serviceEndAt),
+      faultMissedDays,
+    });
+
+    it('đơn thường → null; lấy sớm thường → trừ 0, phí lấy cây về vườn', () => {
+      expect(earlyReturnTerms(sampleOrder(null))).toBeNull();
+      expect(
+        earlyReturnTerms(faultOrder(at('2026-12-08T09:00:00'), null)),
+      ).toEqual({
+        usedDays: 8,
+        missedDays: 0,
+        paidDays: 8,
+        durationDays: 30,
+        used: 106_666n,
+        refund: 293_334n,
+        pickupFeeToCustomer: false,
+      });
+    });
+
+    it.each([
+      // [mô tả, lúc bấm, số ngày bỏ lỡ, ngày tính, ngày trả, R, khách, vườn, nền tảng]
+      [
+        'bỏ kỳ 1 + 2, bấm 09:00 08/12',
+        '2026-12-08T09:00:00',
+        6,
+        8,
+        2,
+        373_334n,
+        455_734n,
+        23_466n,
+        4_800n,
+      ],
+      [
+        'như trên, bấm 07:59 08/12 (khối 24 giờ thứ 7)',
+        '2026-12-08T07:59:00',
+        6,
+        7,
+        1,
+        386_667n,
+        469_867n,
+        11_733n,
+        2_400n,
+      ],
+      [
+        'nộp kỳ 1, bỏ kỳ 2 + 3, bấm 09:00 11/12',
+        '2026-12-11T09:00:00',
+        6,
+        11,
+        5,
+        333_334n,
+        413_334n,
+        58_666n,
+        12_000n,
+      ],
+      [
+        'bỏ kỳ 9 + 10, bấm 09:00 31/12 (sau hạn chăm, cắt 30 ngày)',
+        '2026-12-31T09:00:00',
+        6,
+        30,
+        24,
+        80_000n,
+        144_800n,
+        281_600n,
+        57_600n,
+      ],
+      [
+        'trả công 0 ngày (bỏ hết, ngày tính = ngày bỏ lỡ)',
+        '2026-12-07T07:00:00',
+        6,
+        6,
+        0,
+        400_000n,
+        484_000n,
+        0n,
+        0n,
+      ],
+    ])(
+      '%s',
+      (
+        _label,
+        pressed,
+        missed,
+        usedDays,
+        paidDays,
+        refund,
+        customer,
+        provider,
+        platform,
+      ) => {
+        const terms = earlyReturnTerms(faultOrder(at(pressed), missed));
+        expect(terms).toMatchObject({
+          usedDays,
+          missedDays: missed,
+          paidDays,
+          refund,
+          pickupFeeToCustomer: true,
+        });
+        expect(earlyReturnRefundForOrder(faultOrder(at(pressed), missed))).toBe(
+          refund,
+        );
+        const preview = previewEarlyReturn({
+          ...SAMPLE,
+          at: at(pressed),
+          faultMissedDays: missed,
+        });
+        expect(preview).toMatchObject({
+          usedDays,
+          missedDays: missed,
+          paidDays,
+          refundAmount: refund,
+          pickupFeeRefunded: 60_000n,
+          customerReceives: customer,
+          providerReceives: provider,
+          platformFee: platform,
+        });
+        // Cộng lại đúng tiền khách đã trả.
+        expect(customer + provider + platform).toBe(484_000n);
+        // Số xem trước = số chia thật (cùng computeDisputeSettlement, cờ phí lấy cây từ terms).
+        const real = computeDisputeSettlement({
+          packagePaid: 400_000n,
+          packageFeeCollected: 24_000n,
+          finalTotal: 400_000n,
+          addons: [],
+          pickupFee: 60_000n,
+          refund: terms!.refund,
+          pickupFeeToCustomer: terms!.pickupFeeToCustomer,
+        });
+        expect(real.customerRefund).toBe(customer);
+        expect(real.providerReceives).toBe(provider);
+      },
+    );
+
+    it('so với lấy sớm thường cùng lúc 09:00 08/12: khách 310.934 · vườn 153.866 · nền tảng 19.200', () => {
+      expect(
+        previewEarlyReturn({ ...SAMPLE, at: at('2026-12-08T09:00:00') }),
+      ).toMatchObject({
+        customerReceives: 310_934n,
+        providerReceives: 153_866n,
+        platformFee: 19_200n,
+        pickupFeeRefunded: 0n,
+      });
+    });
+
+    it('faultMissedDays âm / không nguyên → RangeError (dữ liệu hỏng)', () => {
+      expect(() =>
+        earlyReturnTerms(faultOrder(at('2026-12-08T09:00:00'), -1)),
+      ).toThrow(RangeError);
+      expect(() =>
+        earlyReturnTerms(faultOrder(at('2026-12-08T09:00:00'), 1.5)),
+      ).toThrow(RangeError);
     });
   });
 });

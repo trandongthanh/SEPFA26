@@ -6,8 +6,7 @@ import {
 } from '../payments/settlement';
 import {
   type EarlyReturnOrder,
-  computeEarlyReturnRefund,
-  countUsedDays,
+  earlyReturnTerms,
   perPlantUsedPortion,
 } from './early-return';
 
@@ -214,6 +213,9 @@ export interface EarlyReturnVerdictBasis extends VerdictEarlyReturn {
   // Lúc khách bấm lấy cây về sớm.
   serviceEndAt: Date;
   usedDays: number;
+  // Chấm dứt do vườn vi phạm: số ngày các kỳ bỏ lỡ bị trừ và số ngày được trả công (lấy sớm thường: 0 và = usedDays).
+  missedDays: number;
+  paidDays: number;
   durationDays: number;
   // Tiền công hoàn cho MỖI cây lỗi = floor(đã dùng / số cây đang chăm).
   refundPerPlant: bigint;
@@ -221,7 +223,8 @@ export interface EarlyReturnVerdictBasis extends VerdictEarlyReturn {
 
 /**
  * Đơn thường (`serviceEndAt` null) → null. Đơn khách lấy cây về sớm → số ngày đã chăm, tiền công đã dùng và
- * phần hoàn cho mỗi cây lỗi. Đơn mẫu bấm ngày 10/30, 2 cây đang chăm: 10/30 · đã dùng 133.333 · mỗi cây 66.666.
+ * phần hoàn cho mỗi cây lỗi. Chấm dứt do vườn vi phạm, bấm 09:00 08/12 (trừ 6 ngày): 8 / trả 2 · đã dùng 26.666 ·
+ * mỗi cây 13.333. Đơn mẫu bấm ngày 10/30, 2 cây đang chăm: 10/30 · đã dùng 133.333 · mỗi cây 66.666.
  * Ném RangeError khi đơn lấy sớm thiếu `careStartedAt` hoặc số cây đang chăm không phải số nguyên dương
  * (dữ liệu hỏng — cùng cách với `earlyReturnRefundForOrder`).
  */
@@ -229,28 +232,19 @@ export function earlyReturnVerdictBasis(
   order: EarlyReturnOrder,
   caredPlantCount: number,
 ): EarlyReturnVerdictBasis | null {
-  if (!order.serviceEndAt) return null;
-  if (!order.careStartedAt) {
-    throw new RangeError('Đơn trả sớm phải có careStartedAt');
-  }
-  const durationDays = order.durationDaysSnapshot;
-  const usedDays = countUsedDays(
-    order.careStartedAt,
-    order.serviceEndAt,
-    durationDays,
-  );
-  const { used } = computeEarlyReturnRefund({
-    finalTotal: BigInt(order.finalTotal ?? order.provisionalTotal),
-    durationDays,
-    usedDays,
-  });
+  // Cùng hàm gốc với lúc chia tiền: đơn chấm dứt do vườn vi phạm thì "đã dùng" là phần ĐÃ TRẢ vườn (đã trừ ngày
+  // bỏ lỡ) → hoàn công mỗi cây lỗi không bao giờ đẩy tổng hoàn vượt giá công (không vỡ sổ lúc chia).
+  const terms = earlyReturnTerms(order);
+  if (!terms || !order.serviceEndAt) return null;
   return {
     serviceEndAt: order.serviceEndAt,
-    usedDays,
-    durationDays,
-    used,
+    usedDays: terms.usedDays,
+    missedDays: terms.missedDays,
+    paidDays: terms.paidDays,
+    durationDays: terms.durationDays,
+    used: terms.used,
     caredPlantCount,
-    refundPerPlant: perPlantUsedPortion(used, caredPlantCount),
+    refundPerPlant: perPlantUsedPortion(terms.used, caredPlantCount),
   };
 }
 

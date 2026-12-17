@@ -63,7 +63,8 @@ export interface EarlyReturnRefundInput {
   // Giá công chốt lúc nhận cây (final_total ?? provisional_total), CHƯA gồm add-on và phí.
   finalTotal: bigint;
   durationDays: number;
-  // Số ngày đã chăm, lấy từ `countUsedDays` (1..durationDays).
+  // Số ngày được TRẢ CÔNG (0..durationDays): lấy sớm thường = `countUsedDays`; chấm dứt do vườn vi phạm =
+  // số ngày đã chăm − số ngày các kỳ bỏ lỡ (có thể 0).
   usedDays: number;
 }
 
@@ -75,9 +76,9 @@ export interface EarlyReturnRefund {
 }
 
 /**
- * Chia giá công theo số ngày đã chăm. `used + refund` luôn đúng bằng `finalTotal`.
- * 400.000, 10/30 ngày → đã dùng 133.333, R 266.667; 30/30 → đã dùng 400.000, R 0.
- * Ném RangeError khi tiền âm hoặc số ngày không nằm trong 1..durationDays.
+ * Chia giá công theo số ngày được trả công. `used + refund` luôn đúng bằng `finalTotal`.
+ * 400.000, 10/30 ngày → đã dùng 133.333, R 266.667; 30/30 → đã dùng 400.000, R 0; 0/30 → đã dùng 0, R 400.000.
+ * Ném RangeError khi tiền âm hoặc số ngày không nằm trong 0..durationDays.
  */
 export function computeEarlyReturnRefund({
   finalTotal,
@@ -89,11 +90,12 @@ export function computeEarlyReturnRefund({
   }
   if (
     !isPositiveInteger(durationDays) ||
-    !isPositiveInteger(usedDays) ||
+    !Number.isInteger(usedDays) ||
+    usedDays < 0 ||
     usedDays > durationDays
   ) {
     throw new RangeError(
-      'computeEarlyReturnRefund nhận số ngày không hợp lệ (1..durationDays)',
+      'computeEarlyReturnRefund nhận số ngày không hợp lệ (0..durationDays)',
     );
   }
   const used = (finalTotal * BigInt(usedDays)) / BigInt(durationDays);
@@ -108,6 +110,69 @@ export interface EarlyReturnOrder {
   durationDaysSnapshot: number;
   finalTotal: string | null;
   provisionalTotal: string;
+  // Khác null = khách chấm dứt do vườn vi phạm (bỏ báo cáo kỳ): tổng số ngày các kỳ bỏ lỡ, chụp lúc khách bấm.
+  // Không có / null = lấy sớm thường (đơn cũ, object test không có cột này).
+  faultMissedDays?: number | null;
+}
+
+export interface EarlyReturnTerms {
+  // Số ngày đã chăm (`countUsedDays`, khối 24 giờ, tối đa số ngày gói).
+  usedDays: number;
+  // Số ngày các kỳ bỏ lỡ bị trừ (lấy sớm thường = 0).
+  missedDays: number;
+  // Số ngày được trả công = max(0, usedDays − missedDays).
+  paidDays: number;
+  durationDays: number;
+  // Tiền công trả vườn (chưa gồm add-on) = floor(finalTotal × paidDays / durationDays).
+  used: bigint;
+  // R = finalTotal − used: hoàn khách (chưa gồm 6%).
+  refund: bigint;
+  // Chấm dứt do vườn vi phạm: phí lấy cây chuyển cho khách.
+  pickupFeeToCustomer: boolean;
+}
+
+/**
+ * MỘT hàm gốc cho mọi số của đơn đã kết thúc sớm — chia tiền, xem trước, trần tranh chấp, Admin phân xử đều đi qua
+ * đây nên không chỗ nào tính số ngày khác chỗ nào. Đơn thường (`serviceEndAt` null) → null.
+ * Đơn mẫu 400.000 / 30 ngày, nhận 08:00 01/12:
+ *   lấy sớm thường 09:00 08/12          → 8 ngày · trừ 0 · trả 8 · đã dùng 106.666 · R 293.334 · phí lấy cây về vườn
+ *   do vườn vi phạm 09:00 08/12, trừ 6 → 8 ngày · trừ 6 · trả 2 · đã dùng 26.666  · R 373.334 · phí lấy cây về khách
+ *   do vườn vi phạm 09:00 31/12 (sau hạn chăm), trừ 6 → 30 · trừ 6 · trả 24 · đã dùng 320.000 · R 80.000
+ * Ném RangeError khi thiếu `careStartedAt` hoặc `faultMissedDays` âm / không nguyên (dữ liệu hỏng).
+ */
+export function earlyReturnTerms(
+  order: EarlyReturnOrder,
+): EarlyReturnTerms | null {
+  if (!order.serviceEndAt) return null;
+  if (!order.careStartedAt) {
+    throw new RangeError('Đơn trả sớm phải có careStartedAt');
+  }
+  const fault = order.faultMissedDays ?? null;
+  if (fault !== null && (!Number.isInteger(fault) || fault < 0)) {
+    throw new RangeError('faultMissedDays phải là số nguyên không âm');
+  }
+  const durationDays = order.durationDaysSnapshot;
+  const usedDays = countUsedDays(
+    order.careStartedAt,
+    order.serviceEndAt,
+    durationDays,
+  );
+  const missedDays = fault ?? 0;
+  const paidDays = Math.max(0, usedDays - missedDays);
+  const { used, refund } = computeEarlyReturnRefund({
+    finalTotal: BigInt(order.finalTotal ?? order.provisionalTotal),
+    durationDays,
+    usedDays: paidDays,
+  });
+  return {
+    usedDays,
+    missedDays,
+    paidDays,
+    durationDays,
+    used,
+    refund,
+    pickupFeeToCustomer: fault !== null,
+  };
 }
 
 /**
@@ -117,20 +182,7 @@ export interface EarlyReturnOrder {
  * RangeError để transaction chia tiền huỷ, không âm thầm trả đủ cho vườn.
  */
 export function earlyReturnRefundForOrder(order: EarlyReturnOrder): bigint {
-  if (!order.serviceEndAt) return 0n;
-  if (!order.careStartedAt) {
-    throw new RangeError('Đơn trả sớm phải có careStartedAt');
-  }
-  const usedDays = countUsedDays(
-    order.careStartedAt,
-    order.serviceEndAt,
-    order.durationDaysSnapshot,
-  );
-  return computeEarlyReturnRefund({
-    finalTotal: BigInt(order.finalTotal ?? order.provisionalTotal),
-    durationDays: order.durationDaysSnapshot,
-    usedDays,
-  }).refund;
+  return earlyReturnTerms(order)?.refund ?? 0n;
 }
 
 export interface EarlyReturnPreviewInput {
@@ -146,12 +198,19 @@ export interface EarlyReturnPreviewInput {
   // Thời điểm giả định khách bấm (xem trước: now; đã bấm: serviceEndAt).
   at: Date;
   durationDays: number;
+  // Chấm dứt do vườn vi phạm: tổng số ngày các kỳ bỏ lỡ (khác null → trừ ngày + phí lấy cây về khách).
+  faultMissedDays?: number | null;
 }
 
 // Mọi số tiền là bigint (đồng nguyên) — lớp service đổi sang string khi trả API.
 export interface EarlyReturnPreview {
   usedDays: number;
+  // Số ngày các kỳ bỏ lỡ bị trừ và số ngày được trả công (lấy sớm thường: 0 và = usedDays).
+  missedDays: number;
+  paidDays: number;
   durationDays: number;
+  // Phí lấy cây khách nhận lại (chấm dứt do vườn vi phạm), đã gồm trong `customerReceives`.
+  pickupFeeRefunded: bigint;
   // Tiền công đã dùng (chưa gồm add-on).
   usedAmount: bigint;
   // R — tiền công chưa dùng, chưa gồm 6%.
@@ -177,29 +236,35 @@ export interface EarlyReturnPreview {
 export function previewEarlyReturn(
   input: EarlyReturnPreviewInput,
 ): EarlyReturnPreview {
-  const usedDays = countUsedDays(
-    input.careStartedAt,
-    input.at,
-    input.durationDays,
-  );
-  const { used, refund } = computeEarlyReturnRefund({
-    finalTotal: input.finalTotal,
-    durationDays: input.durationDays,
-    usedDays,
+  // Cùng hàm gốc với lúc chia thật (`earlyReturnTerms`), giả định khách bấm lúc `at`.
+  const terms = earlyReturnTerms({
+    serviceEndAt: input.at,
+    careStartedAt: input.careStartedAt,
+    durationDaysSnapshot: input.durationDays,
+    finalTotal: input.finalTotal.toString(),
+    provisionalTotal: input.finalTotal.toString(),
+    faultMissedDays: input.faultMissedDays ?? null,
   });
+  if (!terms) {
+    throw new RangeError('previewEarlyReturn cần thời điểm bấm');
+  }
   const settlement = computeDisputeSettlement({
     packagePaid: input.packagePaid,
     packageFeeCollected: input.packageFeeCollected,
     finalTotal: input.finalTotal,
     addons: input.addons,
     pickupFee: input.pickupFee,
-    refund,
+    refund: terms.refund,
+    pickupFeeToCustomer: terms.pickupFeeToCustomer,
   });
   return {
-    usedDays,
+    usedDays: terms.usedDays,
+    missedDays: terms.missedDays,
+    paidDays: terms.paidDays,
     durationDays: input.durationDays,
-    usedAmount: used,
-    refundAmount: refund,
+    pickupFeeRefunded: settlement.pickupFeeRefunded,
+    usedAmount: terms.used,
+    refundAmount: terms.refund,
     feeRefund: settlement.customerFeeRefund,
     customerReceives: settlement.customerRefund,
     providerReceives: settlement.providerReceives,

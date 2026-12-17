@@ -2,7 +2,10 @@ import { InternalServerErrorException } from '@nestjs/common';
 import type { ConfigService } from '@nestjs/config';
 import { EntityManager, In } from 'typeorm';
 import { CustomerProfile } from '../customers/entities/customer-profile.entity';
-import { earlyReturnRefundForOrder } from '../orders/early-return';
+import {
+  type EarlyReturnTerms,
+  earlyReturnTerms,
+} from '../orders/early-return';
 import { ServiceOrder } from '../orders/entities/service-order.entity';
 import { ProviderProfile } from '../providers/entities/provider-profile.entity';
 import { Disbursement } from './entities/disbursement.entity';
@@ -92,6 +95,10 @@ export async function loadSettlementSource(
       })),
       pickupFee: BigInt(order.pickupFeeSnapshot),
       securityBalance,
+      // Khách chấm dứt do vườn vi phạm → phí lấy cây về khách. Đặt ở đây để settleOrder, màn xem trước và
+      // dòng "khách nhận tổng cộng" của tranh chấp cùng một nguồn.
+      pickupFeeToCustomer:
+        earlyReturnTerms(order)?.pickupFeeToCustomer ?? false,
     },
   };
 }
@@ -139,7 +146,8 @@ export async function settleOrder(
   //                     + phần công CHƯA DÙNG khi khách lấy cây về sớm (đơn thường 0).
   // Cộng ở đây để mọi đường kết thúc đơn (khách xác nhận, tự xác nhận 48 giờ, tranh chấp, Admin chốt bỏ cây)
   // đều hoàn phần chưa dùng mà không nơi gọi nào phải nhớ truyền.
-  const earlyReturnRefund = earlyReturnRefundForOrder(order);
+  const terms = earlyReturnTerms(order);
+  const earlyReturnRefund = terms?.refund ?? 0n;
   const refund = (opts.refund ?? 0n) + earlyReturnRefund;
   const settlement = computeDisputeSettlement({
     ...input,
@@ -164,7 +172,7 @@ export async function settleOrder(
       {
         type: 'REFUND',
         amount: customerRefund,
-        note: `Hoàn khách đơn ${order.orderCode}: tiền công ${settlement.rejectedAmount + refund}đ${earlyReturnRefund > 0n ? ` (gồm ${earlyReturnRefund}đ phần chưa dùng do khách lấy cây về sớm)` : ''} + phí 6% tương ứng ${settlement.customerFeeRefund}đ`,
+        note: `Hoàn khách đơn ${order.orderCode}: tiền công ${settlement.rejectedAmount + refund}đ${earlyReturnNote(terms, earlyReturnRefund)} + phí 6% tương ứng ${settlement.customerFeeRefund}đ${settlement.pickupFeeRefunded > 0n ? ` + phí lấy cây ${settlement.pickupFeeRefunded}đ (vườn vi phạm)` : ''}`,
       },
       {
         type: 'PLATFORM_FEE',
@@ -231,6 +239,14 @@ export async function settleOrder(
     { serviceOrderId: order.id, status: 'PAID' },
     { status: 'RELEASED' },
   );
+  // Chấm dứt do vườn vi phạm: phí lấy cây đã về khách → dòng PICKUP_FEE là REFUNDED (như huỷ đơn hoàn khách).
+  if (settlement.pickupFeeRefunded > 0n) {
+    await manager.update(
+      PaymentComponent,
+      { serviceOrderId: order.id, componentType: 'PICKUP_FEE' },
+      { status: 'REFUNDED' },
+    );
+  }
   // Dòng tiền bảo đảm khai giá trả đủ cho khách thì là REFUNDED (không có gì chờ chi cho vườn).
   if (declaredForfeit === 0n) {
     await manager.update(
@@ -400,4 +416,17 @@ export async function createProviderDisbursement(
       status: 'PENDING' as const,
     }),
   );
+}
+
+// Đoạn giải thích trong ghi chú dòng REFUND: phần chưa dùng do lấy sớm, hoặc do vườn vi phạm (trừ ngày bỏ lỡ).
+function earlyReturnNote(
+  terms: EarlyReturnTerms | null,
+  earlyReturnRefund: bigint,
+): string {
+  if (!terms || earlyReturnRefund === 0n) {
+    return '';
+  }
+  return terms.pickupFeeToCustomer
+    ? ` (gồm ${earlyReturnRefund}đ do khách chấm dứt vì vườn vi phạm: trả công ${terms.paidDays}/${terms.durationDays} ngày, trừ ${terms.missedDays} ngày bỏ lỡ báo cáo)`
+    : ` (gồm ${earlyReturnRefund}đ phần chưa dùng do khách lấy cây về sớm)`;
 }

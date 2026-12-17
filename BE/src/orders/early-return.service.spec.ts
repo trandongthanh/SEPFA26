@@ -205,7 +205,12 @@ describe('EarlyReturnService', () => {
       expect(manager.update).toHaveBeenCalledWith(
         ServiceOrder,
         { id: 'order-1' },
-        { serviceEndAt: NOW, returnDueAt, returnRemindedAt: null },
+        {
+          serviceEndAt: NOW,
+          returnDueAt,
+          returnRemindedAt: null,
+          faultMissedDays: null,
+        },
       );
       expect(result).toEqual({
         orderId: 'order-1',
@@ -272,6 +277,7 @@ describe('EarlyReturnService', () => {
           serviceEndAt: careStartedAt,
           returnDueAt: new Date(NOW.getTime() + DAY),
           returnRemindedAt: null,
+          faultMissedDays: null,
         },
       );
     });

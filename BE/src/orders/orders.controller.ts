@@ -469,6 +469,32 @@ export class OrdersController {
   }
 
   @Roles('CUSTOMER')
+  @Post(':orderId/provider-fault-termination')
+  @HttpCode(200)
+  @ApiOperation({
+    summary:
+      'Khách chấm dứt do vườn vi phạm (bỏ báo cáo kỳ liên tiếp ≥ 6 ngày): vườn có 24 giờ để trả cây; lúc chia tiền vườn không được trả công các ngày bỏ báo cáo và mất phí lấy cây cho khách; vườn +1 lần bỏ đơn',
+  })
+  @ApiResponse({
+    status: 400,
+    description:
+      'ADDON_DECISION_REQUIRED (thiếu quyết định cho add-on đã trả tiền mà vườn chưa làm xong) | addonDecisions sai dạng, quá 20 phần tử',
+  })
+  @ApiResponse({ status: 404, description: 'ORDER_NOT_FOUND' })
+  @ApiResponse({
+    status: 409,
+    description:
+      'INVALID_STATE_TRANSITION (đơn không đang chăm) | EARLY_RETURN_ALREADY_REQUESTED (đã lấy sớm / đã chấm dứt) | RETURN_ABSENCE_PENDING | PROVIDER_FAULT_NOT_SUPPORTED (đơn đặt trước khi có luật giám sát 13/12) | PROVIDER_FAULT_NOT_REACHED (chuỗi kỳ bỏ lỡ liên tiếp chưa đủ 6 ngày)',
+  })
+  requestProviderFaultTermination(
+    @CurrentUser() user: CurrentUserData,
+    @Param('orderId', ParseUUIDPipe) orderId: string,
+    @Body() dto: RequestEarlyReturnDto,
+  ) {
+    return this.earlyReturn.requestProviderFault(user.accountId, orderId, dto);
+  }
+
+  @Roles('CUSTOMER')
   @Post(':orderId/return/reschedule')
   @HttpCode(200)
   @ApiOperation({
