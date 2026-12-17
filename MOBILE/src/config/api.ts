@@ -202,6 +202,10 @@ const ERROR_CODE_MAP: Record<string, string> = {
   REFUND_BANK_ACCOUNT_REQUIRED: 'Vui lòng cập nhật đầy đủ thông tin tài khoản ngân hàng (Tên ngân hàng, Số TK, Tên chủ TK) trong Hồ sơ cá nhân để nhận tiền hoàn/bồi thường trước khi mở khiếu nại.',
   DISPUTE_WINDOW_CLOSED: 'Đã quá thời hạn 48 giờ để mở khiếu nại tranh chấp.',
   PLANT_NOT_IN_CARE: 'Chậu cây được chọn không nằm trong danh sách chăm sóc của đơn hàng.',
+  // Xác nhận biên bản nhận cây kèm cây giữ lại (BE c123795 — /handover/confirm keepPlantIds)
+  PLANT_NOT_FLAGGED: 'Chỉ giữ lại được cây vườn nhận kèm rủi ro. Vui lòng tải lại biên bản.',
+  ALL_PLANTS_WITHDRAWN: 'Bạn đang giữ lại tất cả cây. Hãy chọn "Không giao cây" thay vì xác nhận bàn giao.',
+  KEEP_PLANTS_NOT_SUPPORTED: 'Đơn này không hỗ trợ giữ lại cây gắn cờ. Hãy xác nhận bàn giao hoặc chọn "Không giao cây".',
   DISPUTE_ALREADY_OPENED: 'Đơn hàng này đã mở khiếu nại trước đó.',
   DISPUTE_NOT_FOUND: 'Không tìm thấy tranh chấp của đơn này. Vui lòng tải lại đơn.',
   DISPUTE_CLOSED: 'Tranh chấp đã kết thúc nên không nộp thêm ảnh được nữa.',

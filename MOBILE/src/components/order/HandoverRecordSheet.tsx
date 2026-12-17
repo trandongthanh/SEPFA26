@@ -1,24 +1,35 @@
 import React, { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   Image,
   Modal,
   SafeAreaView,
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   TouchableOpacity,
   View,
   useWindowDimensions,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { OrderItem } from '../../services/orderService';
+import * as ImagePicker from 'expo-image-picker';
+import {
+  HANDOVER_OBJECTION_MAX_PHOTOS,
+  HANDOVER_OBJECTION_NOTE_MAX,
+  OrderItem,
+} from '../../services/orderService';
+import { uploadService } from '../../services/uploadService';
 import { formatDateTime, formatRemaining } from './orderMoney';
 
 /**
  * Biên bản bàn giao cho khách — dùng chung cho NHẬN cây (order.handover) và TRẢ cây (order.returnHandover).
  * Dữ liệu lấy sẵn từ GET /orders/:id (orders.service getOrderDetail): quyết định từng cây (plants[].handoverDecision),
  * lần thẩm định mới nhất của vườn mỗi cây (assessments: ghi chú, ảnh, giờ), hạn trả lời / giờ xác nhận.
+ * Biên bản nhận (BE c123795): mỗi cây có phiếu chấm Lá / Thân / Rễ, ảnh cận bộ phận chấm Xấu, bộ phận rủi ro;
+ * cây gắn cờ có ô "Giữ lại cây này, không giao" → gửi keepPlantIds khi xác nhận.
+ * Cuối biên bản nhận: ô gập "Biên bản chưa đúng? Ghi ý kiến" → objectionNote + objectionPhotos khi xác nhận.
  * Đang chờ khách trả lời thì nút Không giao cây / Xác nhận nằm ghim cuối biên bản (gọi lại đúng hàm của màn chi tiết).
  */
 type Kind = 'IN' | 'OUT';
@@ -28,8 +39,8 @@ interface Props {
   kind: Kind;
   order: OrderItem;
   onClose: () => void;
-  /** Chờ khách trả lời: IN = xác nhận bàn giao, OUT = xác nhận đã nhận lại cây. */
-  onConfirm?: () => void;
+  /** Chờ khách trả lời: IN = xác nhận bàn giao (kèm cây gắn cờ khách giữ lại), OUT = xác nhận đã nhận lại cây. */
+  onConfirm?: (keepPlantIds?: string[], objection?: { note: string; photos: string[] }) => void;
   /** Chỉ biên bản nhận cây: khách không giao cây (mở hộp "Không giao cây" của màn chi tiết). */
   onDecline?: () => void;
   confirming?: boolean;
@@ -55,6 +66,19 @@ const DECISION: Record<string, { label: string; tone: Tone }> = {
   REJECT: { label: 'Từ chối', tone: 'bad' },
 };
 
+// Phiếu chấm lúc nhận cây (cùng thang báo cáo kỳ) + tên bộ phận ghi trên cờ rủi ro.
+const PARTS = [
+  { key: 'LEAF', field: 'leafCondition', label: 'Lá', lower: 'lá' },
+  { key: 'STEM', field: 'stemCondition', label: 'Thân', lower: 'thân' },
+  { key: 'ROOT', field: 'rootCondition', label: 'Rễ', lower: 'rễ' },
+] as const;
+const COND: Record<string, { label: string; tone: Tone }> = {
+  GOOD: { label: 'Tốt', tone: 'ok' },
+  NORMAL: { label: 'Bình thường', tone: 'grey' },
+  POOR: { label: 'Xấu', tone: 'bad' },
+};
+const PART_LABEL: Record<string, string> = { LEAF: 'Lá', STEM: 'Thân', ROOT: 'Rễ' };
+
 export const HandoverRecordSheet: React.FC<Props> = ({
   visible,
   kind,
@@ -65,12 +89,39 @@ export const HandoverRecordSheet: React.FC<Props> = ({
   confirming,
 }) => {
   const [preview, setPreview] = useState<string | null>(null);
+  // Cây gắn cờ khách chọn giữ lại (gửi keepPlantIds khi xác nhận bàn giao).
+  const [keep, setKeep] = useState<string[]>([]);
+  const toggleKeep = (id: string) => setKeep((k) => (k.includes(id) ? k.filter((x) => x !== id) : [...k, id]));
+  // Ý kiến khách khi vẫn giao cây nhưng không đồng ý chỗ vườn ghi (khoá cùng biên bản).
+  const [objOpen, setObjOpen] = useState(false);
+  const [objNote, setObjNote] = useState('');
+  const [objPhotos, setObjPhotos] = useState<string[]>([]);
+  const [objUploading, setObjUploading] = useState(false);
+  const addObjPhoto = async () => {
+    try {
+      const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.8 });
+      if (result.canceled || !result.assets?.[0]?.uri) return;
+      setObjUploading(true);
+      const url = await uploadService.uploadDocumentImage(result.assets[0].uri);
+      setObjPhotos((p) => [...p, url].slice(0, HANDOVER_OBJECTION_MAX_PHOTOS));
+    } catch (err: any) {
+      const msg = err?.response?.data?.message || 'Không tải được ảnh. Vui lòng thử lại.';
+      Alert.alert('Tải ảnh', Array.isArray(msg) ? msg.join('\n') : msg);
+    } finally {
+      setObjUploading(false);
+    }
+  };
   const [now, setNow] = useState(() => Date.now());
   const { width } = useWindowDimensions();
   const narrow = width < 360;
   const isTablet = width >= 600;
   useEffect(() => {
     if (!visible) return;
+    // Mở lại biên bản: bỏ lựa chọn giữ lại cũ (đơn có thể đã đổi).
+    setKeep([]);
+    setObjOpen(false);
+    setObjNote('');
+    setObjPhotos([]);
     setNow(Date.now());
     const t = setInterval(() => setNow(Date.now()), 30000);
     return () => clearInterval(t);
@@ -82,7 +133,11 @@ export const HandoverRecordSheet: React.FC<Props> = ({
     note?: string | null;
     assessedAt?: string;
     checklist?: Record<string, any>;
-    photos?: Array<{ photoUrl: string; caption?: string | null }>;
+    leafCondition?: string | null;
+    stemCondition?: string | null;
+    rootCondition?: string | null;
+    riskParts?: string[] | null;
+    photos?: Array<{ photoUrl: string; caption?: string | null; evidenceType?: string | null }>;
   }>;
   // Biên bản trả cây: chỉ cây vườn đã nhận chăm — cây bị từ chối lúc nhận vẫn ở nhà khách, không có gì để trả.
   const plants = (order.plants ?? []).filter((p) => kind === 'IN' || p.handoverDecision !== 'REJECT');
@@ -131,6 +186,22 @@ export const HandoverRecordSheet: React.FC<Props> = ({
       : `Trả lại ${plants.length} cây`;
 
   const ct = TONES[chip.tone];
+
+  // Bộ phận ghi trên cờ: lấy ở cây (plants[].riskParts), thiếu thì ở lần thẩm định.
+  const riskOf = (plantId: string): string[] =>
+    plants.find((p) => p.id === plantId)?.riskParts ??
+    assessments.find((x) => x.plantId === plantId)?.riskParts ??
+    [];
+  // Chỉ giữ lại được cây gắn cờ CÓ ghi bộ phận (đơn theo luật mới; đơn cũ BE báo KEEP_PLANTS_NOT_SUPPORTED).
+  const canKeep = (plantId: string) =>
+    kind === 'IN' &&
+    awaiting &&
+    plants.find((p) => p.id === plantId)?.handoverDecision === 'ACCEPT_HIGH_RISK' &&
+    riskOf(plantId).length > 0;
+  const acceptedCount = plants.filter((p) => p.handoverDecision && p.handoverDecision !== 'REJECT').length;
+  const giveCount = acceptedCount - keep.length;
+  // Giữ lại hết số cây vườn nhận = không giao cây (BE: ALL_PLANTS_WITHDRAWN → dùng "Không giao cây").
+  const keepAll = kind === 'IN' && keep.length > 0 && giveCount === 0;
 
   return (
     <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
@@ -193,10 +264,26 @@ export const HandoverRecordSheet: React.FC<Props> = ({
 
           {plants.map((plant) => {
             const a = assessments.find((x) => x.plantId === plant.id);
-            const decision = kind === 'IN' && plant.handoverDecision ? DECISION[plant.handoverDecision] : null;
+            // Cây gắn cờ bạn giữ lại: đang tick trên biên bản, hoặc đã xác nhận (BE ghi excludedBy CUSTOMER).
+            const keptByMe = kind === 'IN' && (keep.includes(plant.id) || plant.excludedBy === 'CUSTOMER');
+            const decision = keptByMe
+              ? { label: 'Bạn giữ lại', tone: 'grey' as Tone }
+              : kind === 'IN' && plant.handoverDecision
+                ? DECISION[plant.handoverDecision]
+                : null;
             const dt = decision ? TONES[decision.tone] : TONES.grey;
             const mine = plant.initialPhotos?.[0]?.photoUrl;
-            const theirs = a?.photos?.[0]?.photoUrl;
+            // Ảnh "lúc vườn nhận" = ảnh toàn cảnh (OVERVIEW); bản ghi cũ không có loại ảnh → ảnh đầu.
+            const theirs = (a?.photos?.find((p) => p.evidenceType === 'OVERVIEW') ?? a?.photos?.[0])?.photoUrl;
+            const closeUps =
+              kind === 'IN'
+                ? (a?.photos ?? []).filter((p) => p.evidenceType && p.evidenceType !== 'OVERVIEW')
+                : [];
+            const scores =
+              kind === 'IN' && a
+                ? PARTS.map((part) => ({ part, cond: COND[a[part.field] ?? ''] })).filter((s) => !!s.cond)
+                : [];
+            const risk = kind === 'IN' && plant.handoverDecision === 'ACCEPT_HIGH_RISK' ? riskOf(plant.id) : [];
             const check = a?.checklist ?? {};
             return (
               <View key={plant.id} style={styles.card}>
@@ -230,19 +317,146 @@ export const HandoverRecordSheet: React.FC<Props> = ({
                     ) : null}
                   </View>
                 ) : null}
+                {scores.length > 0 ? (
+                  <View style={styles.scores}>
+                    {scores.map(({ part, cond }) => (
+                      <View key={part.key} style={[styles.score, { backgroundColor: TONES[cond.tone].bg }]}>
+                        <Text
+                          style={[styles.scoreText, { color: TONES[cond.tone].fg }]}
+                          numberOfLines={1}
+                          maxFontSizeMultiplier={1.2}
+                        >
+                          {part.label}: {cond.label}
+                        </Text>
+                      </View>
+                    ))}
+                  </View>
+                ) : null}
+                {closeUps.length > 0 ? (
+                  <View style={styles.closeUps}>
+                    {closeUps.map((p, i) => (
+                      <View key={`${p.photoUrl}-${i}`} style={styles.closeUp}>
+                        <Photo
+                          label={`Cận ${PARTS.find((x) => x.key === p.evidenceType)?.lower ?? ''}`}
+                          url={p.photoUrl}
+                          onPress={setPreview}
+                        />
+                      </View>
+                    ))}
+                  </View>
+                ) : null}
+                {risk.length > 0 && !keptByMe ? (
+                  <Text style={[styles.note, styles.riskText]} maxFontSizeMultiplier={MAX_SCALE}>
+                    Rủi ro: {risk.map((r) => PART_LABEL[r] ?? r).join(', ')}
+                  </Text>
+                ) : null}
                 {a?.note ? <Text style={styles.note}>Ghi chú vườn: {a.note}</Text> : null}
-                {kind === 'IN' && plant.handoverDecision === 'REJECT' ? (
+                {canKeep(plant.id) ? (
+                  <TouchableOpacity
+                    style={styles.keepRow}
+                    onPress={() => toggleKeep(plant.id)}
+                    activeOpacity={0.8}
+                    disabled={confirming}
+                    accessibilityRole="checkbox"
+                    accessibilityState={{ checked: keep.includes(plant.id) }}
+                  >
+                    <Ionicons
+                      name={keep.includes(plant.id) ? 'checkbox' : 'square-outline'}
+                      size={20}
+                      color={keep.includes(plant.id) ? BRAND : '#8A8499'}
+                    />
+                    <Text style={styles.keepText} numberOfLines={1} maxFontSizeMultiplier={MAX_SCALE}>
+                      Giữ lại cây này, không giao
+                    </Text>
+                  </TouchableOpacity>
+                ) : null}
+                {keptByMe ? (
+                  <Text style={styles.note} maxFontSizeMultiplier={MAX_SCALE}>
+                    Cây này bạn giữ lại, không tính tiền.
+                  </Text>
+                ) : kind === 'IN' && plant.handoverDecision === 'REJECT' ? (
                   <Text style={[styles.note, { color: TONES.bad.fg }]}>Cây này vườn không nhận, không tính tiền.</Text>
                 ) : null}
               </View>
             );
           })}
+          {kind === 'IN' && awaiting && onConfirm ? (
+            <View style={styles.card}>
+              <TouchableOpacity
+                style={styles.objHead}
+                onPress={() => setObjOpen((o) => !o)}
+                accessibilityRole="button"
+                accessibilityState={{ expanded: objOpen }}
+              >
+                <Ionicons name="chatbubble-ellipses-outline" size={18} color={BRAND} />
+                <Text style={styles.objHeadText} numberOfLines={1} maxFontSizeMultiplier={MAX_SCALE}>
+                  Biên bản chưa đúng? Ghi ý kiến
+                </Text>
+                <Ionicons name={objOpen ? 'chevron-up' : 'chevron-down'} size={18} color="#8A8499" />
+              </TouchableOpacity>
+              {objOpen ? (
+                <View style={{ gap: 8 }}>
+                  <TextInput
+                    style={styles.objInput}
+                    value={objNote}
+                    onChangeText={setObjNote}
+                    multiline
+                    maxLength={HANDOVER_OBJECTION_NOTE_MAX}
+                    editable={!confirming}
+                    placeholder="Ví dụ: lá cây tím 2 lúc giao còn xanh"
+                    placeholderTextColor="#A09AB5"
+                    maxFontSizeMultiplier={MAX_SCALE}
+                  />
+                  <View style={styles.objPhotos}>
+                    {objPhotos.map((u, i) => (
+                      <View key={`${u}-${i}`} style={styles.objThumb}>
+                        <TouchableOpacity activeOpacity={0.85} onPress={() => setPreview(u)} accessibilityLabel="Xem ảnh">
+                          <Image source={{ uri: u }} style={styles.objThumbImg} />
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                          style={styles.objX}
+                          onPress={() => setObjPhotos((p) => p.filter((_, j) => j !== i))}
+                          disabled={confirming}
+                          accessibilityLabel="Bỏ ảnh"
+                          hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+                        >
+                          <Ionicons name="close" size={12} color="#FFFFFF" />
+                        </TouchableOpacity>
+                      </View>
+                    ))}
+                    {objPhotos.length < HANDOVER_OBJECTION_MAX_PHOTOS ? (
+                      <TouchableOpacity
+                        style={[styles.objThumb, styles.objAdd]}
+                        onPress={addObjPhoto}
+                        disabled={objUploading || confirming}
+                        accessibilityLabel="Thêm ảnh"
+                      >
+                        {objUploading ? (
+                          <ActivityIndicator color={BRAND} size="small" />
+                        ) : (
+                          <>
+                            <Ionicons name="camera-outline" size={20} color={BRAND} />
+                            <Text style={styles.objAddText} numberOfLines={1} maxFontSizeMultiplier={1.1}>
+                              Thêm ảnh
+                            </Text>
+                          </>
+                        )}
+                      </TouchableOpacity>
+                    ) : null}
+                  </View>
+                  <Text style={styles.objHint} numberOfLines={1} maxFontSizeMultiplier={MAX_SCALE}>
+                    Dùng làm bằng chứng nếu tranh chấp khi trả cây.
+                  </Text>
+                </View>
+              ) : null}
+            </View>
+          ) : null}
         </ScrollView>
 
         {awaiting && onConfirm ? (
           <View style={styles.footer}>
             <View style={[styles.footerInner, isTablet && styles.bodyTablet]}>
-              {kind === 'IN' && onDecline ? (
+              {kind === 'IN' && onDecline && !keepAll ? (
                 <TouchableOpacity
                   style={styles.btnSec}
                   onPress={onDecline}
@@ -254,7 +468,18 @@ export const HandoverRecordSheet: React.FC<Props> = ({
                   </Text>
                 </TouchableOpacity>
               ) : null}
-              <TouchableOpacity style={styles.btnPri} onPress={onConfirm} disabled={confirming} accessibilityRole="button">
+              <TouchableOpacity
+                style={styles.btnPri}
+                onPress={() =>
+                  keepAll && onDecline
+                    ? onDecline()
+                    : kind === 'IN'
+                      ? onConfirm(keep.length > 0 ? keep : undefined, { note: objNote, photos: objPhotos })
+                      : onConfirm()
+                }
+                disabled={confirming || objUploading}
+                accessibilityRole="button"
+              >
                 {confirming ? (
                   <ActivityIndicator color="#FFFFFF" size="small" />
                 ) : (
@@ -265,7 +490,13 @@ export const HandoverRecordSheet: React.FC<Props> = ({
                     minimumFontScale={0.8}
                     maxFontSizeMultiplier={MAX_SCALE}
                   >
-                    {kind === 'IN' ? 'Xác nhận bàn giao' : 'Xác nhận đã nhận lại cây'}
+                    {kind === 'IN'
+                      ? keepAll
+                        ? 'Không giao cây'
+                        : keep.length > 0
+                          ? `Xác nhận giao ${giveCount} cây`
+                          : 'Xác nhận bàn giao'
+                      : 'Xác nhận đã nhận lại cây'}
                   </Text>
                 )}
               </TouchableOpacity>
@@ -379,6 +610,25 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   note: { fontSize: 13, color: '#4A5568', lineHeight: 19 },
+  scores: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  score: { paddingHorizontal: 9, paddingVertical: 3, borderRadius: 999 },
+  scoreText: { fontSize: 12, fontWeight: '700' },
+  closeUps: { flexDirection: 'row', gap: 8 },
+  closeUp: { width: '31%' },
+  riskText: { color: TONES.warn.fg, fontWeight: '700' },
+  keepRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    minHeight: 44,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#E3DCF6',
+    backgroundColor: '#FAF8FF',
+  },
+  keepText: { fontSize: 14, fontWeight: '600', color: '#1B1530', flexShrink: 1 },
   footer: {
     paddingHorizontal: 16,
     paddingVertical: 10,
@@ -410,6 +660,44 @@ const styles = StyleSheet.create({
     backgroundColor: '#FFFFFF',
   },
   btnSecText: { color: '#C2410C', fontWeight: '700', fontSize: 14 },
+  objHead: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44 },
+  objHeadText: { flex: 1, fontSize: 14, fontWeight: '600', color: '#1B1530' },
+  objInput: {
+    minHeight: 84,
+    borderWidth: 1,
+    borderColor: '#E3DCF6',
+    borderRadius: 12,
+    padding: 12,
+    fontSize: 14,
+    color: '#1B1530',
+    textAlignVertical: 'top',
+    backgroundColor: '#FFFFFF',
+  },
+  objPhotos: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  objThumb: { width: 64, height: 64, borderRadius: 10, overflow: 'hidden' },
+  objThumbImg: { width: '100%', height: '100%' },
+  objX: {
+    position: 'absolute',
+    top: 3,
+    right: 3,
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    backgroundColor: 'rgba(0,0,0,0.6)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  objAdd: {
+    borderWidth: 1,
+    borderStyle: 'dashed',
+    borderColor: '#C9B8F2',
+    backgroundColor: '#FAF8FF',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 2,
+  },
+  objAddText: { fontSize: 10, fontWeight: '600', color: BRAND },
+  objHint: { fontSize: 12, color: '#6B6680' },
   previewBg: { flex: 1, backgroundColor: 'rgba(0,0,0,0.92)', alignItems: 'center', justifyContent: 'center', padding: 16 },
   previewImg: { width: '100%', height: '80%' },
   previewHint: { color: '#E2E8F0', marginTop: 12, fontSize: 12 },

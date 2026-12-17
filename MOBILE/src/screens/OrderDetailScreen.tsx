@@ -721,11 +721,20 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
     }
   };
 
-  // Xác nhận bàn giao cây
-  const handleConfirmHandover = () => {
+  // Xác nhận bàn giao cây; keepPlantIds = cây gắn cờ rủi ro bạn giữ lại (không giao, không tính tiền).
+  const handleConfirmHandover = (keepPlantIds?: string[], objection?: { note: string; photos: string[] }) => {
+    const hasObjection = !!objection && (!!objection.note.trim() || objection.photos.length > 0);
+    const keptNames = (order?.plants ?? [])
+      .filter((p) => keepPlantIds?.includes(p.id))
+      .map((p) => p.name)
+      .join(', ');
     Alert.alert(
       'Xác nhận bàn giao cây',
-      'Bạn xác nhận đã bàn giao cây cho nhà vườn và đồng ý với kết quả thẩm định hiện trạng để bắt đầu chu kỳ chăm sóc?',
+      keptNames
+        ? `Bạn giữ lại: ${keptNames}. Các cây còn lại giao cho nhà vườn theo kết quả thẩm định để bắt đầu chu kỳ chăm sóc?`
+        : hasObjection
+          ? 'Bạn giao cây cho nhà vườn để bắt đầu chu kỳ chăm sóc, kèm ý kiến của bạn về biên bản?'
+          : 'Bạn xác nhận đã bàn giao cây cho nhà vườn và đồng ý với kết quả thẩm định hiện trạng để bắt đầu chu kỳ chăm sóc?',
       [
         { text: 'Kiểm tra lại', style: 'cancel' },
         {
@@ -733,7 +742,11 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
           onPress: async () => {
             setConfirmingHandover(true);
             try {
-              await orderService.confirmHandover(orderId);
+              await orderService.confirmHandover(orderId, {
+                keepPlantIds,
+                objectionNote: hasObjection ? objection?.note : undefined,
+                objectionPhotos: hasObjection ? objection?.photos : undefined,
+              });
               Alert.alert(
                 'Thành công',
                 'Đã xác nhận bàn giao thành công! Bạn đã hoàn tất phần việc của mình. Đang chờ nhà vườn nộp tiền bảo đảm để bắt đầu chu kỳ chăm sóc.'
@@ -833,7 +846,11 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
 
   // Cây vườn từ chối lúc nhận (handoverDecision = REJECT) không được chăm, không tính tiền.
   const keptPlants = (order.plants || []).filter((p) => p.handoverDecision !== 'REJECT');
-  const rejectedPlants = (order.plants || []).filter((p) => p.handoverDecision === 'REJECT');
+  const rejectedPlants = (order.plants || []).filter(
+    (p) => p.handoverDecision === 'REJECT' && p.excludedBy !== 'CUSTOMER',
+  );
+  // Cây gắn cờ rủi ro bạn giữ lại lúc xác nhận biên bản (BE ghi REJECT + excludedBy CUSTOMER).
+  const customerKeptPlants = (order.plants || []).filter((p) => p.excludedBy === 'CUSTOMER');
   // Ảnh vườn chụp lúc nhận từng cây (bản thẩm định mới nhất) — để khách đối chiếu với ảnh mình chụp.
   const handoverPhotosOf = (plantId: string) =>
     order.handover?.assessments?.find((a) => a.plantId === plantId)?.photos ?? [];
@@ -1323,6 +1340,13 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
               </Text>
             </View>
           )}
+          {customerKeptPlants.length > 0 && (
+            <View style={styles.rejectedPlantsBox}>
+              <Text style={styles.rejectedPlantsText}>
+                Bạn giữ lại: {customerKeptPlants.map((p) => p.name).join(', ')} — cây gắn cờ rủi ro, không tính tiền.
+              </Text>
+            </View>
+          )}
 
           {keptPlants.length > 0 ? (
             keptPlants.map((plant, index) => (
@@ -1534,8 +1558,10 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
                             <Text style={styles.commitLabel} numberOfLines={1}>{plantName ?? 'Nước tưới'}</Text>
                             <View style={styles.commitMarks}>
                               {rpt.commitmentCheck!.filter((c) => c.plantId === plantId).map((c) => (
-                                <Text key={c.code} style={[styles.commitMark, c.met ? styles.commitMet : styles.commitMissed]} numberOfLines={1}>
-                                  {MONITORING_COMMITMENT_SHORT[c.code] ?? c.code} {c.met ? '✓' : '✗'}
+                                <Text key={`${c.code}-${c.source ?? 'PACKAGE'}`} style={[styles.commitMark, c.met ? styles.commitMet : styles.commitMissed]} numberOfLines={1}>
+                                  {MONITORING_COMMITMENT_SHORT[c.code] ?? c.code}
+                                  {/* RISK_FLAG: ảnh cận bộ phận vườn ghi trên cờ rủi ro lúc nhận cây (BE c123795) */}
+                                  {c.source === 'RISK_FLAG' ? ' (rủi ro)' : ''} {c.met ? '✓' : '✗'}
                                 </Text>
                               ))}
                             </View>
@@ -2117,7 +2143,7 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
                     ? { label: 'Thanh toán bằng VietQR', icon: 'qr-code-outline' as const, onPress: handleOpenPayment, busy: paymentLoading }
                     : primaryAction === 'confirmReturn'
                       ? { label: 'Xác nhận đã nhận lại cây', icon: 'checkmark-done' as const, onPress: handleConfirmReturn, busy: confirmingReturn }
-                      : { label: 'Xác nhận bàn giao', icon: 'checkmark-done' as const, onPress: handleConfirmHandover, busy: confirmingHandover };
+                      : { label: 'Xác nhận bàn giao', icon: 'checkmark-done' as const, onPress: () => handleConfirmHandover(), busy: confirmingHandover };
               return (
                 <TouchableOpacity
                   style={styles.barPrimary}
@@ -3454,6 +3480,27 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
                   </Text>
                 ) : null}
               </View>
+
+              {/* Ý kiến bạn ghi lúc đồng ý biên bản nhận cây (BE handoverObjection) — bằng chứng có sẵn. */}
+              {disputeDetail.handoverObjection ? (
+                <View style={{ backgroundColor: '#FFF7ED', padding: 14, borderRadius: 12, borderWidth: 1, borderColor: '#FED7AA', marginBottom: 14, gap: 8 }}>
+                  <Text style={{ fontSize: 13, fontWeight: '700', color: '#9A3412' }} numberOfLines={1}>
+                    Ý kiến bạn ghi lúc giao cây
+                  </Text>
+                  {disputeDetail.handoverObjection.note ? (
+                    <Text style={{ fontSize: 13, color: '#4A5568', lineHeight: 18 }}>{disputeDetail.handoverObjection.note}</Text>
+                  ) : null}
+                  {disputeDetail.handoverObjection.photos.length > 0 ? (
+                    <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+                      {disputeDetail.handoverObjection.photos.map((ph, i) => (
+                        <TouchableOpacity key={`${ph.photoUrl}-${i}`} onPress={() => setPreviewImageUrl(ph.photoUrl)}>
+                          <Image source={{ uri: ph.photoUrl }} style={{ width: 68, height: 68, borderRadius: 8, marginRight: 8, backgroundColor: '#F1F5F9' }} />
+                        </TouchableOpacity>
+                      ))}
+                    </ScrollView>
+                  ) : null}
+                </View>
+              ) : null}
 
               {/* Hạn mức trần */}
               {disputeDetail.caps ? (
