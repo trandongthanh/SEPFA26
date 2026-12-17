@@ -30,9 +30,43 @@ const gap = (
   item,
   plantId: plant?.id ?? null,
   plantName: plant?.name ?? null,
+  source: 'PACKAGE',
 });
 
+const riskGap = (
+  item: MonitoringCommitment,
+  plant: { id: string; name: string },
+) => ({ item, plantId: plant.id, plantName: plant.name, source: 'RISK_FLAG' });
+
 describe('findCommitmentGaps', () => {
+  it('cây gắn cờ [ROOT], gói không cam kết → thiếu ảnh rễ báo nguồn RISK_FLAG', () => {
+    expect(
+      findCommitmentGaps([], [{ ...PLANT_A, riskParts: ['ROOT'] }, PLANT_B], {
+        plants: [P(PLANT_A, 'OVERVIEW'), P(PLANT_B, 'OVERVIEW')],
+      }),
+    ).toEqual([riskGap('ROOT_PHOTO', PLANT_A)]);
+  });
+
+  it('cây gắn cờ [LEAF, ROOT] có đủ ảnh cận → không thiếu', () => {
+    expect(
+      findCommitmentGaps([], [{ ...PLANT_A, riskParts: ['LEAF', 'ROOT'] }], {
+        plants: [P(PLANT_A, 'OVERVIEW', 'LEAF', 'ROOT')],
+      }),
+    ).toEqual([]);
+  });
+
+  it('gói đã cam kết ảnh rễ + cây gắn cờ rễ → chỉ 1 dòng PACKAGE, không trùng', () => {
+    expect(
+      findCommitmentGaps(
+        ['ROOT_PHOTO'],
+        [{ ...PLANT_A, riskParts: ['ROOT'] }],
+        {
+          plants: [P(PLANT_A, 'OVERVIEW')],
+        },
+      ),
+    ).toEqual([gap('ROOT_PHOTO', PLANT_A)]);
+  });
+
   it('gói không tick mục nào → không thiếu gì, kể cả khi không có pH/EC', () => {
     expect(
       findCommitmentGaps([], [PLANT_A, PLANT_B], {

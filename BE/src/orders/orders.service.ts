@@ -98,6 +98,7 @@ import { assertTransition, type OrderStatus } from './order-status';
 import {
   buildEarlyReturnPreview,
   buildEarlyReturnView,
+  buildProviderFaultPreview,
 } from './early-return-view';
 import { buildAbandonment, buildReturnSchedule } from './return-schedule-view';
 import {
@@ -1061,6 +1062,11 @@ export class OrdersService {
         role === 'CUSTOMER'
           ? await buildEarlyReturnPreview(this.dataSource.manager, order, now)
           : null,
+      // Xem trước "chấm dứt do vườn vi phạm" (vườn bỏ báo cáo kỳ liên tiếp ≥ 6 ngày) — chỉ khách, chỉ khi bấm được.
+      providerFaultPreview:
+        role === 'CUSTOMER'
+          ? await buildProviderFaultPreview(this.dataSource.manager, order, now)
+          : null,
       earlyReturn: await buildEarlyReturnView(this.dataSource.manager, order),
       returnSchedule: buildReturnSchedule(order, role, now),
       abandonment: buildAbandonment(order),
@@ -1098,8 +1104,17 @@ export class OrdersService {
         plantId: string;
         checklist: Record<string, unknown>;
         note: string | null;
+        // Phiếu chấm Lá / Thân / Rễ + bộ phận ghi trên cờ (17/12/2026); bản ghi cũ = null.
+        leafCondition: string | null;
+        stemCondition: string | null;
+        rootCondition: string | null;
+        riskParts: string[] | null;
         assessedAt: Date;
-        photos: Array<{ photoUrl: string; caption: string | null }>;
+        photos: Array<{
+          photoUrl: string;
+          caption: string | null;
+          evidenceType: string | null;
+        }>;
       }>
     >();
     if (handoverIds.length === 0) return result;
@@ -1129,12 +1144,17 @@ export class OrdersService {
         plantId: row.plantId,
         checklist: row.checklist,
         note: row.note,
+        leafCondition: row.leafCondition,
+        stemCondition: row.stemCondition,
+        rootCondition: row.rootCondition,
+        riskParts: row.riskParts,
         assessedAt: row.createdAt,
         photos: photos
           .filter((photo) => photo.assessmentId === row.id)
           .map((photo) => ({
             photoUrl: photo.photoUrl,
             caption: photo.caption,
+            evidenceType: photo.evidenceType,
           })),
       });
       result.set(row.handoverId!, list);

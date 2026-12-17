@@ -220,12 +220,12 @@ export class OrdersController {
   @Post(':orderId/handover/plants/:plantId/assess')
   @ApiOperation({
     summary:
-      'Vườn thẩm định từng cây: ACCEPT | ACCEPT_HIGH_RISK | REJECT (ảnh bắt buộc, re-assess được trước complete)',
+      'Vườn thẩm định từng cây: chấm Lá / Thân / Rễ (GOOD | NORMAL | POOR), ACCEPT | ACCEPT_HIGH_RISK (ghi 1–2 bộ phận Xấu) | REJECT; ảnh bắt buộc, bộ phận Xấu cần ảnh cận đúng loại; re-assess được trước complete',
   })
   @ApiResponse({
     status: 400,
     description:
-      'HIGH_RISK_FLAG_MISMATCH | decision không hợp lệ (ADJUST đã bỏ) | thiếu ảnh',
+      'HIGH_RISK_FLAG_MISMATCH | ASSESSMENT_CONDITIONS_REQUIRED (đơn từ 13/12 thiếu 1 trong 3 mức) | PART_PHOTO_REQUIRED (bộ phận Xấu thiếu ảnh cận đúng loại) | RISK_PARTS_REQUIRED | RISK_PARTS_TOO_MANY (cả 3 bộ phận → nên Từ chối) | RISK_PART_NOT_POOR | RISK_PARTS_NOT_ALLOWED | decision không hợp lệ (ADJUST đã bỏ) | thiếu ảnh',
   })
   @ApiResponse({
     status: 409,
@@ -277,9 +277,17 @@ export class OrdersController {
   @HttpCode(200)
   @ApiOperation({
     summary:
-      'Khách đồng ý biên bản nhận cây (có thể kèm ý kiến phản đối + ảnh) → phiên chờ vườn nộp tiền bảo đảm trong 2 giờ; đơn chỉ sang IN_CARE khi tiền bảo đảm về',
+      'Khách đồng ý biên bản nhận cây (có thể kèm ý kiến phản đối + ảnh, keepPlantIds = cây gắn cờ khách giữ lại) → phiên chờ vườn nộp tiền bảo đảm trong 2 giờ; đơn chỉ sang IN_CARE khi tiền bảo đảm về',
   })
-  @ApiResponse({ status: 404, description: 'ORDER_NOT_FOUND' })
+  @ApiResponse({
+    status: 400,
+    description:
+      'PLANT_NOT_FLAGGED (cây giữ lại không gắn cờ rủi ro) | ALL_PLANTS_WITHDRAWN (giữ lại hết — dùng /handover/decline)',
+  })
+  @ApiResponse({
+    status: 404,
+    description: 'ORDER_NOT_FOUND | PLANT_NOT_FOUND',
+  })
   @ApiResponse({
     status: 409,
     description: 'INVALID_STATE_TRANSITION (sai chặng hoặc bấm lần 2)',
@@ -303,7 +311,7 @@ export class OrdersController {
   @HttpCode(200)
   @ApiOperation({
     summary:
-      'Khách không giao cây sau khi xem biên bản (→ CANCELLED): hoàn giá gói + 6%, vườn giữ phí lấy cây',
+      'Khách không giao cây sau khi xem biên bản (→ CANCELLED): hoàn giá gói + 6%, vườn giữ phí lấy cây. Mọi cây vườn nhận đều gắn cờ rủi ro → tính như vườn không nhận (cancelCode PROVIDER_CANNOT_SERVE): hoàn 100% kể cả phí lấy cây, vườn +1 lần bỏ đơn',
   })
   @ApiResponse({ status: 404, description: 'ORDER_NOT_FOUND' })
   @ApiResponse({
@@ -458,6 +466,32 @@ export class OrdersController {
     @Body() dto: RequestEarlyReturnDto,
   ) {
     return this.earlyReturn.request(user.accountId, orderId, dto);
+  }
+
+  @Roles('CUSTOMER')
+  @Post(':orderId/provider-fault-termination')
+  @HttpCode(200)
+  @ApiOperation({
+    summary:
+      'Khách chấm dứt do vườn vi phạm (bỏ báo cáo kỳ liên tiếp ≥ 6 ngày): vườn có 24 giờ để trả cây; lúc chia tiền vườn không được trả công các ngày bỏ báo cáo và mất phí lấy cây cho khách; vườn +1 lần bỏ đơn',
+  })
+  @ApiResponse({
+    status: 400,
+    description:
+      'ADDON_DECISION_REQUIRED (thiếu quyết định cho add-on đã trả tiền mà vườn chưa làm xong) | addonDecisions sai dạng, quá 20 phần tử',
+  })
+  @ApiResponse({ status: 404, description: 'ORDER_NOT_FOUND' })
+  @ApiResponse({
+    status: 409,
+    description:
+      'INVALID_STATE_TRANSITION (đơn không đang chăm) | EARLY_RETURN_ALREADY_REQUESTED (đã lấy sớm / đã chấm dứt) | RETURN_ABSENCE_PENDING | PROVIDER_FAULT_NOT_SUPPORTED (đơn đặt trước khi có luật giám sát 13/12) | PROVIDER_FAULT_NOT_REACHED (chuỗi kỳ bỏ lỡ liên tiếp chưa đủ 6 ngày)',
+  })
+  requestProviderFaultTermination(
+    @CurrentUser() user: CurrentUserData,
+    @Param('orderId', ParseUUIDPipe) orderId: string,
+    @Body() dto: RequestEarlyReturnDto,
+  ) {
+    return this.earlyReturn.requestProviderFault(user.accountId, orderId, dto);
   }
 
   @Roles('CUSTOMER')

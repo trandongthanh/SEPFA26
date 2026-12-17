@@ -586,6 +586,31 @@ describe('dispute-rules', () => {
       ).toThrow(RangeError);
     });
 
+    it('earlyReturnVerdictBasis: chấm dứt do vườn vi phạm (trừ 6 ngày, bấm 09:00 08/12) → hoàn công mỗi cây trên phần ĐÃ TRẢ vườn', () => {
+      const basis = earlyReturnVerdictBasis(
+        {
+          serviceEndAt: new Date('2026-12-08T09:00:00+07:00'),
+          careStartedAt: new Date('2026-12-01T08:00:00+07:00'),
+          durationDaysSnapshot: 30,
+          finalTotal: '400000',
+          provisionalTotal: '400000',
+          faultMissedDays: 6,
+        },
+        2,
+      );
+      expect(basis).toMatchObject({
+        usedDays: 8,
+        missedDays: 6,
+        paidDays: 2,
+        used: 26_666n,
+        refundPerPlant: 13_333n,
+      });
+      // Admin xử cả 2 cây lỗi: R tổng = 373.334 + 26.666 = 400.000 ≤ giá công → chia tiền không vỡ sổ.
+      expect(373_334n + 2n * basis!.refundPerPlant).toBeLessThanOrEqual(
+        400_000n,
+      );
+    });
+
     it('earlyReturnVerdictBasis: đơn thường → null; đơn mẫu ngày 10/30 → 10/30 · 133.333 · mỗi cây 66.666', () => {
       const careStartedAt = new Date('2026-12-01T01:00:00.000Z');
       const order = {
@@ -602,6 +627,8 @@ describe('dispute-rules', () => {
       expect(basis).toEqual({
         serviceEndAt,
         usedDays: 10,
+        missedDays: 0,
+        paidDays: 10,
         durationDays: 30,
         used: 133_333n,
         caredPlantCount: 2,

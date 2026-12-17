@@ -49,6 +49,7 @@ import {
 } from './care-report.rules';
 import {
   findCommitmentGaps,
+  RISK_PART_COMMITMENT,
   findDuplicatePhotoKeys,
   monitoringSecret,
   parseCloudinaryPublicId,
@@ -485,7 +486,8 @@ export class CareReportsService {
     }
     const inCarePlants = await this.dataSource.getRepository(Plant).find({
       where: { serviceOrderId: order.id, handoverDecision: Not('REJECT') },
-      select: { id: true, name: true },
+      // riskParts: cây gắn cờ rủi ro lúc nhận → mỗi kỳ phải có ảnh cận bộ phận đã ghi (17/12/2026).
+      select: { id: true, name: true, riskParts: true },
       // Thứ tự cố định cho details của REPORT_COMMITMENT_MISSING (giống bảng đối chiếu: tên, rồi id).
       order: { name: 'ASC', id: 'ASC' },
     });
@@ -674,7 +676,8 @@ function sortedPlants(report: CareReport) {
 
 /**
  * Bảng đối chiếu cam kết của 1 báo cáo (khách xem "kỳ 2: ảnh rễ ✓ · giá thể ✓ · pH ✓").
- * Chỉ gồm mục gói cam kết, thứ tự hằng rồi theo cây; đơn ngoài luật giám sát → null; gói không tick → [].
+ * Dòng PACKAGE: mục gói cam kết, thứ tự hằng rồi theo cây. Sau đó dòng RISK_FLAG: ảnh cận bộ phận ghi trên cờ
+ * rủi ro của từng cây (mục gói chưa cam kết). Đơn ngoài luật giám sát → null; gói không tick, không cây gắn cờ → [].
  */
 function commitmentCheckOf(report: CareReport, snapshot?: PackageCarePlan) {
   if (!snapshot || !hasMonitoringRules(snapshot)) {
@@ -686,6 +689,7 @@ function commitmentCheckOf(report: CareReport, snapshot?: PackageCarePlan) {
     plants.map((entry) => ({
       id: entry.plantId,
       name: entry.plant?.name ?? '',
+      riskParts: entry.plant?.riskParts ?? [],
     })),
     {
       waterPh: report.waterPh,
@@ -698,7 +702,9 @@ function commitmentCheckOf(report: CareReport, snapshot?: PackageCarePlan) {
   );
   const missing = new Set(gaps.map((gap) => `${gap.item}|${gap.plantId}`));
   const picked = new Set<string>(snapshot.monitoringCommitments ?? []);
-  return (Object.keys(MONITORING_COMMITMENT_LABELS) as MonitoringCommitment[])
+  const packageRows = (
+    Object.keys(MONITORING_COMMITMENT_LABELS) as MonitoringCommitment[]
+  )
     .filter((code) => picked.has(code))
     .flatMap((code) => {
       const rows =
@@ -719,8 +725,33 @@ function commitmentCheckOf(report: CareReport, snapshot?: PackageCarePlan) {
         plantId: row.plantId,
         plantName: row.plantName,
         met: !missing.has(`${code}|${row.plantId}`),
+        source: 'PACKAGE' as const,
       }));
     });
+  // Cây gắn cờ rủi ro lúc nhận: thêm dòng ảnh cận bộ phận đã ghi (gói chưa cam kết mục đó), theo thứ tự cây.
+  const riskRows = plants.flatMap((entry) =>
+    riskPhotoItems(entry.plant?.riskParts)
+      .filter((code) => !picked.has(code))
+      .map((code) => ({
+        code,
+        label: `${MONITORING_COMMITMENT_LABELS[code]} (cây gắn cờ rủi ro)`,
+        plantId: entry.plantId,
+        plantName: entry.plant?.name ?? null,
+        met: !missing.has(`${code}|${entry.plantId}`),
+        source: 'RISK_FLAG' as const,
+      })),
+  );
+  return [...packageRows, ...riskRows];
+}
+
+/** Bộ phận cờ rủi ro → mục ảnh cận, thứ tự LEAF → STEM → ROOT (bảng chung RISK_PART_COMMITMENT). */
+function riskPhotoItems(
+  riskParts: readonly string[] | null | undefined,
+): MonitoringCommitment[] {
+  const parts = new Set(riskParts ?? []);
+  return Object.entries(RISK_PART_COMMITMENT)
+    .filter(([part]) => parts.has(part))
+    .map(([, code]) => code);
 }
 
 /** Dạng trả về: không spread entity Plant (chỉ id, tên, loài, thẻ chậu); cây xếp theo tên. */

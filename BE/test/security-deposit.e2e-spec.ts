@@ -558,6 +558,7 @@ describe('Tiền bảo đảm lúc nhận cây + huỷ tại chỗ (e2e)', () =>
       status: 'CANCELLED',
       refundAmount: '424000',
       declaredDepositReturned: '0',
+      cancelCode: 'CUSTOMER_DECLINED',
     });
 
     const order = await orderRow(id);

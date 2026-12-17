@@ -7,15 +7,23 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
-import { DataSource, In, Repository } from 'typeorm';
+import { DataSource, EntityManager, In, Repository } from 'typeorm';
 import { parseIsoWithTz } from '../common/iso-datetime';
 import { CustomerProfile } from '../customers/entities/customer-profile.entity';
 import { NotificationsService } from '../notifications/notifications.service';
+import { hasMonitoringRules } from '../providers/care-plan';
 import { ProviderProfile } from '../providers/entities/provider-profile.entity';
+import { CareReport } from '../care-reports/entities/care-report.entity';
+import type { ReportPeriodView } from '../care-reports/report-windows';
 import { expireAddon } from './addon-expiry';
 import { refundPaidAddon } from './addon-refund';
 import { buildEarlyReturnView } from './early-return-view';
-import { RequestEarlyReturnDto } from './dto/request-early-return.dto';
+import { providerFaultStatus } from './provider-fault';
+import { notifyMissedReports, recordClosedMisses } from './report-misses';
+import {
+  EarlyReturnAddonDecisionDto,
+  RequestEarlyReturnDto,
+} from './dto/request-early-return.dto';
 import { RescheduleReturnDto } from './dto/reschedule-return.dto';
 import { AddonProposal } from './entities/addon-proposal.entity';
 import { ServiceOrder } from './entities/service-order.entity';
@@ -100,59 +108,19 @@ export class EarlyReturnService {
         throw new ConflictException('RETURN_ABSENCE_PENDING');
       }
 
-      const open = await manager.find(AddonProposal, {
-        where: {
-          serviceOrderId: locked.id,
-          status: In(['PENDING', 'ACCEPTED', 'PAID']),
+      return this.endCareEarly(
+        manager,
+        locked,
+        locked.careStartedAt,
+        accountId,
+        decisions,
+        now,
+        {
+          faultMissedDays: null,
+          addonRefundReason: 'Khách huỷ khi lấy cây về sớm',
+          addonLedgerReason: 'khi lấy cây về sớm',
         },
-        // Khoá theo thứ tự id cố định → hai giao dịch cùng khoá nhiều đề xuất không deadlock.
-        order: { id: 'ASC' },
-        lock: { mode: 'pessimistic_write' },
-      });
-      const paid = open.filter((p) => p.status === 'PAID');
-      const decisionById = new Map(decisions.map((d) => [d.addonId, d]));
-      const paidIds = new Set(paid.map((p) => p.id));
-      if (
-        decisionById.size !== decisions.length ||
-        decisions.length !== paid.length ||
-        decisions.some((d) => !paidIds.has(d.addonId))
-      ) {
-        throw new BadRequestException('ADDON_DECISION_REQUIRED');
-      }
-
-      for (const proposal of open) {
-        if (proposal.status !== 'PAID') {
-          await expireAddon(manager, proposal, 'EARLY_RETURN', now);
-        }
-      }
-      const refundedAddons: RefundedAddonView[] = [];
-      for (const proposal of paid) {
-        if (decisionById.get(proposal.id)?.decision !== 'CANCEL') {
-          continue;
-        }
-        await refundPaidAddon(manager, locked, proposal, now, {
-          byAccountId: accountId,
-          reason: 'Khách huỷ khi lấy cây về sớm',
-          ledgerNote: `Khách huỷ add-on ${proposal.addonCode} của đơn ${locked.orderCode} khi lấy cây về sớm: giá + phí 6%`,
-        });
-        refundedAddons.push({
-          addonId: proposal.id,
-          amount: (
-            BigInt(proposal.price) + BigInt(proposal.customerFee)
-          ).toString(),
-        });
-      }
-
-      const serviceEndAt = new Date(
-        Math.max(now.getTime(), locked.careStartedAt.getTime()),
       );
-      const returnDueAt = new Date(now.getTime() + EARLY_RETURN_DUE_MS);
-      await manager.update(
-        ServiceOrder,
-        { id: locked.id },
-        { serviceEndAt, returnDueAt, returnRemindedAt: null },
-      );
-      return { serviceEndAt, returnDueAt, refundedAddons };
     });
 
     await this.notifications?.notifyOrderProviderSafe(order, {
@@ -179,6 +147,207 @@ export class EarlyReturnService {
       }),
       refundedAddons: result.refundedAddons,
     };
+  }
+
+  /**
+   * POST /orders/:orderId/provider-fault-termination — khách chấm dứt do vườn vi phạm (bỏ báo cáo kỳ liên tiếp
+   * ≥ 6 ngày, anh chốt 17/12). Một transaction, khoá ĐƠN, `now` lấy sau khoá:
+   *  1. Đơn của khách (404 ORDER_NOT_FOUND); IN_CARE (409 INVALID_STATE_TRANSITION); chưa lấy sớm
+   *     (409 EARLY_RETURN_ALREADY_REQUESTED); chưa có lần vắng (409 RETURN_ABSENCE_PENDING). KHÔNG chặn hạn chăm:
+   *     đã quá hạn mà vườn chưa bắt đầu trả cây vẫn bấm được (bỏ kỳ cuối gói). Đơn không có luật giám sát
+   *     (đặt trước 13/12) → 409 PROVIDER_FAULT_NOT_SUPPORTED.
+   *  2. Kỳ đã nộp (chỉ care_reports) → `providerFaultStatus`: chưa đủ → 409 PROVIDER_FAULT_NOT_REACHED (chưa ghi gì).
+   *  3. Ghi bù kỳ bỏ lỡ bộ quét chưa kịp ghi; add-on như lấy sớm; ghi serviceEndAt, returnDueAt = now + 24 giờ,
+   *     faultMissedDays = tổng ngày mọi kỳ bỏ lỡ; vườn +1 lần bỏ đơn (cancelled_order_count).
+   * Tiền chia lúc đơn kết thúc (early-return.ts `earlyReturnTerms`). Đơn mẫu bấm 09:00 08/12, trừ 6 ngày:
+   * khách 455.734 · vườn 23.466 · nền tảng 4.800.
+   */
+  async requestProviderFault(
+    accountId: string,
+    orderId: string,
+    dto: RequestEarlyReturnDto,
+  ) {
+    const order = await this.getOrderAsCustomer(accountId, orderId);
+    const decisions = dto.addonDecisions ?? [];
+    let missedReports: ReportPeriodView[] = [];
+
+    const result = await this.dataSource.transaction(async (manager) => {
+      const locked = await this.orderState.lock(manager, order.id);
+      if (!locked) {
+        throw new NotFoundException('ORDER_NOT_FOUND');
+      }
+      const now = new Date();
+      const careStartedAt = locked.careStartedAt;
+      if (locked.status !== 'IN_CARE' || !careStartedAt) {
+        throw new ConflictException('INVALID_STATE_TRANSITION');
+      }
+      if (locked.serviceEndAt) {
+        throw new ConflictException('EARLY_RETURN_ALREADY_REQUESTED');
+      }
+      if (locked.customerAbsentCount > 0) {
+        throw new ConflictException('RETURN_ABSENCE_PENDING');
+      }
+      if (!hasMonitoringRules(locked.packageSnapshot)) {
+        throw new ConflictException('PROVIDER_FAULT_NOT_SUPPORTED');
+      }
+      const submitted = await manager.find(CareReport, {
+        where: { serviceOrderId: locked.id },
+        select: { periodIndex: true },
+      });
+      const status = providerFaultStatus({
+        durationDays: locked.durationDaysSnapshot,
+        reportFrequencyDays: locked.reportFrequencySnapshot,
+        careStartedAt,
+        now,
+        submittedPeriods: submitted.map((report) => report.periodIndex),
+      });
+      if (!status.eligible) {
+        throw new ConflictException('PROVIDER_FAULT_NOT_REACHED');
+      }
+
+      // Bộ quét mỗi phút có thể chưa kịp ghi kỳ vừa đóng → ghi bù trong cùng transaction (đơn đã khoá).
+      missedReports = await recordClosedMisses(manager, locked, now);
+      await manager.increment(
+        ProviderProfile,
+        { id: locked.providerId },
+        'cancelledOrderCount',
+        1,
+      );
+      const ended = await this.endCareEarly(
+        manager,
+        locked,
+        careStartedAt,
+        accountId,
+        decisions,
+        now,
+        {
+          faultMissedDays: status.missedDaysTotal,
+          addonRefundReason: 'Khách huỷ khi chấm dứt do vườn vi phạm',
+          addonLedgerReason: 'khi chấm dứt do vườn vi phạm',
+        },
+      );
+      return { ...ended, status };
+    });
+
+    const metadata = {
+      event: 'PROVIDER_FAULT_TERMINATED',
+      orderId: order.id,
+      orderCode: order.orderCode,
+      missedRunDays: result.status.missedRunDays,
+      missedDaysDeducted: result.status.missedDaysTotal,
+      returnDueAt: result.returnDueAt.toISOString(),
+    };
+    await notifyMissedReports(this.notifications, order, missedReports);
+    await this.notifications?.notifyOrderPartiesSafe(order, {
+      customer: {
+        type: 'SYSTEM_ANNOUNCEMENT',
+        title: `Đã chấm dứt đơn ${order.orderCode} do vườn vi phạm`,
+        body: `Nhà vườn bỏ báo cáo ${result.status.missedRunDays} ngày liên tiếp nên đơn ${order.orderCode} được chấm dứt. Vườn phải giao trả cây trong 24 giờ; khi đơn kết thúc bạn được hoàn tiền công các ngày chưa chăm và các ngày vườn bỏ báo cáo, kèm phí lấy cây.`,
+        refEntity: 'ORDER',
+        refId: order.id,
+        metadata,
+      },
+      provider: {
+        type: 'SYSTEM_ANNOUNCEMENT',
+        title: `Khách chấm dứt đơn ${order.orderCode} do vườn bỏ báo cáo`,
+        body: `Vườn bỏ báo cáo ${result.status.missedRunDays} ngày liên tiếp nên khách đã chấm dứt đơn ${order.orderCode}. Vui lòng giao trả cây và chốt biên bản trước hạn 24 giờ. Vườn không được trả công ${result.status.missedDaysTotal} ngày bỏ báo cáo, mất phí lấy cây và bị ghi 1 lần bỏ đơn.`,
+        refEntity: 'ORDER',
+        refId: order.id,
+        metadata,
+      },
+    });
+
+    return {
+      orderId: order.id,
+      serviceEndAt: result.serviceEndAt,
+      returnDueAt: result.returnDueAt,
+      // Dựng từ đơn ĐÃ GHI (có faultMissedDays) → khớp khối `earlyReturn` của GET /orders/:orderId.
+      earlyReturn: await buildEarlyReturnView(this.dataSource.manager, {
+        ...order,
+        serviceEndAt: result.serviceEndAt,
+        returnDueAt: result.returnDueAt,
+        faultMissedDays: result.status.missedDaysTotal,
+      }),
+      refundedAddons: result.refundedAddons,
+    };
+  }
+
+  /**
+   * Phần chung của "lấy cây về sớm" và "chấm dứt do vườn vi phạm" — trong transaction, đơn ĐÃ KHOÁ và đã kiểm:
+   * add-on (PAID mỗi cái đúng 1 quyết định Giữ/Huỷ; PENDING/ACCEPTED → EXPIRED lý do EARLY_RETURN), rồi ghi
+   * serviceEndAt = max(now, careStartedAt), returnDueAt = now + 24 giờ, faultMissedDays.
+   */
+  private async endCareEarly(
+    manager: EntityManager,
+    locked: ServiceOrder,
+    careStartedAt: Date,
+    accountId: string,
+    decisions: EarlyReturnAddonDecisionDto[],
+    now: Date,
+    opts: {
+      faultMissedDays: number | null;
+      addonRefundReason: string;
+      addonLedgerReason: string;
+    },
+  ) {
+    const open = await manager.find(AddonProposal, {
+      where: {
+        serviceOrderId: locked.id,
+        status: In(['PENDING', 'ACCEPTED', 'PAID']),
+      },
+      // Khoá theo thứ tự id cố định → hai giao dịch cùng khoá nhiều đề xuất không deadlock.
+      order: { id: 'ASC' },
+      lock: { mode: 'pessimistic_write' },
+    });
+    const paid = open.filter((p) => p.status === 'PAID');
+    const decisionById = new Map(decisions.map((d) => [d.addonId, d]));
+    const paidIds = new Set(paid.map((p) => p.id));
+    if (
+      decisionById.size !== decisions.length ||
+      decisions.length !== paid.length ||
+      decisions.some((d) => !paidIds.has(d.addonId))
+    ) {
+      throw new BadRequestException('ADDON_DECISION_REQUIRED');
+    }
+
+    for (const proposal of open) {
+      if (proposal.status !== 'PAID') {
+        await expireAddon(manager, proposal, 'EARLY_RETURN', now);
+      }
+    }
+    const refundedAddons: RefundedAddonView[] = [];
+    for (const proposal of paid) {
+      if (decisionById.get(proposal.id)?.decision !== 'CANCEL') {
+        continue;
+      }
+      await refundPaidAddon(manager, locked, proposal, now, {
+        byAccountId: accountId,
+        reason: opts.addonRefundReason,
+        ledgerNote: `Khách huỷ add-on ${proposal.addonCode} của đơn ${locked.orderCode} ${opts.addonLedgerReason}: giá + phí 6%`,
+      });
+      refundedAddons.push({
+        addonId: proposal.id,
+        amount: (
+          BigInt(proposal.price) + BigInt(proposal.customerFee)
+        ).toString(),
+      });
+    }
+
+    const serviceEndAt = new Date(
+      Math.max(now.getTime(), careStartedAt.getTime()),
+    );
+    const returnDueAt = new Date(now.getTime() + EARLY_RETURN_DUE_MS);
+    await manager.update(
+      ServiceOrder,
+      { id: locked.id },
+      {
+        serviceEndAt,
+        returnDueAt,
+        returnRemindedAt: null,
+        faultMissedDays: opts.faultMissedDays,
+      },
+    );
+    return { serviceEndAt, returnDueAt, refundedAddons };
   }
 
   /**

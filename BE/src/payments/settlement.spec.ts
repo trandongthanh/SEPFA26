@@ -378,6 +378,64 @@ describe('settlement', () => {
     });
   });
 
+  describe('computeDisputeSettlement — pickupFeeToCustomer (khách chấm dứt do vườn vi phạm)', () => {
+    const base = {
+      packagePaid: 400_000n,
+      packageFeeCollected: 24_000n,
+      finalTotal: 400_000n,
+      addons: [],
+      pickupFee: 60_000n,
+    };
+
+    it('R 373.334 + phí lấy cây về khách → khách 455.734 · vườn 23.466 · nền tảng 4.800', () => {
+      const result = computeDisputeSettlement({
+        ...base,
+        refund: 373_334n,
+        pickupFeeToCustomer: true,
+      });
+      expect(result).toMatchObject({
+        pickupFeeRefunded: 60_000n,
+        customerRefund: 455_734n,
+        providerReceives: 23_466n,
+        platformFee: 4_800n,
+      });
+    });
+
+    it('hoàn hết công (trả 0 ngày) → khách 484.000 · vườn 0 · nền tảng 0', () => {
+      const result = computeDisputeSettlement({
+        ...base,
+        refund: 400_000n,
+        pickupFeeToCustomer: true,
+      });
+      expect(result).toMatchObject({
+        customerRefund: 484_000n,
+        providerReceives: 0n,
+        platformFee: 0n,
+      });
+    });
+
+    it('add-on 100.000 đã làm, R 373.334 → khách 455.734 · vườn 111.466 · nền tảng 22.800 (sổ 590.000)', () => {
+      const result = computeDisputeSettlement({
+        ...base,
+        addons: [{ amount: 100_000n, customerFee: 6_000n }],
+        refund: 373_334n,
+        pickupFeeToCustomer: true,
+      });
+      expect(result).toMatchObject({
+        totalPaid: 590_000n,
+        customerRefund: 455_734n,
+        providerReceives: 111_466n,
+        platformFee: 22_800n,
+      });
+    });
+
+    it('mặc định false → không đổi đồng nào so với trước', () => {
+      const off = computeDisputeSettlement({ ...base, refund: 373_334n });
+      expect(off.pickupFeeRefunded).toBe(0n);
+      expect(off.providerReceives).toBe(83_466n);
+    });
+  });
+
   describe('computeHandoverCancelSettlement — đơn huỷ tại chỗ lúc nhận cây', () => {
     // Đơn mẫu 2 cây × 200.000, phí 6% = 24.000, phí lấy cây 60.000 → sổ đơn 484.000.
     const sample = {
