@@ -149,7 +149,7 @@ export default function ProviderOrderDetailPage() {
         rootCondition: string;
         hasPest: boolean;
         note: string;
-        photoUrl: string;
+        photoUrls: string[];
         saved?: boolean;
       }
     >
@@ -598,7 +598,9 @@ export default function ProviderOrderDetailPage() {
         rootCondition: prev?.checklist?.root || '',
         hasPest: Boolean(prev?.checklist?.pest),
         note: prev?.note || '',
-        photoUrl: prev?.photos?.[0]?.photoUrl || '',
+        photoUrls: Array.isArray(prev?.photos)
+          ? prev.photos.map((ph: any) => ph?.photoUrl).filter(Boolean)
+          : [],
         saved: !!prev,
       };
     });
@@ -607,16 +609,33 @@ export default function ProviderOrderDetailPage() {
     setReturnModalOpen(true);
   };
 
-  const handleUploadReturnPhoto = async (plantId: string, file?: File) => {
-    if (!file) return;
+  const MAX_RETURN_PHOTOS = 5;
+
+  const handleUploadReturnPhotos = async (plantId: string, fileList: FileList | null) => {
+    if (!fileList || fileList.length === 0) return;
+    const currentUrls = returnPlantForms[plantId]?.photoUrls || [];
+    const remaining = MAX_RETURN_PHOTOS - currentUrls.length;
+    if (remaining <= 0) {
+      message.warning(`Mỗi chậu cây chỉ tải tối đa ${MAX_RETURN_PHOTOS} ảnh.`);
+      return;
+    }
+    const files = Array.from(fileList).slice(0, remaining);
+    if (fileList.length > remaining) {
+      message.info(`Chỉ tải thêm ${remaining} ảnh (tối đa ${MAX_RETURN_PHOTOS} ảnh/chậu).`);
+    }
     setUploadingReturnPlantId(plantId);
     try {
-      const uploaded = await providerApi.uploadDocument(file);
+      const uploaded = await Promise.all(files.map((f) => providerApi.uploadDocument(f)));
+      const newUrls = uploaded.map((u) => u.url).filter(Boolean);
       setReturnPlantForms((prev) => ({
         ...prev,
-        [plantId]: { ...prev[plantId], photoUrl: uploaded.url, saved: false },
+        [plantId]: {
+          ...prev[plantId],
+          photoUrls: [...(prev[plantId]?.photoUrls || []), ...newUrls],
+          saved: false,
+        },
       }));
-      message.success('Đã tải ảnh trả cây lên.');
+      message.success(`Đã tải lên ${newUrls.length} ảnh trả cây.`);
     } catch (err: any) {
       message.error(err?.response?.data?.message || err?.message || 'Không thể tải ảnh lên.');
     } finally {
@@ -632,8 +651,9 @@ export default function ProviderOrderDetailPage() {
       return;
     }
     // BE bắt buộc ít nhất 1 ảnh mỗi cây lúc trả (AssessReturnPlantDto.photos ≥ 1).
-    if (!form.photoUrl?.trim()) {
-      message.warning('Vui lòng chụp hoặc tải ảnh tình trạng cây lúc trả trước khi lưu.');
+    const cleanPhotos = (form.photoUrls || []).map((u) => u.trim()).filter(Boolean);
+    if (cleanPhotos.length === 0) {
+      message.warning('Vui lòng chụp hoặc tải ít nhất 1 ảnh tình trạng cây lúc trả trước khi lưu.');
       return;
     }
     setSavingReturnPlantId(plantId);
@@ -645,7 +665,13 @@ export default function ProviderOrderDetailPage() {
           pest: form.hasPest,
         },
         note: form.note?.trim() || undefined,
-        photos: [{ photoUrl: form.photoUrl.trim(), caption: 'Ảnh tình trạng cây lúc bàn giao trả' }],
+        photos: cleanPhotos.map((photoUrl, idx) => ({
+          photoUrl,
+          caption:
+            cleanPhotos.length === 1
+              ? 'Ảnh tình trạng cây lúc bàn giao trả'
+              : `Ảnh tình trạng cây lúc bàn giao trả #${idx + 1}`,
+        })),
       });
       message.success('Đã lưu kết quả thẩm định chậu cây.');
       setReturnPlantForms((prev) => ({
@@ -2240,7 +2266,7 @@ export default function ProviderOrderDetailPage() {
               rootCondition: '',
               hasPest: false,
               note: '',
-              photoUrl: '',
+              photoUrls: [],
               saved: false,
             };
 
@@ -2295,60 +2321,60 @@ export default function ProviderOrderDetailPage() {
 
                 <div>
                   <label className="text-xs font-semibold text-[#1E1B2E] block mb-1">
-                    Ảnh tình trạng cây lúc trả <span className="text-rose-500">*</span>
+                    Ảnh tình trạng cây lúc trả <span className="text-rose-500">*</span>{' '}
+                    <span className="font-normal text-[#8B86A4]">
+                      ({(form.photoUrls || []).length}/{MAX_RETURN_PHOTOS} ảnh)
+                    </span>
                   </label>
-                  {form.photoUrl ? (
-                    <div className="flex items-center gap-3 flex-wrap">
-                      <Image
-                        src={form.photoUrl}
-                        alt="Ảnh trả cây"
-                        width={84}
-                        height={84}
-                        className="rounded-xl object-cover border border-[#ECE7FA]"
-                      />
-                      <div className="flex items-center gap-2">
-                        <label className="cursor-pointer inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-[#DDD6FE] text-xs font-semibold text-[#6027D2] hover:bg-[#EDE9FE]">
-                          {uploadingReturnPlantId === plant.id ? <Spin size="small" /> : <UploadOutlined />}
-                          <span>Đổi ảnh khác</span>
-                          <input
-                            type="file"
-                            accept="image/jpeg,image/png,image/webp"
-                            style={{ display: 'none' }}
-                            onChange={(e) => {
-                              handleUploadReturnPhoto(plant.id, e.target.files?.[0]);
-                              e.target.value = '';
-                            }}
+                  <div className="flex items-center gap-2.5 flex-wrap">
+                    <Image.PreviewGroup>
+                      {(form.photoUrls || []).map((url, photoIdx) => (
+                        <div key={`${url}-${photoIdx}`} className="relative group">
+                          <Image
+                            src={url}
+                            alt={`Ảnh trả cây #${photoIdx + 1}`}
+                            width={84}
+                            height={84}
+                            className="rounded-xl object-cover border border-[#ECE7FA]"
                           />
-                        </label>
-                        <Button
-                          size="small"
-                          danger
-                          onClick={() =>
-                            setReturnPlantForms((prev) => ({
-                              ...prev,
-                              [plant.id]: { ...prev[plant.id], photoUrl: '', saved: false },
-                            }))
-                          }
-                        >
-                          Xóa ảnh
-                        </Button>
-                      </div>
-                    </div>
-                  ) : (
-                    <label className="cursor-pointer inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white border border-dashed border-[#C4B5FD] text-xs font-semibold text-[#6027D2] hover:bg-[#F5F3FF]">
-                      {uploadingReturnPlantId === plant.id ? <Spin size="small" /> : <UploadOutlined />}
-                      <span>Chụp / tải ảnh cây lên</span>
-                      <input
-                        type="file"
-                        accept="image/jpeg,image/png,image/webp"
-                        style={{ display: 'none' }}
-                        onChange={(e) => {
-                          handleUploadReturnPhoto(plant.id, e.target.files?.[0]);
-                          e.target.value = '';
-                        }}
-                      />
-                    </label>
-                  )}
+                          <button
+                            type="button"
+                            title="Xoá ảnh này"
+                            onClick={() =>
+                              setReturnPlantForms((prev) => ({
+                                ...prev,
+                                [plant.id]: {
+                                  ...prev[plant.id],
+                                  photoUrls: (prev[plant.id]?.photoUrls || []).filter((_, i) => i !== photoIdx),
+                                  saved: false,
+                                },
+                              }))
+                            }
+                            className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-rose-500 text-white text-xs font-bold flex items-center justify-center shadow hover:bg-rose-600 cursor-pointer"
+                          >
+                            ×
+                          </button>
+                        </div>
+                      ))}
+                    </Image.PreviewGroup>
+
+                    {(form.photoUrls || []).length < MAX_RETURN_PHOTOS && (
+                      <label className="cursor-pointer inline-flex flex-col items-center justify-center gap-1 w-[84px] h-[84px] rounded-xl bg-white border border-dashed border-[#C4B5FD] text-[11px] font-semibold text-[#6027D2] hover:bg-[#F5F3FF] text-center px-1">
+                        {uploadingReturnPlantId === plant.id ? <Spin size="small" /> : <UploadOutlined className="text-base" />}
+                        <span>{(form.photoUrls || []).length > 0 ? 'Thêm ảnh' : 'Tải ảnh lên'}</span>
+                        <input
+                          type="file"
+                          multiple
+                          accept="image/jpeg,image/png,image/webp"
+                          style={{ display: 'none' }}
+                          onChange={(e) => {
+                            handleUploadReturnPhotos(plant.id, e.target.files);
+                            e.target.value = '';
+                          }}
+                        />
+                      </label>
+                    )}
+                  </div>
                 </div>
 
                 <div>
