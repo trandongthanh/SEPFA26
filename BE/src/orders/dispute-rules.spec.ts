@@ -10,18 +10,57 @@ import {
   computeDisputeCaps,
   computeVerdictAmounts,
   customerReceives,
-  customerReceivesOnEarlyReturn,
+  customerReceivesExtra,
   earlyReturnVerdictBasis,
   negotiationDueAt,
-  verdictRefundPerPlant,
 } from './dispute-rules';
 import { computeDisputeSettlement } from '../payments/settlement';
-import { computeEarlyReturnRefund } from './early-return';
+import {
+  type EarlyReturnOrder,
+  type OrderLaborTerms,
+  computeEarlyReturnRefund,
+  orderLaborInputFor,
+  orderLaborTerms,
+} from './early-return';
 
 // Đơn mẫu: 2 cây × 200.000; cây A khai 3.000.000, cây B không khai → mức đền 400.000.
 const BASE_PRICE = 200_000n;
 const CAP_A = 3_000_000n;
 const CAP_B = 400_000n;
+
+// Hàm gốc ngày-cây cho test: `plantCount` cây A, B, C…, gói 30 ngày; `days` = khách lấy về sau đúng `days` × 24 giờ
+// (null = chăm đủ gói). Không có khoản trừ riêng của cây.
+const PLANT_IDS = ['A', 'B', 'C', 'D', 'E'];
+const CARE_START = new Date('2026-12-01T01:00:00.000Z');
+const DAY_MS = 24 * 60 * 60 * 1000;
+function laborOf(
+  finalTotal: bigint,
+  plantCount: number,
+  days: number | null = null,
+): OrderLaborTerms {
+  return orderLaborTerms({
+    finalTotal,
+    durationDays: 30,
+    careStartedAt: CARE_START,
+    serviceEndAt:
+      days === null ? null : new Date(CARE_START.getTime() + days * DAY_MS),
+    faultMissedDays: null,
+    plantIds: PLANT_IDS.slice(0, plantCount),
+    deductions: [],
+    exitWithinRight: false,
+  });
+}
+// Như trên nhưng lấy số từ một đơn (dùng cho earlyReturnVerdictBasis).
+const laborForOrder = (order: EarlyReturnOrder, plantCount: number) =>
+  orderLaborTerms(
+    orderLaborInputFor(order, {
+      plantIds: PLANT_IDS.slice(0, plantCount),
+      deductions: [],
+      exitWithinRight: false,
+    }),
+  );
+// Đơn mẫu chăm đủ gói: 2 cây, công chốt 400.000 → mỗi cây 200.000.
+const FULL = laborOf(400_000n, 2);
 
 describe('dispute-rules', () => {
   describe('hạn', () => {
@@ -189,8 +228,15 @@ describe('dispute-rules', () => {
       (verdict, declaredForfeit) => {
         expect(
           computeVerdictAmounts(
-            [{ verdict, protectionCap: CAP_A, declaredDeposit: 300_000n }],
-            BASE_PRICE,
+            [
+              {
+                plantId: 'A',
+                verdict,
+                protectionCap: CAP_A,
+                declaredDeposit: 300_000n,
+              },
+            ],
+            FULL,
           ).declaredForfeit,
         ).toBe(declaredForfeit);
       },
@@ -201,17 +247,19 @@ describe('dispute-rules', () => {
         computeVerdictAmounts(
           [
             {
+              plantId: 'A',
               verdict: 'NOT_AT_FAULT',
               protectionCap: CAP_A,
               declaredDeposit: 300_000n,
             },
             {
+              plantId: 'B',
               verdict: 'SERVICE_FAULT',
               protectionCap: CAP_B,
               declaredDeposit: 0n,
             },
           ],
-          BASE_PRICE,
+          FULL,
         ),
       ).toEqual({
         refund: 200_000n,
@@ -226,12 +274,13 @@ describe('dispute-rules', () => {
         computeVerdictAmounts(
           [
             {
+              plantId: 'A',
               verdict: 'NOT_AT_FAULT',
               protectionCap: CAP_A,
               declaredDeposit: -1n,
             },
           ],
-          BASE_PRICE,
+          FULL,
         ),
       ).toThrow(RangeError);
     });
@@ -245,8 +294,8 @@ describe('dispute-rules', () => {
       (verdict, refund, compensation, allNotAtFault) => {
         expect(
           computeVerdictAmounts(
-            [{ verdict, protectionCap: CAP_A }],
-            BASE_PRICE,
+            [{ plantId: 'A', verdict, protectionCap: CAP_A }],
+            FULL,
           ),
         ).toEqual({
           refund,
@@ -260,8 +309,8 @@ describe('dispute-rules', () => {
     it('cây B không khai giá, mất giá trị → R 200.000, C 400.000', () => {
       expect(
         computeVerdictAmounts(
-          [{ verdict: 'VALUE_LOST', protectionCap: CAP_B }],
-          BASE_PRICE,
+          [{ plantId: 'B', verdict: 'VALUE_LOST', protectionCap: CAP_B }],
+          FULL,
         ),
       ).toEqual({
         refund: 200_000n,
@@ -275,10 +324,10 @@ describe('dispute-rules', () => {
       expect(
         computeVerdictAmounts(
           [
-            { verdict: 'VALUE_LOST', protectionCap: CAP_A },
-            { verdict: 'VALUE_LOST', protectionCap: CAP_B },
+            { plantId: 'A', verdict: 'VALUE_LOST', protectionCap: CAP_A },
+            { plantId: 'B', verdict: 'VALUE_LOST', protectionCap: CAP_B },
           ],
-          BASE_PRICE,
+          FULL,
         ),
       ).toEqual({
         refund: 400_000n,
@@ -292,10 +341,10 @@ describe('dispute-rules', () => {
       expect(
         computeVerdictAmounts(
           [
-            { verdict: 'NOT_AT_FAULT', protectionCap: CAP_A },
-            { verdict: 'SERVICE_FAULT', protectionCap: CAP_B },
+            { plantId: 'A', verdict: 'NOT_AT_FAULT', protectionCap: CAP_A },
+            { plantId: 'B', verdict: 'SERVICE_FAULT', protectionCap: CAP_B },
           ],
-          BASE_PRICE,
+          FULL,
         ),
       ).toEqual({
         refund: 200_000n,
@@ -309,10 +358,10 @@ describe('dispute-rules', () => {
       expect(
         computeVerdictAmounts(
           [
-            { verdict: 'NOT_AT_FAULT', protectionCap: CAP_A },
-            { verdict: 'NOT_AT_FAULT', protectionCap: CAP_B },
+            { plantId: 'A', verdict: 'NOT_AT_FAULT', protectionCap: CAP_A },
+            { plantId: 'B', verdict: 'NOT_AT_FAULT', protectionCap: CAP_B },
           ],
-          BASE_PRICE,
+          FULL,
         ),
       ).toEqual({
         refund: 0n,
@@ -323,17 +372,19 @@ describe('dispute-rules', () => {
     });
 
     it('không có cây nào → 0 / 0 và không tính là thua; số âm → RangeError', () => {
-      expect(computeVerdictAmounts([], BASE_PRICE)).toEqual({
+      expect(computeVerdictAmounts([], FULL)).toEqual({
         refund: 0n,
         compensation: 0n,
         allNotAtFault: false,
         declaredForfeit: 0n,
       });
-      expect(() => computeVerdictAmounts([], -1n)).toThrow(RangeError);
+      expect(() =>
+        computeVerdictAmounts([], { used: -1n, plants: [] }),
+      ).toThrow(RangeError);
       expect(() =>
         computeVerdictAmounts(
-          [{ verdict: 'VALUE_LOST', protectionCap: -1n }],
-          BASE_PRICE,
+          [{ plantId: 'A', verdict: 'VALUE_LOST', protectionCap: -1n }],
+          FULL,
         ),
       ).toThrow(RangeError);
     });
@@ -369,7 +420,7 @@ describe('dispute-rules', () => {
           paidAddonAmounts: [],
           disputedProtectionCaps: [CAP_A],
           securityBalance: 3_400_000n,
-          earlyReturnRefund: unused,
+          autoRefund: unused,
         }),
       ).toEqual({ refundCap: 133_333n, compensationCap: 3_000_000n });
       expect(
@@ -378,7 +429,7 @@ describe('dispute-rules', () => {
           paidAddonAmounts: [100_000n],
           disputedProtectionCaps: [CAP_A],
           securityBalance: 3_400_000n,
-          earlyReturnRefund: unused,
+          autoRefund: unused,
         }).refundCap,
       ).toBe(233_333n);
     });
@@ -389,7 +440,7 @@ describe('dispute-rules', () => {
         paidAddonAmounts: [],
         disputedProtectionCaps: [CAP_A],
         securityBalance: 3_400_000n,
-        earlyReturnRefund: unused,
+        autoRefund: unused,
       });
       expect(checkOffer(133_333n, 0n, caps)).toBe('OK');
       expect(checkOffer(133_334n, 0n, caps)).toBe('OFFER_EXCEEDS_CAP');
@@ -409,7 +460,7 @@ describe('dispute-rules', () => {
           paidAddonAmounts: [],
           disputedProtectionCaps: [CAP_A],
           securityBalance: 3_400_000n,
-          earlyReturnRefund: 0n,
+          autoRefund: 0n,
         }).refundCap,
       ).toBe(400_000n);
     });
@@ -421,49 +472,28 @@ describe('dispute-rules', () => {
         disputedProtectionCaps: [],
         securityBalance: 0n,
       };
-      expect(() =>
-        computeDisputeCaps({ ...input, earlyReturnRefund: -1n }),
-      ).toThrow(RangeError);
-      expect(() =>
-        computeDisputeCaps({ ...input, earlyReturnRefund: 400_001n }),
-      ).toThrow(RangeError);
-    });
-
-    it('verdictRefundPerPlant: đơn thường = giá gói; đơn lấy sớm = đã dùng / số cây đang chăm', () => {
-      expect(verdictRefundPerPlant({ basePrice: BASE_PRICE })).toBe(200_000n);
-      expect(
-        verdictRefundPerPlant({ basePrice: BASE_PRICE, earlyReturn: null }),
-      ).toBe(200_000n);
-      expect(
-        verdictRefundPerPlant({
-          basePrice: BASE_PRICE,
-          earlyReturn: { used, caredPlantCount: 2 },
-        }),
-      ).toBe(66_666n);
-      // Lấy sớm trong 24 giờ cuối: đã dùng trọn 400.000 → mỗi cây 200.000 như đơn thường.
-      expect(
-        verdictRefundPerPlant({
-          basePrice: BASE_PRICE,
-          earlyReturn: { used: 400_000n, caredPlantCount: 2 },
-        }),
-      ).toBe(200_000n);
-      expect(() => verdictRefundPerPlant({ basePrice: -1n })).toThrow(
+      expect(() => computeDisputeCaps({ ...input, autoRefund: -1n })).toThrow(
         RangeError,
       );
       expect(() =>
-        verdictRefundPerPlant({
-          basePrice: BASE_PRICE,
-          earlyReturn: { used, caredPlantCount: 0 },
-        }),
+        computeDisputeCaps({ ...input, autoRefund: 400_001n }),
       ).toThrow(RangeError);
     });
 
+    it('công đã dùng của MỖI cây (thay verdictRefundPerPlant): chăm đủ gói = công chốt ÷ số cây; đơn lấy sớm = đã dùng / số cây đang chăm', () => {
+      expect(FULL.plants[0].used).toBe(200_000n);
+      expect(FULL.plants[1].used).toBe(200_000n);
+      expect(laborOf(FINAL_TOTAL, 2, 10).plants[0].used).toBe(66_666n);
+      // Lấy sớm trong 24 giờ cuối: đã dùng trọn 400.000 → mỗi cây 200.000 như đơn thường.
+      expect(laborOf(FINAL_TOTAL, 2, 30).plants[0].used).toBe(200_000n);
+      expect(() => laborOf(-1n, 2)).toThrow(RangeError);
+      expect(() => laborOf(FINAL_TOTAL, 0, 10)).toThrow(RangeError);
+    });
+
     it('admin xử cây A mất giá trị → khách 353.333 + 3.000.000, vườn 118.667 + 400.000, nền tảng 12.000', () => {
-      const earlyReturn = { used, caredPlantCount: 2 };
       const amounts = computeVerdictAmounts(
-        [{ verdict: 'VALUE_LOST', protectionCap: CAP_A }],
-        verdictRefundPerPlant({ basePrice: BASE_PRICE, earlyReturn }),
-        earlyReturn,
+        [{ plantId: 'A', verdict: 'VALUE_LOST', protectionCap: CAP_A }],
+        laborOf(FINAL_TOTAL, 2, 10),
       );
       expect(amounts.refund).toBe(66_666n);
       expect(amounts.compensation).toBe(3_000_000n);
@@ -481,14 +511,13 @@ describe('dispute-rules', () => {
     });
 
     it('MỌI cây đang chăm đều lỗi → hoàn trọn phần đã dùng 133.333 (không phải 2 × 66.666): khách nhận lại đủ 400.000, vườn không giữ đồng công nào', () => {
-      const earlyReturn = { used, caredPlantCount: 2 };
+      const labor = laborOf(FINAL_TOTAL, 2, 10);
       const amounts = computeVerdictAmounts(
         [
-          { verdict: 'VALUE_LOST', protectionCap: CAP_A },
-          { verdict: 'VALUE_LOST', protectionCap: CAP_B },
+          { plantId: 'A', verdict: 'VALUE_LOST', protectionCap: CAP_A },
+          { plantId: 'B', verdict: 'VALUE_LOST', protectionCap: CAP_B },
         ],
-        verdictRefundPerPlant({ basePrice: BASE_PRICE, earlyReturn }),
-        earlyReturn,
+        labor,
       );
       expect(amounts.refund).toBe(133_333n);
       expect(amounts.compensation).toBe(3_400_000n);
@@ -504,99 +533,100 @@ describe('dispute-rules', () => {
       expect(
         computeVerdictAmounts(
           [
-            { verdict: 'SERVICE_FAULT', protectionCap: CAP_A },
-            { verdict: 'SERVICE_FAULT', protectionCap: CAP_B },
+            { plantId: 'A', verdict: 'SERVICE_FAULT', protectionCap: CAP_A },
+            { plantId: 'B', verdict: 'SERVICE_FAULT', protectionCap: CAP_B },
           ],
-          verdictRefundPerPlant({ basePrice: BASE_PRICE, earlyReturn }),
-          earlyReturn,
+          labor,
         ).refund,
       ).toBe(133_333n);
     });
 
     it('chỉ một phần cây đang chăm lỗi → mỗi cây floor(đã dùng / số cây), phần lẻ chưa hoàn', () => {
       // 1/2 cây: 66.666 (A lỗi, B không lỗi) — giữ nguyên nghiệp vụ đã chốt.
-      const two = { used, caredPlantCount: 2 };
       expect(
         computeVerdictAmounts(
           [
-            { verdict: 'SERVICE_FAULT', protectionCap: CAP_A },
-            { verdict: 'NOT_AT_FAULT', protectionCap: CAP_B },
+            { plantId: 'A', verdict: 'SERVICE_FAULT', protectionCap: CAP_A },
+            { plantId: 'B', verdict: 'NOT_AT_FAULT', protectionCap: CAP_B },
           ],
-          verdictRefundPerPlant({ basePrice: BASE_PRICE, earlyReturn: two }),
-          two,
+          laborOf(FINAL_TOTAL, 2, 10),
         ).refund,
       ).toBe(66_666n);
       // 3 cây đang chăm, đã dùng 133.333 → mỗi cây 44.444: 2 cây lỗi 88.888; cả 3 cây lỗi 133.333 (không phải 133.332).
-      const three = { used, caredPlantCount: 3 };
-      const perPlant = verdictRefundPerPlant({
-        basePrice: BASE_PRICE,
-        earlyReturn: three,
+      const three = laborOf(FINAL_TOTAL, 3, 10);
+      expect(three.used).toBe(used);
+      expect(three.plants[0].used).toBe(44_444n);
+      const faulty = (plantId: string) => ({
+        plantId,
+        verdict: 'SERVICE_FAULT' as const,
+        protectionCap: 0n,
       });
-      expect(perPlant).toBe(44_444n);
-      const faulty = { verdict: 'SERVICE_FAULT' as const, protectionCap: 0n };
       expect(
-        computeVerdictAmounts([faulty, faulty], perPlant, three).refund,
+        computeVerdictAmounts([faulty('A'), faulty('B')], three).refund,
       ).toBe(88_888n);
       expect(
-        computeVerdictAmounts([faulty, faulty, faulty], perPlant, three).refund,
+        computeVerdictAmounts([faulty('A'), faulty('B'), faulty('C')], three)
+          .refund,
       ).toBe(133_333n);
     });
 
     it('lấy sớm trong 24 giờ cuối (đã dùng trọn 400.000): cả hai cây lỗi → 400.000 như đơn thường', () => {
-      const earlyReturn = { used: FINAL_TOTAL, caredPlantCount: 2 };
-      const faulty = { verdict: 'SERVICE_FAULT' as const, protectionCap: 0n };
+      const labor = laborOf(FINAL_TOTAL, 2, 30);
+      expect(labor.used).toBe(FINAL_TOTAL);
+      const faulty = (plantId: string) => ({
+        plantId,
+        verdict: 'SERVICE_FAULT' as const,
+        protectionCap: 0n,
+      });
       expect(
+        computeVerdictAmounts([faulty('A'), faulty('B')], labor).refund,
+      ).toBe(400_000n);
+    });
+
+    it('đơn thường (chăm đủ gói) → số cây lỗi × công một cây như cũ', () => {
+      const faulty = (plantId: string) => ({
+        plantId,
+        verdict: 'SERVICE_FAULT' as const,
+        protectionCap: 0n,
+      });
+      expect(
+        computeVerdictAmounts([faulty('A'), faulty('B')], FULL).refund,
+      ).toBe(400_000n);
+      expect(computeVerdictAmounts([faulty('A')], FULL).refund).toBe(200_000n);
+    });
+
+    it('cây lỗi không nằm trong danh sách cây đang chăm, hoặc số liệu không hợp lệ → RangeError', () => {
+      const faulty = (plantId: string) => ({
+        plantId,
+        verdict: 'SERVICE_FAULT' as const,
+        protectionCap: 0n,
+      });
+      expect(() =>
         computeVerdictAmounts(
-          [faulty, faulty],
-          verdictRefundPerPlant({ basePrice: BASE_PRICE, earlyReturn }),
-          earlyReturn,
-        ).refund,
-      ).toBe(400_000n);
-    });
-
-    it('đơn thường (không truyền earlyReturn / null) → số cây lỗi × giá gói như cũ', () => {
-      const faulty = { verdict: 'SERVICE_FAULT' as const, protectionCap: 0n };
-      expect(computeVerdictAmounts([faulty, faulty], BASE_PRICE).refund).toBe(
-        400_000n,
-      );
-      expect(
-        computeVerdictAmounts([faulty, faulty], BASE_PRICE, null).refund,
-      ).toBe(400_000n);
-    });
-
-    it('số cây lỗi nhiều hơn số cây đang chăm, hoặc đơn lấy sớm không hợp lệ → RangeError', () => {
-      const faulty = { verdict: 'SERVICE_FAULT' as const, protectionCap: 0n };
-      expect(() =>
-        computeVerdictAmounts([faulty, faulty], 66_666n, {
-          used,
-          caredPlantCount: 1,
-        }),
+          [faulty('A'), faulty('B')],
+          laborOf(FINAL_TOTAL, 1, 10),
+        ),
       ).toThrow(RangeError);
       expect(() =>
-        computeVerdictAmounts([faulty], 66_666n, {
-          used,
-          caredPlantCount: 0,
-        }),
+        computeVerdictAmounts([faulty('A')], laborOf(FINAL_TOTAL, 0, 10)),
       ).toThrow(RangeError);
       expect(() =>
-        computeVerdictAmounts([faulty], 66_666n, {
-          used: -1n,
-          caredPlantCount: 2,
-        }),
+        computeVerdictAmounts([faulty('A')], { used: -1n, plants: [] }),
       ).toThrow(RangeError);
     });
 
     it('earlyReturnVerdictBasis: chấm dứt do vườn vi phạm (trừ 6 ngày, bấm 09:00 08/12) → hoàn công mỗi cây trên phần ĐÃ TRẢ vườn', () => {
+      const faultOrder = {
+        serviceEndAt: new Date('2026-12-08T09:00:00+07:00'),
+        careStartedAt: new Date('2026-12-01T08:00:00+07:00'),
+        durationDaysSnapshot: 30,
+        finalTotal: '400000',
+        provisionalTotal: '400000',
+        faultMissedDays: 6,
+      };
       const basis = earlyReturnVerdictBasis(
-        {
-          serviceEndAt: new Date('2026-12-08T09:00:00+07:00'),
-          careStartedAt: new Date('2026-12-01T08:00:00+07:00'),
-          durationDaysSnapshot: 30,
-          finalTotal: '400000',
-          provisionalTotal: '400000',
-          faultMissedDays: 6,
-        },
-        2,
+        faultOrder,
+        laborForOrder(faultOrder, 2),
       );
       expect(basis).toMatchObject({
         usedDays: 8,
@@ -620,10 +650,13 @@ describe('dispute-rules', () => {
         finalTotal: '400000',
         provisionalTotal: '400000',
       };
-      expect(earlyReturnVerdictBasis(order, 2)).toBeNull();
+      expect(
+        earlyReturnVerdictBasis(order, laborForOrder(order, 2)),
+      ).toBeNull();
       // Bấm sau 9 ngày 6 giờ → khối 24 giờ thứ 10.
       const serviceEndAt = new Date('2026-12-10T07:00:00.000Z');
-      const basis = earlyReturnVerdictBasis({ ...order, serviceEndAt }, 2);
+      const early = { ...order, serviceEndAt };
+      const basis = earlyReturnVerdictBasis(early, laborForOrder(early, 2));
       expect(basis).toEqual({
         serviceEndAt,
         usedDays: 10,
@@ -637,22 +670,21 @@ describe('dispute-rules', () => {
       // Cùng một số với phần `settleOrder` tự hoàn: đã dùng + chưa dùng = giá công chốt.
       expect(basis!.used + unused).toBe(FINAL_TOTAL);
       // Đơn chưa chốt giá công (finalTotal null) → dùng giá tạm.
+      const provisional = { ...order, serviceEndAt, finalTotal: null };
       expect(
-        earlyReturnVerdictBasis({ ...order, serviceEndAt, finalTotal: null }, 2)
+        earlyReturnVerdictBasis(provisional, laborForOrder(provisional, 2))
           ?.used,
       ).toBe(133_333n);
+      const broken = { ...order, serviceEndAt, careStartedAt: null };
       expect(() =>
-        earlyReturnVerdictBasis(
-          { ...order, serviceEndAt, careStartedAt: null },
-          2,
-        ),
+        earlyReturnVerdictBasis(broken, laborForOrder(broken, 2)),
       ).toThrow(RangeError);
       expect(() =>
-        earlyReturnVerdictBasis({ ...order, serviceEndAt }, 0),
+        earlyReturnVerdictBasis(early, laborForOrder(early, 0)),
       ).toThrow(RangeError);
     });
 
-    describe('customerReceivesOnEarlyReturn — khớp bút toán REFUND thật', () => {
+    describe('customerReceivesExtra — khớp bút toán REFUND thật', () => {
       const settlement = {
         packagePaid: FINAL_TOTAL,
         packageFeeCollected: 24_000n,
@@ -661,11 +693,13 @@ describe('dispute-rules', () => {
         pickupFee: 60_000n,
       };
       const receives = (refund: bigint, compensation = 0n) =>
-        customerReceivesOnEarlyReturn({
+        customerReceivesExtra({
           settlement,
-          earlyReturnRefund: unused,
+          autoRefund: unused,
           refund,
           compensation,
+          pickupFeeToCustomerBefore: false,
+          pickupFeeToCustomerAfter: false,
         });
       // Khách đằng nào cũng nhận nhờ lấy sớm (không tranh chấp).
       const baseline = settle(0n).customerRefund;
@@ -712,11 +746,13 @@ describe('dispute-rules', () => {
         const real = (refund: bigint) =>
           computeDisputeSettlement({ ...input, refund: early + refund })
             .customerRefund;
-        const shown = customerReceivesOnEarlyReturn({
+        const shown = customerReceivesExtra({
           settlement: input,
-          earlyReturnRefund: early,
+          autoRefund: early,
           refund: 100_008n,
           compensation: 1_000_000n,
+          pickupFeeToCustomerBefore: false,
+          pickupFeeToCustomerAfter: false,
         });
         expect(real(0n) + shown).toBe(real(100_008n) + 1_000_000n);
       });
@@ -730,11 +766,8 @@ describe('dispute-rules', () => {
 
     it('mọi cây không lỗi → R 0: chia đúng như đơn lấy sớm không tranh chấp (282.667 / 177.333 / 24.000)', () => {
       const amounts = computeVerdictAmounts(
-        [{ verdict: 'NOT_AT_FAULT', protectionCap: CAP_A }],
-        verdictRefundPerPlant({
-          basePrice: BASE_PRICE,
-          earlyReturn: { used, caredPlantCount: 2 },
-        }),
+        [{ plantId: 'A', verdict: 'NOT_AT_FAULT', protectionCap: CAP_A }],
+        laborOf(FINAL_TOTAL, 2, 10),
       );
       expect(amounts.refund).toBe(0n);
       const result = settle(amounts.refund);
@@ -759,6 +792,138 @@ describe('dispute-rules', () => {
       [9n, 0n, 10n],
     ])('R %s, C %s → %s', (refund, compensation, total) => {
       expect(customerReceives(refund, compensation)).toBe(total);
+    });
+  });
+});
+
+describe('dispute-rules — hoàn theo công của chính cây (hàm gốc ngày-cây)', () => {
+  const faulty = (plantId: string) => ({
+    plantId,
+    verdict: 'SERVICE_FAULT' as const,
+    protectionCap: 0n,
+  });
+  const settleWith = (packagePaid: bigint, refund: bigint) =>
+    computeDisputeSettlement({
+      packagePaid,
+      packageFeeCollected: (packagePaid * 6n) / 100n,
+      finalTotal: packagePaid,
+      addons: [],
+      pickupFee: 60_000n,
+      refund,
+    });
+
+  it('BR-173: đơn cũ ký 300.000 cho 2 cây (giá gói 200.000) — Admin phán lỗi không còn vượt tiền công', () => {
+    const labor = laborOf(300_000n, 2);
+    expect(computeVerdictAmounts([faulty('A')], labor).refund).toBe(150_000n);
+    const both = computeVerdictAmounts([faulty('A'), faulty('B')], labor);
+    expect(both.refund).toBe(300_000n);
+    // Chia tiền không lỗi máy chủ: khách nhận lại trọn 300.000 + 18.000.
+    expect(settleWith(300_000n, both.refund).customerRefund).toBe(318_000n);
+    // Cách cũ (giá gói × số cây lỗi = 400.000) vượt tiền công 300.000 → RangeError (lỗi 500).
+    expect(() => settleWith(300_000n, 2n * BASE_PRICE)).toThrow(RangeError);
+    // Ký 500.000 cho 2 cây, cả hai lỗi → 500.000 (cách cũ hoàn thiếu 100.000).
+    expect(
+      computeVerdictAmounts([faulty('A'), faulty('B')], laborOf(500_000n, 2))
+        .refund,
+    ).toBe(500_000n);
+  });
+
+  it('chăm đủ gói, cây A trừ ngày 4–6: A lỗi → 180.000, B lỗi → 200.000, cả hai → 380.000; trần 380.000', () => {
+    const labor = orderLaborTerms({
+      finalTotal: 400_000n,
+      durationDays: 30,
+      careStartedAt: CARE_START,
+      serviceEndAt: null,
+      faultMissedDays: null,
+      plantIds: ['A', 'B'],
+      deductions: [{ plantId: 'A', fromDay: 4, toDay: 6 }],
+      exitWithinRight: false,
+    });
+    expect(labor.refund).toBe(20_000n);
+    expect(computeVerdictAmounts([faulty('A')], labor).refund).toBe(180_000n);
+    expect(computeVerdictAmounts([faulty('B')], labor).refund).toBe(200_000n);
+    const both = computeVerdictAmounts([faulty('A'), faulty('B')], labor);
+    expect(both.refund).toBe(380_000n);
+    // Tự hoàn + hoàn thêm = trọn công chốt → chia tiền không vỡ sổ.
+    expect(labor.refund + both.refund).toBe(400_000n);
+    const caps = computeDisputeCaps({
+      finalTotal: 400_000n,
+      paidAddonAmounts: [],
+      disputedProtectionCaps: [CAP_A],
+      securityBalance: 3_400_000n,
+      autoRefund: labor.refund,
+    });
+    expect(caps.refundCap).toBe(380_000n);
+    expect(checkOffer(380_000n, 0n, caps)).toBe('OK');
+    expect(checkOffer(380_001n, 0n, caps)).toBe('OFFER_EXCEEDS_CAP');
+  });
+
+  it('lấy về ngày 8, cây A mất công từ ngày 4: A lỗi → 20.000 (không lấy từ công cây B 53.333)', () => {
+    const labor = orderLaborTerms({
+      finalTotal: 400_000n,
+      durationDays: 30,
+      careStartedAt: CARE_START,
+      serviceEndAt: new Date(CARE_START.getTime() + 8 * DAY_MS),
+      faultMissedDays: null,
+      plantIds: ['A', 'B'],
+      deductions: [{ plantId: 'A', fromDay: 4, toDay: null }],
+      exitWithinRight: false,
+    });
+    expect(computeVerdictAmounts([faulty('A')], labor).refund).toBe(20_000n);
+    expect(
+      computeVerdictAmounts([faulty('A'), faulty('B')], labor).refund,
+    ).toBe(labor.used);
+  });
+
+  it('mọi cây CÒN ngày trả công đều lỗi → hoàn trọn labor.used (cây đã mất trọn công không cần phán lỗi)', () => {
+    // 3 cây, công chốt 100.001, cây A mất công từ ngày 1: B + C mỗi cây 33.333, cả đơn 66.667.
+    const labor = orderLaborTerms({
+      finalTotal: 100_001n,
+      durationDays: 30,
+      careStartedAt: CARE_START,
+      serviceEndAt: null,
+      faultMissedDays: null,
+      plantIds: ['A', 'B', 'C'],
+      deductions: [{ plantId: 'A', fromDay: 1, toDay: null }],
+      exitWithinRight: false,
+    });
+    expect(
+      computeVerdictAmounts([faulty('B'), faulty('C')], labor).refund,
+    ).toBe(66_667n);
+    expect(computeVerdictAmounts([faulty('B')], labor).refund).toBe(33_333n);
+  });
+
+  it('một cây bị kết luận hai lần → RangeError', () => {
+    expect(() =>
+      computeVerdictAmounts([faulty('A'), faulty('A')], FULL),
+    ).toThrow(RangeError);
+  });
+
+  describe('customerReceivesExtra — hai cờ phí lấy cây riêng cho trước / sau tranh chấp', () => {
+    const settlement = {
+      packagePaid: 400_000n,
+      packageFeeCollected: 24_000n,
+      finalTotal: 400_000n,
+      addons: [],
+      pickupFee: 60_000n,
+    };
+    const extra = (before: boolean, after: boolean) =>
+      customerReceivesExtra({
+        settlement,
+        autoRefund: 293_334n,
+        refund: 53_333n,
+        compensation: 0n,
+        pickupFeeToCustomerBefore: before,
+        pickupFeeToCustomerAfter: after,
+      });
+
+    it('cùng cờ hai lần → phí lấy cây triệt tiêu, ra đúng phần hoàn thêm + 6%', () => {
+      expect(extra(false, false)).toBe(56_533n);
+      expect(extra(true, true)).toBe(56_533n);
+    });
+
+    it('phí lấy cây chỉ về khách SAU tranh chấp → dòng này cộng đúng 60.000', () => {
+      expect(extra(false, true)).toBe(116_533n);
     });
   });
 });

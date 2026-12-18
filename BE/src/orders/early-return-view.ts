@@ -5,7 +5,7 @@ import { escrowBalance } from '../payments/escrow-balance';
 import { loadSettlementSource } from '../payments/settle-order';
 import { computeDisputeSettlement } from '../payments/settlement';
 import { hasMonitoringRules } from '../providers/care-plan';
-import { earlyReturnRefundForOrder, previewEarlyReturn } from './early-return';
+import { orderLaborTerms, previewEarlyReturn } from './early-return';
 import { AddonProposal } from './entities/addon-proposal.entity';
 import type { ServiceOrder } from './entities/service-order.entity';
 import type { OrderStatus } from './order-status';
@@ -120,6 +120,13 @@ async function loadEarlyReturnAmounts(
       amount: BigInt(component.amount),
       customerFee: BigInt(component.customerFee),
     }));
+  // Hàm gốc ngày-cây với cây thật của đơn, giả định dừng lúc `at` (đã bấm: at = serviceEndAt → đúng số chia thật).
+  const labor = orderLaborTerms({
+    ...source.laborInput,
+    careStartedAt,
+    serviceEndAt: at,
+    faultMissedDays,
+  });
   const preview = previewEarlyReturn({
     packagePaid: source.input.packagePaid,
     packageFeeCollected: source.input.packageFeeCollected,
@@ -130,6 +137,7 @@ async function loadEarlyReturnAmounts(
     at,
     durationDays: order.durationDaysSnapshot,
     faultMissedDays,
+    labor,
   });
   // Cùng đơn nhưng KHÔNG lấy sớm (R = 0, phí lấy cây về vườn): phần khách đằng nào cũng nhận (cây bị từ chối lúc nhận + 6%).
   const baseline = computeDisputeSettlement({
@@ -378,7 +386,7 @@ export async function buildSettlementPreview(
           amount: BigInt(component.amount),
           customerFee: BigInt(component.customerFee),
         })),
-      refund: earlyReturnRefundForOrder(order),
+      refund: source.labor.refund,
     });
     // Cùng chốt với settleOrder (ESCROW_BALANCE_INSUFFICIENT): sổ đơn không đủ tiền để chia → không đưa số ảo.
     const orderBalance = await escrowBalance(manager, order.id, 'ORDER');

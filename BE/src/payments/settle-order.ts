@@ -3,9 +3,13 @@ import type { ConfigService } from '@nestjs/config';
 import { EntityManager, In } from 'typeorm';
 import { CustomerProfile } from '../customers/entities/customer-profile.entity';
 import {
-  type EarlyReturnTerms,
-  earlyReturnTerms,
+  type OrderLaborInput,
+  type OrderLaborTerms,
+  type PlantLaborDeduction,
+  orderLaborInputFor,
+  orderLaborTerms,
 } from '../orders/early-return';
+import { Plant } from '../orders/entities/plant.entity';
 import { ServiceOrder } from '../orders/entities/service-order.entity';
 import { ProviderProfile } from '../providers/entities/provider-profile.entity';
 import { Disbursement } from './entities/disbursement.entity';
@@ -55,6 +59,68 @@ export interface OrderSettlementSource {
   addonComponents: PaymentComponent[];
   // Đầu vào của `computeDisputeSettlement`, CHƯA có refund / compensation (nơi gọi tự thêm).
   input: OrderSettlementInput & { securityBalance: bigint };
+  // Kết quả hàm gốc ngày-cây (`orderLaborTerms`) — tự hoàn, cờ phí lấy cây, công từng cây đều lấy ở đây.
+  labor: OrderLaborTerms;
+  // Đầu vào đã dùng để tính `labor` — màn xem trước đổi `serviceEndAt` giả định rồi tính lại bằng chính nó.
+  laborInput: OrderLaborInput;
+  // Còn việc chờ phán làm đổi tiền công (PR0 luôn false; PR2: phản ánh chờ Admin).
+  laborPending: boolean;
+}
+
+// Phần đọc DB của hàm gốc ngày-cây.
+export interface LaborFacts {
+  plantIds: string[];
+  deductions: PlantLaborDeduction[];
+  exitWithinRight: boolean;
+  pending: boolean;
+}
+
+/**
+ * MỘT chỗ đọc DB duy nhất cho hàm gốc ngày-cây: danh sách cây vườn nhận chăm (+ sau này khoản trừ từng cây).
+ * PR0: deductions luôn [], exitWithinRight false, pending false. `now` giữ chỗ cho PR2 (hạn quyền 48 giờ).
+ * Không có cây nào vườn nhận (dữ liệu cũ / object test) → coi cả đơn là một khối: không có khoản trừ thì số cây
+ * không đổi tiền công cả đơn, chia tiền như trước.
+ */
+export async function loadLaborFacts(
+  manager: EntityManager,
+  order: ServiceOrder,
+  _now: Date,
+): Promise<LaborFacts> {
+  const plants = await manager.find(Plant, {
+    where: { serviceOrderId: order.id },
+  });
+  const cared = plants
+    .filter(
+      (plant) =>
+        plant.handoverDecision === 'ACCEPT' ||
+        plant.handoverDecision === 'ACCEPT_HIGH_RISK',
+    )
+    .map((plant) => plant.id);
+  return {
+    plantIds: cared.length > 0 ? cared : [order.id],
+    deductions: [],
+    exitWithinRight: false,
+    pending: false,
+  };
+}
+
+// Đọc + tính hàm gốc ngày-cây của một đơn — dùng chung cho chia tiền, trần, Admin phân xử, màn tiền của vườn.
+export async function loadOrderLabor(
+  manager: EntityManager,
+  order: ServiceOrder,
+  now: Date,
+): Promise<{
+  labor: OrderLaborTerms;
+  laborInput: OrderLaborInput;
+  pending: boolean;
+}> {
+  const facts = await loadLaborFacts(manager, order, now);
+  const laborInput = orderLaborInputFor(order, facts);
+  return {
+    labor: orderLaborTerms(laborInput),
+    laborInput,
+    pending: facts.pending,
+  };
 }
 
 /**
@@ -66,6 +132,7 @@ export async function loadSettlementSource(
   manager: EntityManager,
   order: ServiceOrder,
   statuses: readonly PaymentComponent['status'][] = ['PAID'],
+  now: Date = new Date(),
 ): Promise<OrderSettlementSource> {
   const components = await manager.find(PaymentComponent, {
     where: { serviceOrderId: order.id, status: In([...statuses]) },
@@ -79,9 +146,17 @@ export async function loadSettlementSource(
   const finalTotal = BigInt(order.finalTotal ?? order.provisionalTotal);
   // Số dư sổ bảo đảm = tiền vườn đã nộp lúc nhận cây (đơn cũ chưa có tiền bảo đảm → 0).
   const securityBalance = await escrowBalance(manager, order.id, 'SECURITY');
+  const { labor, laborInput, pending } = await loadOrderLabor(
+    manager,
+    order,
+    now,
+  );
   return {
     packageComponent,
     addonComponents,
+    labor,
+    laborInput,
+    laborPending: pending,
     input: {
       // Đơn không có dòng gói (dữ liệu rất cũ) → coi như khách trả đúng giá chốt, không có phần chênh.
       packagePaid: packageComponent
@@ -97,8 +172,7 @@ export async function loadSettlementSource(
       securityBalance,
       // Khách chấm dứt do vườn vi phạm → phí lấy cây về khách. Đặt ở đây để settleOrder, màn xem trước và
       // dòng "khách nhận tổng cộng" của tranh chấp cùng một nguồn.
-      pickupFeeToCustomer:
-        earlyReturnTerms(order)?.pickupFeeToCustomer ?? false,
+      pickupFeeToCustomer: labor.pickupFeeToCustomer,
     },
   };
 }
@@ -140,14 +214,18 @@ export async function settleOrder(
 ): Promise<void> {
   // Mọi dòng hoá đơn khách đã trả. Add-on lúc này đều đã làm xong: còn add-on dở thì vườn chưa
   // bắt đầu trả cây được (đơn trả sớm / bỏ cây: add-on dở đã được hoàn riêng trước khi tới đây).
-  const { addonComponents, input } = await loadSettlementSource(manager, order);
+  const { addonComponents, input, labor } = await loadSettlementSource(
+    manager,
+    order,
+    ['PAID'],
+    now,
+  );
   const { securityBalance } = input;
   // Tiền công hoàn THỰC = phần nơi gọi yêu cầu (thoả thuận / admin phân xử; đơn thường 0)
-  //                     + phần công CHƯA DÙNG khi khách lấy cây về sớm (đơn thường 0).
+  //                     + phần công tự hoàn của hàm gốc ngày-cây (lấy sớm: phần chưa dùng; đơn thường 0).
   // Cộng ở đây để mọi đường kết thúc đơn (khách xác nhận, tự xác nhận 48 giờ, tranh chấp, Admin chốt bỏ cây)
-  // đều hoàn phần chưa dùng mà không nơi gọi nào phải nhớ truyền.
-  const terms = earlyReturnTerms(order);
-  const earlyReturnRefund = terms?.refund ?? 0n;
+  // đều hoàn phần này mà không nơi gọi nào phải nhớ truyền.
+  const earlyReturnRefund = labor.refund;
   const refund = (opts.refund ?? 0n) + earlyReturnRefund;
   const settlement = computeDisputeSettlement({
     ...input,
@@ -172,7 +250,7 @@ export async function settleOrder(
       {
         type: 'REFUND',
         amount: customerRefund,
-        note: `Hoàn khách đơn ${order.orderCode}: tiền công ${settlement.rejectedAmount + refund}đ${earlyReturnNote(terms, earlyReturnRefund)} + phí 6% tương ứng ${settlement.customerFeeRefund}đ${settlement.pickupFeeRefunded > 0n ? ` + phí lấy cây ${settlement.pickupFeeRefunded}đ (vườn vi phạm)` : ''}`,
+        note: `Hoàn khách đơn ${order.orderCode}: tiền công ${settlement.rejectedAmount + refund}đ${earlyReturnNote(labor)} + phí 6% tương ứng ${settlement.customerFeeRefund}đ${settlement.pickupFeeRefunded > 0n ? ` + phí lấy cây ${settlement.pickupFeeRefunded}đ (vườn vi phạm)` : ''}`,
       },
       {
         type: 'PLATFORM_FEE',
@@ -419,14 +497,13 @@ export async function createProviderDisbursement(
 }
 
 // Đoạn giải thích trong ghi chú dòng REFUND: phần chưa dùng do lấy sớm, hoặc do vườn vi phạm (trừ ngày bỏ lỡ).
-function earlyReturnNote(
-  terms: EarlyReturnTerms | null,
-  earlyReturnRefund: bigint,
-): string {
-  if (!terms || earlyReturnRefund === 0n) {
+// Chỉ đơn dừng sớm mới có đoạn này (giữ đúng câu chữ cũ); số ngày trả công là của cả đơn (chưa tính khoản trừ riêng của cây).
+function earlyReturnNote(labor: OrderLaborTerms): string {
+  if (!labor.endedEarly || labor.refund === 0n) {
     return '';
   }
-  return terms.pickupFeeToCustomer
-    ? ` (gồm ${earlyReturnRefund}đ do khách chấm dứt vì vườn vi phạm: trả công ${terms.paidDays}/${terms.durationDays} ngày, trừ ${terms.missedDays} ngày bỏ lỡ báo cáo)`
-    : ` (gồm ${earlyReturnRefund}đ phần chưa dùng do khách lấy cây về sớm)`;
+  const paidDays = Math.max(0, labor.usedDays - labor.missedDays);
+  return labor.pickupFeeToCustomer
+    ? ` (gồm ${labor.refund}đ do khách chấm dứt vì vườn vi phạm: trả công ${paidDays}/${labor.durationDays} ngày, trừ ${labor.missedDays} ngày bỏ lỡ báo cáo)`
+    : ` (gồm ${labor.refund}đ phần chưa dùng do khách lấy cây về sớm)`;
 }

@@ -82,6 +82,8 @@ function setup(options: {
   disputePlantIds: string[];
   offers?: Array<Partial<DisputeOffer>>;
   componentStatus?: PaymentComponent['status'];
+  // Đề nghị manager.findOne(DisputeOffer) trả về (acceptOffer). Không truyền = null như cũ.
+  offerToAccept?: Partial<DisputeOffer>;
 }) {
   const { order, dispute } = options;
   const disputePlants = options.disputePlantIds.map((plantId) =>
@@ -115,7 +117,13 @@ function setup(options: {
     ),
     findOne: jest.fn((entity: unknown) =>
       Promise.resolve(
-        entity === ServiceOrder ? order : entity === Dispute ? dispute : null,
+        entity === ServiceOrder
+          ? order
+          : entity === Dispute
+            ? dispute
+            : entity === DisputeOffer
+              ? (options.offerToAccept ?? null)
+              : null,
       ),
     ),
     save: jest.fn(<T>(value: T) => Promise.resolve(value)),
@@ -136,11 +144,14 @@ function setup(options: {
     } as unknown as Repository<Dispute>,
     {
       findOneOrFail: jest.fn(() => Promise.resolve(order)),
+      findOne: jest.fn(() => Promise.resolve(order)),
     } as unknown as Repository<ServiceOrder>,
     {
       find: jest.fn(() => Promise.resolve(PLANTS)),
     } as unknown as Repository<Plant>,
-    {} as unknown as Repository<CustomerProfile>,
+    {
+      findOne: jest.fn(() => Promise.resolve({ id: 'customer-1' })),
+    } as unknown as Repository<CustomerProfile>,
     {} as unknown as Repository<ProviderProfile>,
     dataSource as unknown as DataSource,
     new OrderStateService(),
@@ -334,6 +345,36 @@ describe('DisputesService — đơn khách lấy cây về sớm', () => {
 
       expect(opts.refund).toBe(400_000n);
       expect(opts.compensation).toBe(3_400_000n);
+    });
+  });
+
+  describe('acceptOffer — kiểm lại trần trước khi đóng', () => {
+    const acceptWith = (refundAmount: string) => {
+      const { service } = setup({
+        order: makeOrder(),
+        dispute: makeDispute({
+          status: 'NEGOTIATING',
+          negotiationDueAt: new Date('2099-01-01T00:00:00.000Z'),
+        }),
+        disputePlantIds: ['plant-a'],
+        offerToAccept: {
+          id: 'offer-1',
+          disputeId: 'dispute-1',
+          proposedBy: 'PROVIDER',
+          refundAmount,
+          compensationAmount: '0',
+          status: 'PENDING',
+        },
+      });
+      return service.acceptOffer('account-1', 'CUSTOMER', 'order-1', 'offer-1');
+    };
+
+    it('đơn lấy sớm ngày 10/30 (trần 133.333): đề nghị 133.334 → 400 OFFER_EXCEEDS_CAP, không chia tiền', async () => {
+      await expect(acceptWith('133334')).rejects.toMatchObject({
+        status: 400,
+        message: 'OFFER_EXCEEDS_CAP',
+      });
+      expect(settleOrder).not.toHaveBeenCalled();
     });
   });
 });

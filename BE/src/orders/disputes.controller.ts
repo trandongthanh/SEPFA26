@@ -137,6 +137,11 @@ export class DisputesController {
     summary:
       'Bên còn lại đồng ý một đề nghị → tranh chấp xong, đơn COMPLETED, chia tiền; settlement trả về là phần của người gọi',
   })
+  @ApiResponse({
+    status: 400,
+    description:
+      'OFFER_EXCEEDS_CAP (kiểm lại trần lúc đồng ý: đề nghị vượt trần hiện hành)',
+  })
   @ApiResponse({ status: 403, description: 'OFFER_OWN' })
   @ApiResponse({
     status: 404,
