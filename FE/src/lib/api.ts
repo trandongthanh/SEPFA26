@@ -168,7 +168,7 @@ const FE_ERROR_CODE_MAP: Record<string, string> = {
   CUSTOMER_ABSENT_TOO_EARLY: 'Chưa tới giờ được báo khách vắng nhà (giờ hẹn + 30 phút). Vui lòng chờ thêm rồi thử lại.',
   ABSENCE_PHOTO_REQUIRED: 'Vui lòng chụp ít nhất 1 ảnh tại chỗ để báo khách vắng nhà.',
   REASON_CODE_REQUIRED: 'Vui lòng chọn lý do huỷ.',
-  SECURITY_DEPOSIT_NOT_PENDING: 'Không còn gì để huỷ ở bước này: tiền bảo đảm vừa được nộp hoặc đơn đã được huỷ. Vui lòng tải lại trang.',
+  SECURITY_DEPOSIT_NOT_PENDING: 'Tiền bảo đảm vừa được nộp hoặc đơn đã được huỷ. Vui lòng kiểm tra trạng thái mới nhất.',
   ESCROW_BALANCE_INSUFFICIENT: 'Sổ tiền của đơn đang lệch nên chưa chia tiền được. Vui lòng liên hệ Ban quản trị LanCare.',
   UNASSESSED_PLANTS:'Vui lòng thẩm định đầy đủ tất cả các chậu cây trước khi hoàn tất bàn giao.',
   ALL_PLANTS_REJECTED: 'Không thể hoàn tất bàn giao khi tất cả chậu cây đều bị từ chối.',

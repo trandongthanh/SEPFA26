@@ -165,14 +165,18 @@ export default function ProviderOrderDetailPage() {
 
   const handleOpenDepositModal = async () => {
     if (!order) return;
+    setDepositQrData(null);
     setDepositModalOpen(true);
     setDepositLoading(true);
     try {
       const data = await providerApi.getSecurityDepositQr(order.id);
       setDepositQrData(data);
     } catch (err: any) {
+      setDepositQrData(null);
+      setDepositModalOpen(false);
       const msg = err?.response?.data?.message || 'Không thể lấy mã QR nộp tiền bảo lãnh lúc này.';
       message.error(Array.isArray(msg) ? msg.join(', ') : msg);
+      await loadData();
     } finally {
       setDepositLoading(false);
     }
