@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { ScheduleModule } from '@nestjs/schedule';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { CareReportsModule } from '../care-reports/care-reports.module';
 import { CustomersModule } from '../customers/customers.module';
 import { Disbursement } from '../payments/entities/disbursement.entity';
 import { EscrowLedger } from '../payments/entities/escrow-ledger.entity';
@@ -78,6 +79,8 @@ import { ContractTemplateService } from './contract-template.service';
     CustomersModule,
     ProvidersModule,
     VideoCallsModule,
+    // Bộ quét hạn gọi các bước nhắc / ghi im lặng của phản ánh báo cáo kỳ (CareReportFeedbacksService).
+    CareReportsModule,
     // Bộ hẹn giờ cho bộ quét ba hạn (order-deadlines.service.ts, 5 phút/lần).
     // KHÔNG nạp khi NODE_ENV=test (jest unit + e2e): thiếu ScheduleModule thì @Cron chỉ là metadata,
     // không có timer nào chạy ngầm làm đổi dữ liệu giữa các ca test hay giữ tiến trình jest —

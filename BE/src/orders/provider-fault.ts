@@ -3,7 +3,10 @@
 // Độ dài kỳ = ngày báo cáo của kỳ − ngày báo cáo kỳ trước (kỳ 1: tính từ ngày 0) — cùng số ngày dùng để trừ tiền.
 // Kỳ nào bỏ lỡ do `reportPeriodStates` quyết (một hàm chung với lịch đơn, bộ quét bỏ lỡ, chặn trả cây), nên nút
 // mở đúng lúc cửa sổ kỳ đóng (00:00 hôm sau ngày đóng, giờ VN).
-import { reportPeriodStates } from '../care-reports/report-windows';
+import {
+  periodDayRange,
+  reportPeriodStates,
+} from '../care-reports/report-windows';
 
 export const PROVIDER_FAULT_MIN_MISSED_DAYS = 6;
 
@@ -45,12 +48,16 @@ export function providerFaultStatus(
     submittedPeriods: input.submittedPeriods,
     now: input.now,
   });
-  let previousReportDay = 0;
   let missedRunDays = 0;
   let missedDaysTotal = 0;
   for (const period of periods) {
-    const length = period.reportDay - previousReportDay;
-    previousReportDay = period.reportDay;
+    // Cùng hàm khoảng ngày với kỳ bị khách phản ánh (report-windows.ts periodDayRange).
+    const range = periodDayRange(
+      input.durationDays,
+      input.reportFrequencyDays,
+      period.periodIndex,
+    )!;
+    const length = range.toDay - range.fromDay + 1;
     if (period.state === 'SUBMITTED') {
       missedRunDays = 0;
     } else if (period.state === 'MISSED') {

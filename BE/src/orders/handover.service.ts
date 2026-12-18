@@ -11,6 +11,7 @@ import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { createHash } from 'crypto';
 import { DataSource, EntityManager, In, Repository } from 'typeorm';
+import { hasFeedbackAwaitingReply } from '../care-reports/care-report-feedbacks.service';
 import { CareReport } from '../care-reports/entities/care-report.entity';
 import type { ReportPeriodView } from '../care-reports/report-windows';
 import { CustomerProfile } from '../customers/entities/customer-profile.entity';
@@ -957,6 +958,7 @@ export class HandoverService {
   /**
    * POST /orders/:id/return/complete — vườn kiểm xong mọi cây đang chăm
    * (→ RETURN_AWAITING_CONFIRM), hẹn khách xác nhận trong 48h.
+   * Còn phản ánh báo cáo kỳ chờ vườn trả lời → 409 CARE_FEEDBACK_PENDING.
    */
   async completeReturn(accountId: string, orderId: string) {
     const order = await this.getOrderAsProvider(accountId, orderId);
@@ -988,6 +990,12 @@ export class HandoverService {
         'RETURN_IN_PROGRESS',
         'RETURN_AWAITING_CONFIRM',
       );
+      // Còn phản ánh báo cáo kỳ CHỜ VƯỜN TRẢ LỜI (tính theo giờ, đơn đã khoá) → vườn trả lời trước rồi mới chốt
+      // phiếu (rollback, đơn vẫn RETURN_IN_PROGRESS). Lâu nhất 48 giờ: quá hạn là im lặng, hết chặn.
+      // Dòng chờ Admin KHÔNG chặn chốt phiếu (giữ tiền, không giữ cây — PR2 chặn ở bước chia tiền).
+      if (await hasFeedbackAwaitingReply(manager, order.id, new Date())) {
+        throw new ConflictException('CARE_FEEDBACK_PENDING');
+      }
       const customerConfirmDueAt = new Date(
         Date.now() + RETURN_CONFIRM_WINDOW_MS,
       );

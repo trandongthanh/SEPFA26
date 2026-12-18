@@ -406,7 +406,11 @@ export class OrdersController {
     summary: 'Vườn chốt trả cây (→ RETURN_AWAITING_CONFIRM, hẹn khách 48h)',
   })
   @ApiResponse({ status: 400, description: 'UNASSESSED_PLANTS' })
-  @ApiResponse({ status: 409, description: 'INVALID_STATE_TRANSITION' })
+  @ApiResponse({
+    status: 409,
+    description:
+      'INVALID_STATE_TRANSITION | CARE_FEEDBACK_PENDING (còn phản ánh báo cáo kỳ chờ vườn trả lời)',
+  })
   completeReturn(
     @CurrentUser() user: CurrentUserData,
     @Param('orderId', ParseUUIDPipe) orderId: string,
