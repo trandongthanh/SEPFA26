@@ -33,36 +33,8 @@ import ProviderSidebar from '../components/ProviderSidebar';
 import ListToolbar, { NoResults } from '../components/ListToolbar';
 import Highlight from '../components/Highlight';
 import { useUrlParam } from '@/lib/search';
-import { MONITORING_COMMITMENT_SHORT, MonitoringCommitment } from '@/lib/care-plan';
-import type { CommitmentCheckRow } from '@/lib/provider.api';
-
-/** Đối chiếu cam kết của 1 báo cáo (BE commitmentCheck): mỗi cây một dòng, dòng "Nước tưới" cho pH + EC. */
-function CommitmentCheck({ rows }: { rows: CommitmentCheckRow[] }) {
-  const short = (c: string) => MONITORING_COMMITMENT_SHORT[c as MonitoringCommitment] ?? c;
-  const plants = [...new Map(rows.map((r) => [r.plantId, r.plantName])).entries()];
-  return (
-    <div className="p-4 rounded-xl border border-[#ECE7FA] bg-white">
-      <div className="text-xs font-bold text-[#1E1B2E] mb-2">Đối chiếu cam kết của gói</div>
-      <div className="divide-y divide-[#F1EEF9]">
-        {plants.map(([id, name]) => (
-          <div key={id ?? 'report'} className="flex items-center gap-3 py-1.5 text-xs">
-            <span className="flex-1 min-w-0 truncate text-[#4B4764]">{name ?? 'Nước tưới'}</span>
-            {rows.filter((r) => r.plantId === id).map((r) => (
-              <span
-                key={`${r.code}-${r.source ?? 'PACKAGE'}`}
-                title={r.source === 'RISK_FLAG' ? 'Ảnh cận bộ phận ghi trên cờ rủi ro lúc nhận cây' : undefined}
-                className={`whitespace-nowrap font-semibold ${r.met ? 'text-emerald-600' : 'text-rose-600'}`}
-              >
-                {short(r.code)}
-                {r.source === 'RISK_FLAG' ? ' (rủi ro)' : ''} {r.met ? '✓' : '✗'}
-              </span>
-            ))}
-          </div>
-        ))}
-      </div>
-    </div>
-  );
-}
+// Đối chiếu cam kết của 1 báo cáo (BE commitmentCheck) — component dùng chung với admin, cùng kiểu app khách.
+import CommitmentCheck from '@/components/CommitmentCheck';
 
 // 9 thẻ = 3 hàng của lưới 3 cột. BE chia trang (GET /care-reports?page&limit), FE không tự cắt nữa.
 const REPORTS_PAGE_SIZE = 9;

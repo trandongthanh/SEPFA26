@@ -619,25 +619,38 @@ export default function ProviderOrderDetailPage() {
       message.warning(`Mỗi chậu cây chỉ tải tối đa ${MAX_RETURN_PHOTOS} ảnh.`);
       return;
     }
+    // Chép ra mảng ngay (trước await): ô chọn file bị xoá giá trị ngay sau khi gọi hàm này.
     const files = Array.from(fileList).slice(0, remaining);
     if (fileList.length > remaining) {
       message.info(`Chỉ tải thêm ${remaining} ảnh (tối đa ${MAX_RETURN_PHOTOS} ảnh/chậu).`);
     }
     setUploadingReturnPlantId(plantId);
     try {
-      const uploaded = await Promise.all(files.map((f) => providerApi.uploadDocument(f)));
-      const newUrls = uploaded.map((u) => u.url).filter(Boolean);
-      setReturnPlantForms((prev) => ({
-        ...prev,
-        [plantId]: {
-          ...prev[plantId],
-          photoUrls: [...(prev[plantId]?.photoUrls || []), ...newUrls],
-          saved: false,
-        },
-      }));
-      message.success(`Đã tải lên ${newUrls.length} ảnh trả cây.`);
-    } catch (err: any) {
-      message.error(err?.response?.data?.message || err?.message || 'Không thể tải ảnh lên.');
+      // allSettled: 1 ảnh lỗi không làm mất các ảnh đã tải xong.
+      const results = await Promise.allSettled(files.map((f) => providerApi.uploadDocument(f)));
+      const newUrls = results
+        .map((r) => (r.status === 'fulfilled' ? r.value?.url : null))
+        .filter((u): u is string => !!u);
+      if (newUrls.length > 0) {
+        setReturnPlantForms((prev) => ({
+          ...prev,
+          [plantId]: {
+            ...prev[plantId],
+            photoUrls: [...(prev[plantId]?.photoUrls || []), ...newUrls].slice(0, MAX_RETURN_PHOTOS),
+            saved: false,
+          },
+        }));
+      }
+      const failed = results.find((r): r is PromiseRejectedResult => r.status === 'rejected');
+      if (failed) {
+        const raw = failed.reason?.response?.data?.message || failed.reason?.message || 'Không thể tải ảnh lên.';
+        const msg = Array.isArray(raw) ? raw.join(', ') : raw;
+        message.error(
+          newUrls.length > 0 ? `Tải được ${newUrls.length}/${files.length} ảnh. ${msg}` : msg,
+        );
+      } else {
+        message.success(`Đã tải lên ${newUrls.length} ảnh trả cây.`);
+      }
     } finally {
       setUploadingReturnPlantId(null);
     }
@@ -1792,6 +1805,56 @@ export default function ProviderOrderDetailPage() {
                       </div>
                     )}
 
+                    {/* Biên bản trả cây: lần thẩm định mới nhất của vườn lúc trả (returnHandover.assessments) — xem lại sau khi đã gửi khách. */}
+                    {(() => {
+                      const ret = order.returnHandover?.assessments?.find((a: any) => a.plantId === plant.id);
+                      if (!ret || order.status === 'RETURN_IN_PROGRESS') return null;
+                      const check = ret.checklist || {};
+                      return (
+                        <div className="p-3.5 rounded-xl bg-white border border-[#ECE7FA] text-xs space-y-1.5">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="font-semibold text-[#6027D2] whitespace-nowrap">Thẩm định lúc trả cây:</span>
+                            {order.returnHandover?.confirmedAt ? (
+                              <Tag color="green" className="!rounded-md text-[11px] whitespace-nowrap">
+                                Khách đã nhận lại · {dayjs(order.returnHandover.confirmedAt).format('HH:mm DD/MM')}
+                              </Tag>
+                            ) : order.status === 'RETURN_AWAITING_CONFIRM' ? (
+                              <Tag color="gold" className="!rounded-md text-[11px] whitespace-nowrap">
+                                Chờ khách xác nhận
+                              </Tag>
+                            ) : null}
+                          </div>
+                          {(check.leaf || check.root || check.pest !== undefined) && (
+                            <p className="text-[#4B4764]">
+                              Lá: <strong>{check.leaf ? String(check.leaf) : '--'}</strong> | Rễ:{' '}
+                              <strong>{check.root ? String(check.root) : '--'}</strong> | Sâu bệnh:{' '}
+                              <strong>{check.pest ? 'Có' : 'Không'}</strong>
+                            </p>
+                          )}
+                          {ret.note && <p className="text-[#6E6A8A] italic">Ghi chú thẩm định: {ret.note}</p>}
+                          {(ret.photos?.length ?? 0) > 0 && (
+                            <div>
+                              <p className="text-[11px] font-semibold text-[#8B86A4] mb-1">Ảnh nhà vườn chụp khi trả cây:</p>
+                              <Image.PreviewGroup>
+                                <div className="flex flex-wrap gap-2">
+                                  {ret.photos.map((ph: any, i: number) => (
+                                    <Image
+                                      key={`${ph.photoUrl}-${i}`}
+                                      src={ph.photoUrl}
+                                      alt={ph.caption || 'Ảnh trả cây'}
+                                      width={64}
+                                      height={64}
+                                      className="rounded-lg object-cover border border-[#ECE7FA]"
+                                    />
+                                  ))}
+                                </div>
+                              </Image.PreviewGroup>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()}
+
                     {/* Plant Photos */}
                     {(() => {
                       const plantPhotos = plant.initialPhotos || plant.photos || [];
@@ -2359,12 +2422,18 @@ export default function ProviderOrderDetailPage() {
                     </Image.PreviewGroup>
 
                     {(form.photoUrls || []).length < MAX_RETURN_PHOTOS && (
-                      <label className="cursor-pointer inline-flex flex-col items-center justify-center gap-1 w-[84px] h-[84px] rounded-xl bg-white border border-dashed border-[#C4B5FD] text-[11px] font-semibold text-[#6027D2] hover:bg-[#F5F3FF] text-center px-1">
+                      <label
+                        className={`inline-flex flex-col items-center justify-center gap-1 w-[84px] h-[84px] rounded-xl bg-white border border-dashed border-[#C4B5FD] text-[11px] font-semibold text-[#6027D2] text-center px-1 ${
+                          uploadingReturnPlantId ? 'cursor-not-allowed opacity-60' : 'cursor-pointer hover:bg-[#F5F3FF]'
+                        }`}
+                      >
                         {uploadingReturnPlantId === plant.id ? <Spin size="small" /> : <UploadOutlined className="text-base" />}
-                        <span>{(form.photoUrls || []).length > 0 ? 'Thêm ảnh' : 'Tải ảnh lên'}</span>
+                        <span className="whitespace-nowrap">{(form.photoUrls || []).length > 0 ? 'Thêm ảnh' : 'Tải ảnh lên'}</span>
                         <input
                           type="file"
                           multiple
+                          // Đang tải ảnh thì khoá: tránh chọn thêm khi lượt trước chưa xong (lệch spinner, ảnh chen thứ tự).
+                          disabled={!!uploadingReturnPlantId}
                           accept="image/jpeg,image/png,image/webp"
                           style={{ display: 'none' }}
                           onChange={(e) => {
