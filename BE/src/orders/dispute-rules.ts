@@ -4,11 +4,7 @@ import {
   computeDisputeSettlement,
   halfUpPercent,
 } from '../payments/settlement';
-import {
-  type EarlyReturnOrder,
-  earlyReturnTerms,
-  perPlantUsedPortion,
-} from './early-return';
+import type { EarlyReturnOrder, OrderLaborTerms } from './early-return';
 
 /**
  * Luật tranh chấp — toán thuần (không chạm DB) để unit-test được mọi nhánh.
@@ -91,9 +87,9 @@ export interface DisputeCapsInput {
   disputedProtectionCaps: bigint[];
   // Số dư sổ bảo đảm của đơn (tiền vườn đã nộp lúc nhận cây; đơn cũ trước khi có tiền bảo đảm → 0).
   securityBalance: bigint;
-  // Đơn khách lấy cây về sớm: phần tiền công CHƯA DÙNG (`earlyReturnRefundForOrder`) — lúc chia tiền
+  // Phần công TỰ HOÀN của hàm gốc ngày-cây (`OrderLaborTerms.refund`; lấy sớm = phần chưa dùng) — lúc chia tiền
   // `settleOrder` tự hoàn phần này cho khách nên nó không còn để thương lượng. Đơn thường: không truyền = 0.
-  earlyReturnRefund?: bigint;
+  autoRefund?: bigint;
 }
 
 export interface DisputeCaps {
@@ -116,18 +112,18 @@ export interface DisputeCaps {
  * Ném RangeError khi số âm hoặc phần chưa dùng lớn hơn giá công chốt.
  */
 export function computeDisputeCaps(input: DisputeCapsInput): DisputeCaps {
-  const earlyReturnRefund = input.earlyReturnRefund ?? 0n;
+  const autoRefund = input.autoRefund ?? 0n;
   const amounts = [
     input.finalTotal,
     ...input.paidAddonAmounts,
     ...input.disputedProtectionCaps,
     input.securityBalance,
-    earlyReturnRefund,
+    autoRefund,
   ];
   if (amounts.some((amount) => amount < 0n)) {
     throw new RangeError('computeDisputeCaps chỉ nhận số không âm');
   }
-  if (earlyReturnRefund > input.finalTotal) {
+  if (autoRefund > input.finalTotal) {
     throw new RangeError(
       'Phần công chưa dùng không được vượt giá công chốt (finalTotal)',
     );
@@ -135,8 +131,7 @@ export function computeDisputeCaps(input: DisputeCapsInput): DisputeCaps {
   const sum = (values: bigint[]) =>
     values.reduce((total, value) => total + value, 0n);
   return {
-    refundCap:
-      input.finalTotal - earlyReturnRefund + sum(input.paidAddonAmounts),
+    refundCap: input.finalTotal - autoRefund + sum(input.paidAddonAmounts),
     compensationCap: capCompensation(
       sum(input.disputedProtectionCaps),
       input.securityBalance,
@@ -186,6 +181,8 @@ export function checkOffer(
 }
 
 export interface VerdictPlant {
+  // Cây bị khiếu nại — phải là cây có trong `OrderLaborTerms.plants`.
+  plantId: string;
   verdict: DisputeVerdict;
   // Mức đền của cây (plants.protection_cap).
   protectionCap: bigint;
@@ -193,23 +190,8 @@ export interface VerdictPlant {
   declaredDeposit?: bigint;
 }
 
-// Phần của đơn khách lấy cây về sớm mà việc phân xử cần.
-export interface VerdictEarlyReturn {
-  // Tiền công ĐÃ DÙNG của cả đơn (chưa gồm add-on).
-  used: bigint;
-  // Số cây vườn nhận chăm (không tính cây bị từ chối lúc nhận).
-  caredPlantCount: number;
-}
-
-export interface VerdictRefundInput {
-  // Giá gói của 1 cây (base_price_snapshot).
-  basePrice: bigint;
-  // Chỉ truyền cho đơn khách lấy cây về sớm.
-  earlyReturn?: VerdictEarlyReturn | null;
-}
-
-// Tóm tắt "đơn lấy sớm" cho việc phân xử — MỘT nguồn cho cả lúc admin xem hồ sơ lẫn lúc bấm phân xử.
-export interface EarlyReturnVerdictBasis extends VerdictEarlyReturn {
+// Tóm tắt "đơn lấy sớm" cho màn Admin xem hồ sơ — cùng hàm gốc với lúc bấm phân xử nên số khớp số sẽ chia.
+export interface EarlyReturnVerdictBasis {
   // Lúc khách bấm lấy cây về sớm.
   serviceEndAt: Date;
   usedDays: number;
@@ -217,61 +199,41 @@ export interface EarlyReturnVerdictBasis extends VerdictEarlyReturn {
   missedDays: number;
   paidDays: number;
   durationDays: number;
-  // Tiền công hoàn cho MỖI cây lỗi = floor(đã dùng / số cây đang chăm).
+  // Tiền công ĐÃ DÙNG của cả đơn (chưa gồm add-on).
+  used: bigint;
+  // Số cây vườn nhận chăm (không tính cây bị từ chối lúc nhận).
+  caredPlantCount: number;
+  // Tiền công hoàn cho MỖI cây lỗi = floor(đã dùng / số cây đang chăm). Chỉ để hiển thị: khi chưa có khoản trừ
+  // riêng của cây thì đúng bằng công đã dùng của từng cây (`OrderLaborTerms.plants[].used`).
   refundPerPlant: bigint;
 }
 
 /**
  * Đơn thường (`serviceEndAt` null) → null. Đơn khách lấy cây về sớm → số ngày đã chăm, tiền công đã dùng và
- * phần hoàn cho mỗi cây lỗi. Chấm dứt do vườn vi phạm, bấm 09:00 08/12 (trừ 6 ngày): 8 / trả 2 · đã dùng 26.666 ·
- * mỗi cây 13.333. Đơn mẫu bấm ngày 10/30, 2 cây đang chăm: 10/30 · đã dùng 133.333 · mỗi cây 66.666.
- * Ném RangeError khi đơn lấy sớm thiếu `careStartedAt` hoặc số cây đang chăm không phải số nguyên dương
- * (dữ liệu hỏng — cùng cách với `earlyReturnRefundForOrder`).
+ * phần hoàn cho mỗi cây lỗi, lấy từ kết quả hàm gốc `labor` của chính đơn đó.
+ * Chấm dứt do vườn vi phạm, bấm 09:00 08/12 (trừ 6 ngày): 8 / trả 2 · đã dùng 26.666 · mỗi cây 13.333.
+ * Đơn mẫu bấm ngày 10/30, 2 cây đang chăm: 10/30 · đã dùng 133.333 · mỗi cây 66.666.
  */
 export function earlyReturnVerdictBasis(
-  order: EarlyReturnOrder,
-  caredPlantCount: number,
+  order: Pick<EarlyReturnOrder, 'serviceEndAt'>,
+  labor: OrderLaborTerms,
 ): EarlyReturnVerdictBasis | null {
-  // Cùng hàm gốc với lúc chia tiền: đơn chấm dứt do vườn vi phạm thì "đã dùng" là phần ĐÃ TRẢ vườn (đã trừ ngày
-  // bỏ lỡ) → hoàn công mỗi cây lỗi không bao giờ đẩy tổng hoàn vượt giá công (không vỡ sổ lúc chia).
-  const terms = earlyReturnTerms(order);
-  if (!terms || !order.serviceEndAt) return null;
+  if (!order.serviceEndAt || !labor.endedEarly) return null;
   return {
     serviceEndAt: order.serviceEndAt,
-    usedDays: terms.usedDays,
-    missedDays: terms.missedDays,
-    paidDays: terms.paidDays,
-    durationDays: terms.durationDays,
-    used: terms.used,
-    caredPlantCount,
-    refundPerPlant: perPlantUsedPortion(terms.used, caredPlantCount),
+    usedDays: labor.usedDays,
+    missedDays: labor.missedDays,
+    paidDays: Math.max(0, labor.usedDays - labor.missedDays),
+    durationDays: labor.durationDays,
+    used: labor.used,
+    caredPlantCount: labor.plantCount,
+    refundPerPlant: labor.used / BigInt(labor.plantCount),
   };
 }
 
-/**
- * Tiền công hoàn cho MỖI cây vườn có lỗi khi admin phân xử.
- *   Đơn thường                → trọn giá gói của cây (200.000) — như trước giờ.
- *   Đơn khách lấy cây về sớm → phần công ĐÃ DÙNG của cây đó = floor(đã dùng / số cây đang chăm); phần chưa
- *                              dùng đã được `settleOrder` hoàn riêng nên không hoàn lần hai.
- * Đơn mẫu lấy sớm ngày 10/30: 133.333 / 2 = 66.666. Ném RangeError khi số âm / số cây không hợp lệ.
- * Phần lẻ của phép chia (1 đồng ở đơn mẫu) chỉ được hoàn khi MỌI cây đang chăm đều lỗi — `computeVerdictAmounts`.
- */
-export function verdictRefundPerPlant(input: VerdictRefundInput): bigint {
-  if (input.basePrice < 0n) {
-    throw new RangeError('verdictRefundPerPlant chỉ nhận số không âm');
-  }
-  if (!input.earlyReturn) {
-    return input.basePrice;
-  }
-  return perPlantUsedPortion(
-    input.earlyReturn.used,
-    input.earlyReturn.caredPlantCount,
-  );
-}
-
 export interface VerdictAmounts {
-  // R — tiền công hoàn = Σ tiền công của các cây vườn có lỗi (SERVICE_FAULT hoặc VALUE_LOST):
-  // đơn thường là giá gói của cây, đơn trả sớm là phần công đã dùng của cây (xem verdictRefundPerPlant).
+  // R — tiền công hoàn THÊM = Σ công đã dùng của RIÊNG các cây vườn có lỗi (SERVICE_FAULT hoặc VALUE_LOST),
+  // lấy từ hàm gốc ngày-cây; phần tự hoàn (`OrderLaborTerms.refund`) settleOrder đã cộng riêng.
   refund: bigint;
   // C — tiền đền = Σ mức đền của các cây VALUE_LOST.
   compensation: bigint;
@@ -284,34 +246,37 @@ export interface VerdictAmounts {
 
 /**
  * Admin chỉ kết luận từng cây, hệ thống tự ra tiền. Add-on không vào phần admin xử.
- * Đơn mẫu, khiếu nại cây A: NOT_AT_FAULT → R 0, C 0 · SERVICE_FAULT → R 200.000, C 0 ·
+ * Hoàn cho cây lỗi = công đã dùng của CHÍNH cây đó (`labor.plants[].used`) — không lấy từ công cây khác, và vì
+ * tính trên công chốt (không phải giá gói) nên đơn cũ từng đổi giá cũng không hoàn quá tiền công (BR-173).
+ * MỌI cây còn ngày trả công đều lỗi → R = trọn `labor.used` (phép chia theo cây làm rơi phần lẻ, vườn không được
+ * giữ đồng công nào khi không cây nào được chăm đúng).
+ * Đơn mẫu chăm đủ gói 2 cây × 200.000, khiếu nại cây A: NOT_AT_FAULT → R 0, C 0 · SERVICE_FAULT → R 200.000, C 0 ·
  * VALUE_LOST → R 200.000, C 3.000.000. Cả hai cây VALUE_LOST → R 400.000, C 3.400.000.
+ * Đơn cũ ký 300.000 cho 2 cây: một cây lỗi → 150.000; cả hai → 300.000.
+ * Đơn mẫu lấy sớm ngày 10/30 (mỗi cây đã dùng 66.666, cả đơn 133.333): cây A lỗi → 66.666; cả hai → 133.333.
  * Khách đã nộp 300.000 tiền bảo đảm khai giá cho cây A: NOT_AT_FAULT → 300.000 sang vườn;
  * SERVICE_FAULT / VALUE_LOST → 0 (trả đủ cho khách).
- * `refundPerPlant` = tiền công hoàn cho mỗi cây lỗi, lấy từ `verdictRefundPerPlant`: đơn thường là giá gói
- * (200.000), đơn khách lấy sớm ngày 10/30 là 66.666 → cây A VALUE_LOST: R 66.666, C 3.000.000
- * (cộng phần chưa dùng 266.667 lúc chia: khách 353.333 + 3.000.000 · vườn 118.667 + 400.000 · nền tảng 12.000).
- * Đơn khách lấy sớm phải truyền thêm `earlyReturn` (cùng số đã đưa cho `verdictRefundPerPlant`): khi MỌI cây
- * đang chăm đều lỗi thì R = trọn phần công đã dùng chứ không phải số cây × phần mỗi cây — phép chia nguyên
- * làm rơi phần lẻ (2 × 66.666 = 133.332), vườn sẽ giữ 1 đồng tiền công dù không cây nào được chăm đúng.
- * Đơn mẫu ngày 10/30, cả hai cây lỗi: R 133.333 → cộng phần chưa dùng 266.667 = trọn 400.000
- * (khách 424.000 · vườn 60.000 phí lấy cây · nền tảng 0). Chỉ 1/2 cây lỗi vẫn là 66.666 như trên.
- * Ném RangeError khi số âm, hoặc số cây lỗi nhiều hơn số cây đang chăm.
+ * Ném RangeError khi số âm, cây bị kết luận hai lần, hoặc cây lỗi không có trong danh sách cây đang chăm.
  */
 export function computeVerdictAmounts(
   plants: VerdictPlant[],
-  refundPerPlant: bigint,
-  earlyReturn?: VerdictEarlyReturn | null,
+  labor: Pick<OrderLaborTerms, 'used' | 'plants'>,
 ): VerdictAmounts {
   if (
-    refundPerPlant < 0n ||
+    labor.used < 0n ||
+    labor.plants.some((plant) => plant.used < 0n) ||
     plants.some(
       (plant) => plant.protectionCap < 0n || (plant.declaredDeposit ?? 0n) < 0n,
     )
   ) {
     throw new RangeError('computeVerdictAmounts chỉ nhận số không âm');
   }
-  let faultyCount = 0;
+  if (new Set(plants.map((plant) => plant.plantId)).size !== plants.length) {
+    throw new RangeError('Mỗi cây chỉ có một kết luận');
+  }
+  const usedOf = new Map(labor.plants.map((plant) => [plant.plantId, plant]));
+  const faultyIds = new Set<string>();
+  let refund = 0n;
   let compensation = 0n;
   let declaredForfeit = 0n;
   for (const plant of plants) {
@@ -319,29 +284,24 @@ export function computeVerdictAmounts(
       declaredForfeit += plant.declaredDeposit ?? 0n;
       continue;
     }
-    faultyCount += 1;
+    const laborPlant = usedOf.get(plant.plantId);
+    if (!laborPlant) {
+      throw new RangeError('Cây lỗi không có trong danh sách cây đang chăm');
+    }
+    faultyIds.add(plant.plantId);
+    refund += laborPlant.used;
     if (plant.verdict === 'VALUE_LOST') {
       compensation += plant.protectionCap;
     }
   }
-  let refund = BigInt(faultyCount) * refundPerPlant;
-  if (earlyReturn) {
-    if (
-      earlyReturn.used < 0n ||
-      !Number.isInteger(earlyReturn.caredPlantCount) ||
-      earlyReturn.caredPlantCount <= 0
-    ) {
-      throw new RangeError(
-        'computeVerdictAmounts nhận đơn lấy sớm không hợp lệ',
-      );
-    }
-    if (faultyCount > earlyReturn.caredPlantCount) {
-      throw new RangeError('Số cây lỗi không được vượt số cây đang chăm');
-    }
-    // Mọi cây đang chăm đều lỗi → hoàn trọn phần công đã dùng (không để phần lẻ của phép chia ở lại vườn).
-    if (faultyCount === earlyReturn.caredPlantCount) {
-      refund = earlyReturn.used;
-    }
+  // Mọi cây còn ngày trả công đều lỗi → hoàn trọn phần công đã dùng (không để phần lẻ của phép chia ở lại vườn).
+  if (
+    faultyIds.size > 0 &&
+    labor.plants.every(
+      (plant) => plant.paidDays === 0 || faultyIds.has(plant.plantId),
+    )
+  ) {
+    refund = labor.used;
   }
   return {
     refund,
@@ -359,13 +319,13 @@ export function computeVerdictAmounts(
  * sổ bảo đảm, không dính phí. Ví dụ R 100.000, C 1.000.000 → 106.000 + 1.000.000 = 1.106.000.
  * (Chặn "6% hoàn không vượt phí đã thu" do hàm chia tiền lo — settlement.ts; với R ≤ trần thì chỉ lệch
  * tối đa vài đồng làm tròn.)
- * Đơn khách lấy cây về sớm KHÔNG dùng hàm này — xem `customerReceivesOnEarlyReturn`.
+ * Đơn có phần tự hoàn (lấy sớm) KHÔNG dùng hàm này — xem `customerReceivesExtra`.
  */
 export function customerReceives(refund: bigint, compensation: bigint): bigint {
   return refund + halfUpPercent(refund, CUSTOMER_FEE_PERCENT) + compensation;
 }
 
-export interface EarlyReturnReceivesInput {
+export interface CustomerReceivesExtraInput {
   // Đầu vào chia tiền của đơn — cùng nguồn với `settleOrder` (`loadSettlementSource`).
   settlement: Pick<
     OrderSettlementInput,
@@ -375,34 +335,38 @@ export interface EarlyReturnReceivesInput {
     | 'addons'
     | 'pickupFee'
   >;
-  // Phần công chưa dùng `settleOrder` tự hoàn (`earlyReturnRefundForOrder`).
-  earlyReturnRefund: bigint;
+  // Phần công `settleOrder` tự hoàn (`OrderLaborTerms.refund`).
+  autoRefund: bigint;
   // R, C của đề nghị / kết quả tranh chấp.
   refund: bigint;
   compensation: bigint;
+  // Phí lấy cây về khách TRƯỚC tranh chấp (chỉ tự hoàn) và SAU tranh chấp — truyền riêng từng lần để dòng
+  // này không thiếu / thừa đúng 60.000 khi kết quả tranh chấp làm đổi chỗ phí lấy cây.
+  pickupFeeToCustomerBefore: boolean;
+  pickupFeeToCustomerAfter: boolean;
 }
 
 /**
- * Dòng "anh/chị nhận tổng cộng" của một đề nghị / kết quả tranh chấp trên ĐƠN KHÁCH LẤY CÂY VỀ SỚM
- * = phần khách nhận THÊM nhờ tranh chấp, đúng tới từng đồng với bút toán thật.
- * Lúc chia tiền `settleOrder` gộp phần chưa dùng + R của tranh chấp vào MỘT dòng REFUND và làm tròn 6% MỘT lần
+ * Dòng "anh/chị nhận tổng cộng" của một đề nghị / kết quả tranh chấp = phần khách nhận THÊM nhờ tranh chấp,
+ * đúng tới từng đồng với bút toán thật.
+ * Lúc chia tiền `settleOrder` gộp phần tự hoàn + R của tranh chấp vào MỘT dòng REFUND và làm tròn 6% MỘT lần
  * trên tổng; tính riêng 6% của R rồi cộng (như `customerReceives`) có thể lệch 1 đồng. Nên ở đây chia thử hai
- * lần bằng chính `computeDisputeSettlement` rồi trừ nhau: (có tranh chấp) − (chỉ lấy sớm), cộng tiền đền.
+ * lần bằng chính `computeDisputeSettlement` rồi trừ nhau: (sau tranh chấp) − (chỉ tự hoàn), cộng tiền đền.
  * Đơn mẫu lấy sớm ngày 10/30 (chưa dùng 266.667 → khách đằng nào cũng nhận 282.667), đề nghị R 100.008:
  *   chia thật 366.675 + 6% (22.000,5 → 22.001) = 388.676 → dòng này = 388.676 − 282.667 = 106.009
  *   (công thức cũ ra 100.008 + 6.000 = 106.008 → cộng với 282.667 thành 388.675, lệch 1 đồng).
  * R 66.666, C 3.000.000 → 70.666 + 3.000.000 = 3.070.666 (không lệch, giống công thức cũ).
  * Ném RangeError như hàm chia tiền (số âm, R vượt tiền công đang giữ…).
  */
-export function customerReceivesOnEarlyReturn(
-  input: EarlyReturnReceivesInput,
+export function customerReceivesExtra(
+  input: CustomerReceivesExtraInput,
 ): bigint {
   if (input.compensation < 0n || input.refund < 0n) {
-    throw new RangeError('customerReceivesOnEarlyReturn chỉ nhận số không âm');
+    throw new RangeError('customerReceivesExtra chỉ nhận số không âm');
   }
   const { packagePaid, packageFeeCollected, finalTotal, addons, pickupFee } =
     input.settlement;
-  const settle = (refund: bigint) =>
+  const settle = (refund: bigint, pickupFeeToCustomer: boolean) =>
     computeDisputeSettlement({
       packagePaid,
       packageFeeCollected,
@@ -410,10 +374,11 @@ export function customerReceivesOnEarlyReturn(
       addons,
       pickupFee,
       refund,
+      pickupFeeToCustomer,
     }).customerRefund;
   return (
-    settle(input.earlyReturnRefund + input.refund) -
-    settle(input.earlyReturnRefund) +
+    settle(input.autoRefund + input.refund, input.pickupFeeToCustomerAfter) -
+    settle(input.autoRefund, input.pickupFeeToCustomerBefore) +
     input.compensation
   );
 }

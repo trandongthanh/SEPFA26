@@ -1,9 +1,9 @@
 import { EntityManager } from 'typeorm';
-import { earlyReturnRefundForOrder } from '../orders/early-return';
 import type { ServiceOrder } from '../orders/entities/service-order.entity';
 import { Disbursement } from './entities/disbursement.entity';
 import { type EscrowBook, EscrowLedger } from './entities/escrow-ledger.entity';
 import { PaymentComponent } from './entities/payment-component.entity';
+import { loadOrderLabor } from './settle-order';
 
 // Phần tiền của đơn mà KHÁCH được thấy (số là chuỗi đồng).
 export interface CustomerSettlement {
@@ -183,14 +183,16 @@ export async function loadProviderSettlement(
     'SECURITY',
     'OVERPAY_RETURN',
   );
+  // Cùng hàm gốc ngày-cây với settleOrder → phần tự hoàn khớp số đã chia.
+  const { labor } = await loadOrderLabor(manager, order, new Date());
   return {
     ...customerPart,
     // Giá dịch vụ đã làm = giá gói chốt + các add-on đã làm; phí 12% cộng từ từng dòng hoá đơn.
-    // Đơn khách lấy cây về sớm: trừ phần công chưa dùng (đã hoàn khách lúc chia tiền) — cùng hàm với
+    // Trừ phần công tự hoàn (lấy sớm: phần chưa dùng, đã hoàn khách lúc chia tiền) — cùng hàm gốc với
     // settleOrder nên khớp số đã chia; đơn thường phần này = 0.
     serviceAmount: (
       BigInt(order.finalTotal ?? order.provisionalTotal) -
-      earlyReturnRefundForOrder(order) +
+      labor.refund +
       doneAddonAmount
     ).toString(),
     providerFee: components
