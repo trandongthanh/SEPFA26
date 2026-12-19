@@ -19,6 +19,7 @@ import {
   type EarlyReturnOrder,
   type OrderLaborTerms,
   computeEarlyReturnRefund,
+  legacyMissedDaysFacts,
   orderLaborInputFor,
   orderLaborTerms,
 } from './early-return';
@@ -44,19 +45,19 @@ function laborOf(
     careStartedAt: CARE_START,
     serviceEndAt:
       days === null ? null : new Date(CARE_START.getTime() + days * DAY_MS),
-    faultMissedDays: null,
     plantIds: PLANT_IDS.slice(0, plantCount),
-    deductions: [],
-    exitWithinRight: false,
+    orderGaps: [],
+    plantGaps: [],
+    faultExit: false,
   });
 }
-// Như trên nhưng lấy số từ một đơn (dùng cho earlyReturnVerdictBasis).
+// Như trên nhưng lấy số từ một đơn (dùng cho earlyReturnVerdictBasis). N ngày bỏ lỡ kiểu cũ → khoảng gạch 1..N.
 const laborForOrder = (order: EarlyReturnOrder, plantCount: number) =>
   orderLaborTerms(
     orderLaborInputFor(order, {
       plantIds: PLANT_IDS.slice(0, plantCount),
-      deductions: [],
-      exitWithinRight: false,
+      plantGaps: [],
+      ...legacyMissedDaysFacts(order.faultMissedDays ?? null),
     }),
   );
 // Đơn mẫu chăm đủ gói: 2 cây, công chốt 400.000 → mỗi cây 200.000.
@@ -834,10 +835,10 @@ describe('dispute-rules — hoàn theo công của chính cây (hàm gốc ngày
       durationDays: 30,
       careStartedAt: CARE_START,
       serviceEndAt: null,
-      faultMissedDays: null,
       plantIds: ['A', 'B'],
-      deductions: [{ plantId: 'A', fromDay: 4, toDay: 6 }],
-      exitWithinRight: false,
+      orderGaps: [],
+      plantGaps: [{ plantId: 'A', fromDay: 4, toDay: 6 }],
+      faultExit: false,
     });
     expect(labor.refund).toBe(20_000n);
     expect(computeVerdictAmounts([faulty('A')], labor).refund).toBe(180_000n);
@@ -864,10 +865,10 @@ describe('dispute-rules — hoàn theo công của chính cây (hàm gốc ngày
       durationDays: 30,
       careStartedAt: CARE_START,
       serviceEndAt: new Date(CARE_START.getTime() + 8 * DAY_MS),
-      faultMissedDays: null,
       plantIds: ['A', 'B'],
-      deductions: [{ plantId: 'A', fromDay: 4, toDay: null }],
-      exitWithinRight: false,
+      orderGaps: [],
+      plantGaps: [{ plantId: 'A', fromDay: 4, toDay: null }],
+      faultExit: false,
     });
     expect(computeVerdictAmounts([faulty('A')], labor).refund).toBe(20_000n);
     expect(
@@ -882,10 +883,10 @@ describe('dispute-rules — hoàn theo công của chính cây (hàm gốc ngày
       durationDays: 30,
       careStartedAt: CARE_START,
       serviceEndAt: null,
-      faultMissedDays: null,
       plantIds: ['A', 'B', 'C'],
-      deductions: [{ plantId: 'A', fromDay: 1, toDay: null }],
-      exitWithinRight: false,
+      orderGaps: [],
+      plantGaps: [{ plantId: 'A', fromDay: 1, toDay: null }],
+      faultExit: false,
     });
     expect(
       computeVerdictAmounts([faulty('B'), faulty('C')], labor).refund,

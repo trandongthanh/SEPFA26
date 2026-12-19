@@ -2,6 +2,7 @@ import request from 'supertest';
 import { DisputesService } from '../src/orders/disputes.service';
 import { OrderDeadlinesService } from '../src/orders/order-deadlines.service';
 import { createAuthTestApp, type AuthTestApp } from './auth-test-app';
+import { expectMoneyInvariants } from './orders/money-invariants';
 import { OrderSeed } from './orders/order-seed';
 import { ReturnFlow, type ReturnCtx } from './orders/return-helpers';
 
@@ -100,11 +101,11 @@ describe('Khách chấm dứt do vườn vi phạm (e2e)', () => {
       declaredDepositReturned: '300000',
       paidAddons: [],
     });
-    // Nút lấy sớm thường vẫn còn (FE ưu tiên nút chấm dứt).
+    // PR2 (chốt 19/12): cửa đang mở → nút thường cũng tính theo cửa, 2 khối xem trước bằng nhau.
+    // (Trước PR2: reason CUSTOMER_EARLY, missedDaysDeducted 0, pickupFeeRefunded '0'.)
     expect(before.earlyReturnPreview).toMatchObject({
-      reason: 'CUSTOMER_EARLY',
-      missedDaysDeducted: 0,
-      pickupFeeRefunded: '0',
+      ...AMOUNTS,
+      reasons: ['MISSED_REPORTS'],
     });
     expect(
       (await flow.detail(id, c.provider.auth)).providerFaultPreview,
@@ -194,6 +195,15 @@ describe('Khách chấm dứt do vườn vi phạm (e2e)', () => {
     expect((await flow.detail(id, c.customer.auth)).earlyReturn).toMatchObject(
       AMOUNTS,
     );
+    // PR2 (ca 2.5 đặc tả): số PR #124 giữ nguyên + bất biến tiền chung.
+    await expectMoneyInvariants(ctx, flow, c, {
+      customer: '441600',
+      provider: '35200',
+      platform: '7200',
+      previewCustomerReceives: '441600',
+      faultExit: true,
+      cancelledOrders: 1,
+    });
   });
 
   it('khách không bấm nhận cây, hệ thống tự hoàn tất 48 giờ → cùng số chia', async () => {
@@ -216,19 +226,28 @@ describe('Khách chấm dứt do vườn vi phạm (e2e)', () => {
       { entry_type: 'PAYOUT', amount: '-35200' },
     ]);
     await flow.expectAllBooksZero(id);
+    await expectMoneyInvariants(ctx, flow, c, {
+      customer: '441600',
+      provider: '35200',
+      platform: '7200',
+      faultExit: true,
+      cancelledOrders: 1,
+    });
   });
 
-  it('gói 7 ngày / 7 ngày (1 kỳ): đã quá hạn chăm mà vườn chưa trả → lấy sớm bị chặn nhưng chấm dứt vẫn bấm được; trả công 0 ngày → khách nhận lại đủ 484.000', async () => {
+  // PR2 (chốt 19/12): cửa vì bỏ báo cáo vẫn mở sau hạn chăm, nút thường khi cửa mở cũng tính theo cửa.
+  // Trước PR2 nút thường ở ca này bị 409 CARE_ALREADY_DUE.
+  it('gói 7 ngày / 7 ngày (1 kỳ): đã quá hạn chăm mà vườn chưa trả → nút thường cũng đi qua cửa; trả công 0 ngày → khách nhận lại đủ 484.000', async () => {
     const c = await monitored(7, 7);
     const id = c.order.orderId;
     await flow.setCareElapsed(id, '9 days', 7);
 
-    const blocked = await flow
+    const res = await flow
       .post(`${id}/early-return`, c.customer.auth)
-      .expect(409);
-    expect(blocked.body.message).toBe('CARE_ALREADY_DUE');
-
-    const res = await terminate(c).expect(200);
+      .expect(200);
+    const again = await terminate(c).expect(409);
+    expect(again.body.message).toBe('EARLY_RETURN_ALREADY_REQUESTED');
+    expect((await providerCounters(c)).cancelled_order_count).toBe(1);
     expect(res.body.earlyReturn).toMatchObject({
       reason: 'PROVIDER_FAULT',
       usedDays: 7,
@@ -253,6 +272,14 @@ describe('Khách chấm dứt do vườn vi phạm (e2e)', () => {
       { type: 'REFUND', amount: '484000', to: 'CUSTOMER' },
       { type: 'SECURITY_RETURN', amount: '3400000', to: 'PROVIDER' },
     ]);
+    // Ca 2.8 đặc tả.
+    await expectMoneyInvariants(ctx, flow, c, {
+      customer: '484000',
+      provider: '0',
+      platform: '0',
+      faultExit: true,
+      cancelledOrders: 1,
+    });
   });
 
   it('tranh chấp sau chấm dứt: trần hoàn công = phần đã trả vườn 40.000 (40.001 → OFFER_EXCEEDS_CAP); Admin xử cả 2 cây lỗi → khách 484.000, vườn 0, không vỡ sổ', async () => {
@@ -332,9 +359,19 @@ describe('Khách chấm dứt do vườn vi phạm (e2e)', () => {
       { type: 'REFUND', amount: '484000', to: 'CUSTOMER' },
       { type: 'SECURITY_RETURN', amount: '3400000', to: 'PROVIDER' },
     ]);
+    // Ca 6.7 đặc tả: dòng "khách nhận tổng cộng" = 484.000 − 441.600.
+    await expectMoneyInvariants(ctx, flow, c, {
+      customer: '484000',
+      provider: '0',
+      platform: '0',
+      refundBeforeDispute: '441600',
+      disputeLine: '42400',
+      faultExit: true,
+      cancelledOrders: 1,
+    });
   });
 
-  it('đơn đặt trước khi có luật giám sát → 409 NOT_SUPPORTED; lấy sớm thường rồi bấm chấm dứt → 409 ALREADY_REQUESTED', async () => {
+  it('đơn đặt trước khi có luật giám sát → 409 NOT_SUPPORTED; bấm nút thường lúc cửa mở (tính theo cửa) rồi bấm chấm dứt → 409 ALREADY_REQUESTED', async () => {
     const legacy = await flow.toInCare();
     await flow.setCareElapsed(legacy.order.orderId, '8 days 1 hour');
     expect(
@@ -350,10 +387,11 @@ describe('Khách chấm dứt do vườn vi phạm (e2e)', () => {
       .expect(200);
     const res = await terminate(c).expect(409);
     expect(res.body.message).toBe('EARLY_RETURN_ALREADY_REQUESTED');
-    // Lấy sớm thường: không trừ ngày bỏ lỡ, vườn không bị ghi bỏ đơn.
+    // PR2 (chốt 19/12): nút thường lúc cửa mở = đi qua cửa → trừ 6 ngày, vườn +1 bỏ đơn.
+    // (Trước PR2: CUSTOMER_EARLY, missedDaysDeducted 0, bỏ đơn 0.)
     expect(
       (await flow.detail(c.order.orderId, c.customer.auth)).earlyReturn,
-    ).toMatchObject({ reason: 'CUSTOMER_EARLY', missedDaysDeducted: 0 });
-    expect((await providerCounters(c)).cancelled_order_count).toBe(0);
+    ).toMatchObject({ reason: 'PROVIDER_FAULT', missedDaysDeducted: 6 });
+    expect((await providerCounters(c)).cancelled_order_count).toBe(1);
   });
 });

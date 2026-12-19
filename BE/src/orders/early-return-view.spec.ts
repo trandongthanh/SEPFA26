@@ -116,6 +116,30 @@ describe('buildEarlyReturnPreview', () => {
       feeRefund: '16000',
       pickupFeeRefunded: '0',
       customerReceives: '282667',
+      customerTotalRefund: '282667',
+      reasons: [],
+      pendingFeedback: false,
+      ifFault: null,
+      feedbackExitUntil: null,
+      labor: {
+        usedDays: 10,
+        durationDays: 30,
+        plantCount: 1,
+        paidPlantDays: 10,
+        totalPlantDays: 30,
+        usedAmount: '133333',
+        autoRefund: '266667',
+        pickupFeeToCustomer: false,
+        plants: [
+          {
+            plantId: 'order-1',
+            paidDays: 10,
+            unpaidDays: 0,
+            usedAmount: '133333',
+            gaps: [],
+          },
+        ],
+      },
       declaredDepositReturned: '300000',
       // Bấm bây giờ → hạn vườn trả 14:00 11/12.
       returnDueAt: new Date('2026-12-11T07:00:00.000Z'),
@@ -233,17 +257,23 @@ describe('buildEarlyReturnPreview', () => {
 describe('buildEarlyReturnView', () => {
   it('chưa bấm → null', async () => {
     const { manager, find } = setup({});
-    expect(await buildEarlyReturnView(manager, order())).toBeNull();
+    expect(await buildEarlyReturnView(manager, order(), DAY_10)).toBeNull();
     expect(find).not.toHaveBeenCalled();
   });
 
   it('đã bấm 14:00 10/12 → đúng khối contract, số tính tại lúc bấm', async () => {
     const { manager } = setup({});
     expect(
-      await buildEarlyReturnView(manager, order({ serviceEndAt: DAY_10 })),
+      await buildEarlyReturnView(
+        manager,
+        order({ serviceEndAt: DAY_10 }),
+        DAY_10,
+      ),
     ).toEqual({
       requestedAt: DAY_10,
+      faultExitAt: null,
       reason: 'CUSTOMER_EARLY',
+      reasons: [],
       usedDays: 10,
       missedDaysDeducted: 0,
       paidDays: 10,
@@ -253,6 +283,29 @@ describe('buildEarlyReturnView', () => {
       feeRefund: '16000',
       pickupFeeRefunded: '0',
       customerReceives: '282667',
+      customerTotalRefund: '282667',
+      pendingFeedback: false,
+      ifFault: null,
+      // Đơn không có cây nào vườn nhận (object test) → cả đơn là 1 cây.
+      labor: {
+        usedDays: 10,
+        durationDays: 30,
+        plantCount: 1,
+        paidPlantDays: 10,
+        totalPlantDays: 30,
+        usedAmount: '133333',
+        autoRefund: '266667',
+        pickupFeeToCustomer: false,
+        plants: [
+          {
+            plantId: 'order-1',
+            paidDays: 10,
+            unpaidDays: 0,
+            usedAmount: '133333',
+            gaps: [],
+          },
+        ],
+      },
     });
   });
 
@@ -265,6 +318,7 @@ describe('buildEarlyReturnView', () => {
       await buildEarlyReturnView(
         manager,
         order({ status: 'COMPLETED', serviceEndAt: DAY_10 }),
+        DAY_10,
       ),
     ).toMatchObject({
       refundAmount: '266667',
@@ -279,6 +333,7 @@ describe('buildEarlyReturnView', () => {
       await buildEarlyReturnView(
         manager,
         order({ serviceEndAt: DAY_10, careStartedAt: null }),
+        DAY_10,
       ),
     ).toBeNull();
   });
@@ -299,6 +354,7 @@ describe('buildSettlementPreview', () => {
       platformFee: '24000',
       declaredDepositReturned: '300000',
       securityDepositReturned: '3400000',
+      pendingFeedback: false,
     });
   });
 
@@ -310,6 +366,7 @@ describe('buildSettlementPreview', () => {
       platformFee: '72000',
       declaredDepositReturned: '300000',
       securityDepositReturned: '3400000',
+      pendingFeedback: false,
     });
   });
 

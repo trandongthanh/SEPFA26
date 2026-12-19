@@ -98,6 +98,7 @@ import { assertTransition, type OrderStatus } from './order-status';
 import {
   buildEarlyReturnPreview,
   buildEarlyReturnView,
+  buildLaborView,
   buildProviderFaultPreview,
 } from './early-return-view';
 import { buildAbandonment, buildReturnSchedule } from './return-schedule-view';
@@ -849,7 +850,9 @@ export class OrdersService {
     const assessmentsByHandover = await this.loadAssessments(
       [handover?.id, returnHandover?.id].filter((id): id is string => !!id),
     );
-    const settlement = await this.loadSettlement(order, role);
+    // MỘT `now` cho cả màn chi tiết (tiền, lịch ô, xem trước, đồng hồ).
+    const now = new Date();
+    const settlement = await this.loadSettlement(order, role, now);
     // Lệnh chi của KHÁCH (tiền hoàn đã chuyển chưa, biên lai) — chỉ khách; vườn không tốn câu query này.
     const customerDisbursements =
       role === 'CUSTOMER'
@@ -872,7 +875,6 @@ export class OrdersService {
           });
     // Số đề xuất add-on còn đang mở (chờ khách trả lời / chờ trả tiền / chờ vườn làm) để app hiện chấm báo.
     // Chỉ đọc: đề xuất đã quá hạn không tính, việc ghi EXPIRED để route add-on lo.
-    const now = new Date();
     const openAddons = await this.dataSource.getRepository(AddonProposal).find({
       where: {
         serviceOrderId: order.id,
@@ -1062,12 +1064,19 @@ export class OrdersService {
         role === 'CUSTOMER'
           ? await buildEarlyReturnPreview(this.dataSource.manager, order, now)
           : null,
-      // Xem trước "chấm dứt do vườn vi phạm" (vườn bỏ báo cáo kỳ liên tiếp ≥ 6 ngày) — chỉ khách, chỉ khi bấm được.
+      // Xem trước "lấy cây về vì vườn có lỗi" — chỉ khách, chỉ khi cửa đang mở (bỏ báo cáo liên tiếp ≥ 6 ngày, hoặc
+      // phản ánh thành lỗi vườn còn trong 48 giờ). Cửa mở thì `earlyReturnPreview` cùng số.
       providerFaultPreview:
         role === 'CUSTOMER'
           ? await buildProviderFaultPreview(this.dataSource.manager, order, now)
           : null,
-      earlyReturn: await buildEarlyReturnView(this.dataSource.manager, order),
+      earlyReturn: await buildEarlyReturnView(
+        this.dataSource.manager,
+        order,
+        now,
+      ),
+      // Lịch ô (cây, ngày) của đơn từ lúc đang chăm — cả hai bên (chưa bấm: tính như chăm đủ gói).
+      labor: await buildLaborView(this.dataSource.manager, order, now),
       returnSchedule: buildReturnSchedule(order, role, now),
       abandonment: buildAbandonment(order),
     };
@@ -1080,7 +1089,7 @@ export class OrdersService {
    * Đơn mẫu 2 cây × 200.000, phí lấy cây 60.000: khách 484.000; vườn bị trừ 48.000, nhận 412.000.
    * Thêm add-on 100.000 đã làm: khách 590.000; vườn bị trừ 60.000, nhận 500.000.
    */
-  private async loadSettlement(order: ServiceOrder, role: string) {
+  private async loadSettlement(order: ServiceOrder, role: string, now: Date) {
     const customerPart = await loadCustomerSettlement(
       this.dataSource.manager,
       order.id,
@@ -1090,7 +1099,12 @@ export class OrdersService {
     }
 
     // Cùng hàm với response vườn bấm đồng ý đề nghị tranh chấp → hai chỗ luôn cùng hình dạng.
-    return loadProviderSettlement(this.dataSource.manager, order, customerPart);
+    return loadProviderSettlement(
+      this.dataSource.manager,
+      order,
+      customerPart,
+      now,
+    );
   }
 
   /**

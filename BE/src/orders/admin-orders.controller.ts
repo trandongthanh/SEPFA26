@@ -63,7 +63,7 @@ export class AdminOrdersController {
   @ApiResponse({
     status: 409,
     description:
-      'ABANDON_NOT_ALLOWED (chưa vắng 2 lần, hoặc vắng 1 lần mà chưa quá 48 giờ / khách đã chọn giờ giao lại) | INVALID_STATE_TRANSITION (đơn không còn IN_CARE hoặc đã chốt bỏ cây)',
+      'ABANDON_NOT_ALLOWED (chưa vắng 2 lần, hoặc vắng 1 lần mà chưa quá 48 giờ / khách đã chọn giờ giao lại) | INVALID_STATE_TRANSITION (đơn không còn IN_CARE hoặc đã chốt bỏ cây) | CARE_FEEDBACK_PENDING (còn dòng phản ánh báo cáo kỳ chờ vườn trả lời / chờ Admin phán — chưa chia tiền được)',
   })
   @ApiResponse({ status: 500, description: 'ESCROW_BALANCE_INSUFFICIENT' })
   abandon(

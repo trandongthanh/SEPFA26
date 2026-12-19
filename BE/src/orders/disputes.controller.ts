@@ -150,7 +150,7 @@ export class DisputesController {
   @ApiResponse({
     status: 409,
     description:
-      'OFFER_NOT_PENDING (đề nghị đã bị thay, tranh chấp đã sang admin / đã xong, hoặc quá hạn 3 ngày)',
+      'OFFER_NOT_PENDING (đề nghị đã bị thay, tranh chấp đã sang admin / đã xong, hoặc quá hạn 3 ngày) | CARE_FEEDBACK_PENDING (còn dòng phản ánh báo cáo kỳ chờ vườn trả lời / chờ Admin phán — chưa chia tiền được)',
   })
   @ApiResponse({ status: 500, description: 'ESCROW_BALANCE_INSUFFICIENT' })
   acceptOffer(
@@ -174,7 +174,11 @@ export class DisputesController {
       'Khách rút khiếu nại khi còn thương lượng → đơn COMPLETED, chia tiền như đơn bình thường, không tính là khách thua',
   })
   @ApiResponse({ status: 404, description: 'DISPUTE_NOT_FOUND' })
-  @ApiResponse({ status: 409, description: 'DISPUTE_NOT_NEGOTIATING' })
+  @ApiResponse({
+    status: 409,
+    description:
+      'DISPUTE_NOT_NEGOTIATING | CARE_FEEDBACK_PENDING (còn dòng phản ánh báo cáo kỳ chờ vườn trả lời / chờ Admin phán — chưa chia tiền được)',
+  })
   @ApiResponse({ status: 500, description: 'ESCROW_BALANCE_INSUFFICIENT' })
   withdraw(
     @CurrentUser() user: CurrentUserData,

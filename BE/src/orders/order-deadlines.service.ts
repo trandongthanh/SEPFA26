@@ -6,7 +6,11 @@ import { DataSource, type EntityManager, Repository } from 'typeorm';
 import { CareReportFeedbacksService } from '../care-reports/care-report-feedbacks.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { SecurityDeposit } from '../payments/entities/security-deposit.entity';
-import { disburseHoldMs, settleOrder } from '../payments/settle-order';
+import {
+  disburseHoldMs,
+  loadOrderLabor,
+  settleOrder,
+} from '../payments/settle-order';
 import { ProviderProfile } from '../providers/entities/provider-profile.entity';
 import {
   type CancelCode,
@@ -121,6 +125,7 @@ export class OrderDeadlinesService {
     feedbackReplyReminders: number;
     silentFeedbacks: number;
     feedbackAdminReminders: number;
+    feedbackExitReminders: number;
   } | null> {
     if (this.running) {
       return null;
@@ -174,6 +179,9 @@ export class OrderDeadlinesService {
         ),
         feedbackAdminReminders: await this.runStep('remindFeedbackAdmins', () =>
           this.remindFeedbackAdmins(now),
+        ),
+        feedbackExitReminders: await this.runStep('remindFeedbackExits', () =>
+          this.remindFeedbackExits(now),
         ),
       };
     } finally {
@@ -274,6 +282,11 @@ export class OrderDeadlinesService {
           !handover.customerConfirmDueAt ||
           handover.customerConfirmDueAt.getTime() > now.getTime()
         ) {
+          return false;
+        }
+        // Còn dòng phản ánh chờ vườn trả lời / chờ Admin → chưa chia được: bỏ qua lượt này (không ném lỗi, không
+        // log đỏ mỗi lượt quét); dòng được phán xong thì lượt sau tự hoàn tất.
+        if ((await loadOrderLabor(manager, order, now)).pending) {
           return false;
         }
         await this.orderState.apply(manager, order, 'COMPLETED');
@@ -973,6 +986,24 @@ export class OrderDeadlinesService {
       'Nhắc Admin còn 24 giờ tới hạn phán phản ánh',
       await feedbacks.adminReminderCandidates(now),
       (manager, { id }) => feedbacks.remindAdmin(manager, id, now),
+    );
+  }
+
+  /**
+   * (PR2) Quyền "lấy cây về vì vườn có lỗi" còn 12 giờ: dòng phản ánh thành lỗi vườn lúc F, now ∈ [F + 36 giờ,
+   * F + 48 giờ), chưa nhắc, đơn đang chăm chưa bấm lấy về, chưa vắng, trước hạn chăm → nhắc khách 1 lần
+   * (care_report_feedback_plants.exit_reminded_at). Vd F = 09:00 08/12 → lượt quét đầu từ 21:00 09/12 nhắc.
+   */
+  async remindFeedbackExits(now: Date = new Date()): Promise<number> {
+    const feedbacks = this.feedbacks;
+    if (!feedbacks) {
+      return 0;
+    }
+    return this.processEach(
+      'Nhắc khách còn 12 giờ quyền lấy cây về vì vườn có lỗi',
+      await feedbacks.exitReminderCandidates(now),
+      (manager, { orderId }) =>
+        feedbacks.remindFeedbackExit(manager, orderId, now),
     );
   }
 

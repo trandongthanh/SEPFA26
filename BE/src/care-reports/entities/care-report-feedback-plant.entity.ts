@@ -1,6 +1,7 @@
 import {
   Check,
   Column,
+  CreateDateColumn,
   Entity,
   Index,
   JoinColumn,
@@ -8,7 +9,6 @@ import {
   PrimaryGeneratedColumn,
 } from 'typeorm';
 import { Account } from '../../accounts/entities/account.entity';
-import { AppendOnlyEntity } from '../../common/entities/append-only.entity';
 import { Plant } from '../../orders/entities/plant.entity';
 import type { FeedbackOutcome, FeedbackPart } from '../feedback.rules';
 import { CareReportFeedback } from './care-report-feedback.entity';
@@ -36,7 +36,17 @@ import { CareReportFeedback } from './care-report-feedback.entity';
   'CHK_care_report_feedback_plants_period',
   `"period_from_day" >= 1 AND "period_to_day" >= "period_from_day"`,
 )
-export class CareReportFeedbackPlant extends AppendOnlyEntity {
+// Giữ sự việc tiền không hỏng (PR2, sql/2026-12-20-care-feedback-money.sql): dòng lỗi có mốc lỗi, dòng chờ Admin có hạn.
+@Check(
+  'CHK_care_report_feedback_plants_fault_at',
+  `"outcome" <> 'FAULT' OR "fault_at" IS NOT NULL`,
+)
+@Check(
+  'CHK_care_report_feedback_plants_admin_due',
+  `"outcome" <> 'PENDING_ADMIN' OR "admin_due_at" IS NOT NULL`,
+)
+// KHÔNG kế thừa AppendOnlyEntity: dòng có đổi kết quả theo luật (vườn trả lời / im lặng / Admin phán).
+export class CareReportFeedbackPlant {
   @PrimaryGeneratedColumn('uuid')
   id!: string;
 
@@ -98,4 +108,11 @@ export class CareReportFeedbackPlant extends AppendOnlyEntity {
 
   @Column({ type: 'text', name: 'admin_note', nullable: true })
   adminNote!: string | null;
+
+  // Lúc bộ quét nhắc khách "quyền lấy cây về vì vườn có lỗi còn 12 giờ" (F + 36 giờ) — mỗi dòng nhắc 1 lần.
+  @Column({ type: 'timestamptz', name: 'exit_reminded_at', nullable: true })
+  exitRemindedAt!: Date | null;
+
+  @CreateDateColumn({ type: 'timestamptz', name: 'created_at' })
+  createdAt!: Date;
 }

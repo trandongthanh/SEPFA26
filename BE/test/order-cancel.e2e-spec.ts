@@ -1040,6 +1040,7 @@ describe('Huỷ đơn trước khi nhận cây + các hạn tự chạy (e2e)', 
         feedbackReplyReminders: 0,
         silentFeedbacks: 0,
         feedbackAdminReminders: 0,
+        feedbackExitReminders: 0,
       });
       expect(await deadlines.sweep()).toMatchObject({
         expiredOrders: 0,

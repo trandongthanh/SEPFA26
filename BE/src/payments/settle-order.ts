@@ -1,16 +1,32 @@
-import { InternalServerErrorException } from '@nestjs/common';
+import {
+  ConflictException,
+  InternalServerErrorException,
+} from '@nestjs/common';
 import type { ConfigService } from '@nestjs/config';
 import { EntityManager, In } from 'typeorm';
+import { CareReport } from '../care-reports/entities/care-report.entity';
+import { CareReportFeedbackPlant } from '../care-reports/entities/care-report-feedback-plant.entity';
+import { CareReportFeedback } from '../care-reports/entities/care-report-feedback.entity';
+import { CareReportMiss } from '../care-reports/entities/care-report-miss.entity';
+import { reportPeriodStates } from '../care-reports/report-windows';
 import { CustomerProfile } from '../customers/entities/customer-profile.entity';
+import { loadCaredPlantIds } from '../orders/cared-plants';
+import { markFaultExit } from '../orders/fault-exit';
 import {
   type OrderLaborInput,
   type OrderLaborTerms,
-  type PlantLaborDeduction,
   orderLaborInputFor,
   orderLaborTerms,
 } from '../orders/early-return';
-import { Plant } from '../orders/entities/plant.entity';
 import { ServiceOrder } from '../orders/entities/service-order.entity';
+import {
+  type LaborFactsResult,
+  type PendingAs,
+  feedbackRowFact,
+  laborFactsFrom,
+} from '../orders/labor-facts';
+import { providerFaultStatus } from '../orders/provider-fault';
+import { hasMonitoringRules } from '../providers/care-plan';
 import { ProviderProfile } from '../providers/entities/provider-profile.entity';
 import { Disbursement } from './entities/disbursement.entity';
 import { type EscrowBook, EscrowLedger } from './entities/escrow-ledger.entity';
@@ -48,6 +64,9 @@ export interface SettleOrderOptions {
   // Tiền bảo đảm khai giá của khách chuyển sang vườn (admin phán cây đó vườn không lỗi). Mặc định 0
   // = trả đủ cho khách. Vượt số dư sổ khai giá thì lấy bằng số dư (đơn cũ sổ trống → không ghi gì).
   declaredForfeit?: bigint;
+  // Admin phán ≥ 1 cây lỗi trong tranh chấp của đơn dừng sớm → phí lấy cây về khách. Gộp OR với cờ của lịch ô
+  // (lấy về qua cửa) → 60.000 không bao giờ chuyển 2 lần.
+  pickupFeeToCustomer?: boolean;
 }
 
 // Nguồn số của một lần chia tiền — đọc MỘT chỗ để màn xem trước (early-return-view.ts) và lần chia thật
@@ -59,67 +78,177 @@ export interface OrderSettlementSource {
   addonComponents: PaymentComponent[];
   // Đầu vào của `computeDisputeSettlement`, CHƯA có refund / compensation (nơi gọi tự thêm).
   input: OrderSettlementInput & { securityBalance: bigint };
-  // Kết quả hàm gốc ngày-cây (`orderLaborTerms`) — tự hoàn, cờ phí lấy cây, công từng cây đều lấy ở đây.
+  // Kết quả hàm gốc lịch ô (`orderLaborTerms`) — tự hoàn, cờ phí lấy cây, công từng cây đều lấy ở đây.
   labor: OrderLaborTerms;
-  // Đầu vào đã dùng để tính `labor` — màn xem trước đổi `serviceEndAt` giả định rồi tính lại bằng chính nó.
+  // Đầu vào đã dùng để tính `labor`.
   laborInput: OrderLaborInput;
-  // Còn việc chờ phán làm đổi tiền công (PR0 luôn false; PR2: phản ánh chờ Admin).
+  // Còn dòng phản ánh chờ phán (pendingAs = 'BLOCK') → chưa chia tiền được.
   laborPending: boolean;
+  // Sự việc đã dựng lịch ô (lý do qua cửa, ô gạch theo nguồn, hạn quyền lấy về) — màn hình dựng khối `labor`.
+  facts: LaborFacts;
 }
 
-// Phần đọc DB của hàm gốc ngày-cây.
-export interface LaborFacts {
-  plantIds: string[];
-  deductions: PlantLaborDeduction[];
-  exitWithinRight: boolean;
-  pending: boolean;
+// Sự việc của lịch ô + phần đọc DB đi kèm.
+export interface LaborFacts extends LaborFactsResult {
+  // Đơn có luật giám sát (chỉ đơn này có kỳ bỏ lỡ, phản ánh).
+  monitored: boolean;
+  // Các kỳ bỏ lỡ đã dùng (care_report_misses + kỳ MISSED tại T giả định khi xem trước).
+  missedPeriods: number[];
 }
+
+export interface LoadLaborOptions {
+  // Xem trước "nếu khách bấm lấy về lúc này" (đơn chưa bấm): T giả định. Đơn đã bấm thì bỏ qua (dùng T thật).
+  assumeServiceEndAt?: Date;
+  // Dòng phản ánh còn chờ: mặc định 'BLOCK' (chia tiền chặn 409).
+  pendingAs?: PendingAs;
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 /**
- * MỘT chỗ đọc DB duy nhất cho hàm gốc ngày-cây: danh sách cây vườn nhận chăm (+ sau này khoản trừ từng cây).
- * PR0: deductions luôn [], exitWithinRight false, pending false. `now` giữ chỗ cho PR2 (hạn quyền 48 giờ).
- * Không có cây nào vườn nhận (dữ liệu cũ / object test) → coi cả đơn là một khối: không có khoản trừ thì số cây
- * không đổi tiền công cả đơn, chia tiền như trước.
+ * MỘT chỗ đọc DB duy nhất cho hàm gốc lịch ô, rồi gọi `laborFactsFrom` (orders/labor-facts.ts):
+ *  - cây đang chăm (`loadCaredPlantIds`); không có cây nào vườn nhận (dữ liệu cũ) → coi cả đơn là 1 cây;
+ *  - kỳ bỏ lỡ: care_report_misses của đơn (dòng đã ghi đứng yên — không tính lại theo giờ); xem trước (chưa bấm)
+ *    cộng thêm kỳ MISSED của `reportPeriodStates` tại T giả định — bộ quét có thể chưa kịp ghi;
+ *  - cửa vì bỏ báo cáo: đã bấm → `fault_missed_days` khác null (dấu chụp lúc bấm); xem trước →
+ *    `providerFaultStatus(T).eligible`; chăm đủ gói → không;
+ *  - dòng phản ánh qua `effectiveOutcome(row, feedback, now)` (`feedbackRowFact`).
+ * Đơn chưa bắt đầu chăm (chưa có careStartedAt) → không có ô gạch.
  */
 export async function loadLaborFacts(
   manager: EntityManager,
   order: ServiceOrder,
-  _now: Date,
+  now: Date,
+  options: LoadLaborOptions = {},
 ): Promise<LaborFacts> {
-  const plants = await manager.find(Plant, {
+  const cared = await loadCaredPlantIds(manager, order.id);
+  const plantIds = cared.length > 0 ? cared : [order.id];
+  const monitored = hasMonitoringRules(order.packageSnapshot);
+  const careStartedAt = order.careStartedAt;
+  if (!careStartedAt) {
+    return {
+      ...laborFactsFrom({
+        durationDays: order.durationDaysSnapshot,
+        reportFrequencyDays: order.reportFrequencySnapshot,
+        careStartedAt: now,
+        careDueAt: now,
+        serviceEndAt: null,
+        monitored: false,
+        plantIds,
+        missedPeriods: [],
+        missedDoorOpen: false,
+        rows: [],
+        pendingAs: options.pendingAs ?? 'BLOCK',
+        now,
+      }),
+      monitored,
+      missedPeriods: [],
+    };
+  }
+  const pressed = order.serviceEndAt !== null;
+  const serviceEndAt = order.serviceEndAt ?? options.assumeServiceEndAt ?? null;
+  const previewing = !pressed && serviceEndAt !== null;
+  const careDueAt =
+    order.careDueAt ??
+    new Date(careStartedAt.getTime() + order.durationDaysSnapshot * DAY_MS);
+
+  const misses = await manager.find(CareReportMiss, {
     where: { serviceOrderId: order.id },
   });
-  const cared = plants
-    .filter(
-      (plant) =>
-        plant.handoverDecision === 'ACCEPT' ||
-        plant.handoverDecision === 'ACCEPT_HIGH_RISK',
-    )
-    .map((plant) => plant.id);
+  const missedPeriods = new Set(misses.map((miss) => miss.periodIndex));
+  // Đơn cũ / object test không có cột → undefined = không mở.
+  let missedDoorOpen = pressed && (order.faultMissedDays ?? null) !== null;
+  if (previewing && monitored && serviceEndAt) {
+    const reports = await manager.find(CareReport, {
+      where: { serviceOrderId: order.id },
+    });
+    const submittedPeriods = reports.map((report) => report.periodIndex);
+    for (const period of reportPeriodStates({
+      durationDays: order.durationDaysSnapshot,
+      reportFrequencyDays: order.reportFrequencySnapshot,
+      careStartedAt,
+      serviceEndAt: null,
+      orderStatus: order.status,
+      submittedPeriods,
+      now: serviceEndAt,
+    })) {
+      if (period.state === 'MISSED') missedPeriods.add(period.periodIndex);
+    }
+    missedDoorOpen =
+      order.status === 'IN_CARE' &&
+      providerFaultStatus({
+        durationDays: order.durationDaysSnapshot,
+        reportFrequencyDays: order.reportFrequencySnapshot,
+        careStartedAt,
+        now: serviceEndAt,
+        submittedPeriods,
+      }).eligible;
+  }
+
+  const feedbacks = await manager.find(CareReportFeedback, {
+    where: { serviceOrderId: order.id },
+  });
+  const feedbackById = new Map(feedbacks.map((item) => [item.id, item]));
+  const plantRows =
+    feedbacks.length > 0
+      ? await manager.find(CareReportFeedbackPlant, {
+          where: { feedbackId: In([...feedbackById.keys()]) },
+        })
+      : [];
+  const rows = plantRows
+    .filter((row) => feedbackById.has(row.feedbackId))
+    .map((row) => feedbackRowFact(row, feedbackById.get(row.feedbackId)!, now));
+
+  const result = laborFactsFrom({
+    durationDays: order.durationDaysSnapshot,
+    reportFrequencyDays: order.reportFrequencySnapshot,
+    careStartedAt,
+    careDueAt,
+    serviceEndAt,
+    monitored,
+    plantIds,
+    missedPeriods: [...missedPeriods],
+    missedDoorOpen,
+    rows,
+    pendingAs: options.pendingAs ?? 'BLOCK',
+    now,
+  });
+  // Hạn quyền lấy về chỉ có nghĩa khi khách còn bấm được (đang chăm, chưa bấm, chưa có lần vắng).
+  const canStillExit =
+    !pressed && order.status === 'IN_CARE' && order.customerAbsentCount === 0;
   return {
-    plantIds: cared.length > 0 ? cared : [order.id],
-    deductions: [],
-    exitWithinRight: false,
-    pending: false,
+    ...result,
+    feedbackExitUntil: canStillExit ? result.feedbackExitUntil : null,
+    monitored,
+    missedPeriods: [...missedPeriods].sort((a, b) => a - b),
   };
 }
 
-// Đọc + tính hàm gốc ngày-cây của một đơn — dùng chung cho chia tiền, trần, Admin phân xử, màn tiền của vườn.
+// Đọc + tính hàm gốc lịch ô của một đơn — dùng chung cho chia tiền, trần, Admin phân xử, màn tiền của vườn.
 export async function loadOrderLabor(
   manager: EntityManager,
   order: ServiceOrder,
   now: Date,
+  options: LoadLaborOptions = {},
 ): Promise<{
   labor: OrderLaborTerms;
   laborInput: OrderLaborInput;
   pending: boolean;
+  facts: LaborFacts;
 }> {
-  const facts = await loadLaborFacts(manager, order, now);
-  const laborInput = orderLaborInputFor(order, facts);
+  const facts = await loadLaborFacts(manager, order, now, options);
+  const laborInput = orderLaborInputFor(
+    {
+      ...order,
+      serviceEndAt: order.serviceEndAt ?? options.assumeServiceEndAt ?? null,
+    },
+    facts,
+  );
   return {
     labor: orderLaborTerms(laborInput),
     laborInput,
     pending: facts.pending,
+    facts,
   };
 }
 
@@ -131,8 +260,10 @@ export async function loadOrderLabor(
 export async function loadSettlementSource(
   manager: EntityManager,
   order: ServiceOrder,
-  statuses: readonly PaymentComponent['status'][] = ['PAID'],
-  now: Date = new Date(),
+  statuses: readonly PaymentComponent['status'][],
+  // MỘT `now` cho một yêu cầu (không tự lấy giờ): hai lần đọc sát mốc 48 giờ không được ra hai số.
+  now: Date,
+  options: LoadLaborOptions = {},
 ): Promise<OrderSettlementSource> {
   const components = await manager.find(PaymentComponent, {
     where: { serviceOrderId: order.id, status: In([...statuses]) },
@@ -146,10 +277,11 @@ export async function loadSettlementSource(
   const finalTotal = BigInt(order.finalTotal ?? order.provisionalTotal);
   // Số dư sổ bảo đảm = tiền vườn đã nộp lúc nhận cây (đơn cũ chưa có tiền bảo đảm → 0).
   const securityBalance = await escrowBalance(manager, order.id, 'SECURITY');
-  const { labor, laborInput, pending } = await loadOrderLabor(
+  const { labor, laborInput, pending, facts } = await loadOrderLabor(
     manager,
     order,
     now,
+    options,
   );
   return {
     packageComponent,
@@ -157,6 +289,7 @@ export async function loadSettlementSource(
     labor,
     laborInput,
     laborPending: pending,
+    facts,
     input: {
       // Đơn không có dòng gói (dữ liệu rất cũ) → coi như khách trả đúng giá chốt, không có phần chênh.
       packagePaid: packageComponent
@@ -170,7 +303,7 @@ export async function loadSettlementSource(
       })),
       pickupFee: BigInt(order.pickupFeeSnapshot),
       securityBalance,
-      // Khách chấm dứt do vườn vi phạm → phí lấy cây về khách. Đặt ở đây để settleOrder, màn xem trước và
+      // Lấy về qua cửa "vườn có lỗi" → phí lấy cây về khách. Đặt ở đây để settleOrder, màn xem trước và
       // dòng "khách nhận tổng cộng" của tranh chấp cùng một nguồn.
       pickupFeeToCustomer: labor.pickupFeeToCustomer,
     },
@@ -214,12 +347,17 @@ export async function settleOrder(
 ): Promise<void> {
   // Mọi dòng hoá đơn khách đã trả. Add-on lúc này đều đã làm xong: còn add-on dở thì vườn chưa
   // bắt đầu trả cây được (đơn trả sớm / bỏ cây: add-on dở đã được hoàn riêng trước khi tới đây).
-  const { addonComponents, input, labor } = await loadSettlementSource(
-    manager,
-    order,
-    ['PAID'],
-    now,
-  );
+  const { addonComponents, input, labor, laborPending, facts } =
+    await loadSettlementSource(manager, order, ['PAID'], now);
+  // Còn dòng phản ánh chờ vườn trả lời / chờ Admin → chưa chia (chưa ghi dòng sổ nào); cả transaction huỷ.
+  if (laborPending) {
+    throw new ConflictException('CARE_FEEDBACK_PENDING');
+  }
+  // Lưới an toàn cho dấu "qua cửa": dòng im lặng bộ quét chưa kịp ghi vẫn làm lần lấy về thành qua cửa (tiền đã tính
+  // theo effectiveOutcome) → ghi fault_exit_at + vườn +1 bỏ đơn ngay lúc chia (đã ghi rồi thì không làm gì).
+  if (facts.faultExit && facts.faultExitMoment && !order.faultExitAt) {
+    await markFaultExit(manager, order, facts.faultExitMoment);
+  }
   const { securityBalance } = input;
   // Tiền công hoàn THỰC = phần nơi gọi yêu cầu (thoả thuận / admin phân xử; đơn thường 0)
   //                     + phần công tự hoàn của hàm gốc ngày-cây (lấy sớm: phần chưa dùng; đơn thường 0).
@@ -231,6 +369,8 @@ export async function settleOrder(
     ...input,
     refund,
     compensation: opts.compensation,
+    pickupFeeToCustomer:
+      input.pickupFeeToCustomer === true || opts.pickupFeeToCustomer === true,
   });
   const { customerRefund, platformFee, providerReceives } = settlement;
 
@@ -250,7 +390,7 @@ export async function settleOrder(
       {
         type: 'REFUND',
         amount: customerRefund,
-        note: `Hoàn khách đơn ${order.orderCode}: tiền công ${settlement.rejectedAmount + refund}đ${earlyReturnNote(labor)} + phí 6% tương ứng ${settlement.customerFeeRefund}đ${settlement.pickupFeeRefunded > 0n ? ` + phí lấy cây ${settlement.pickupFeeRefunded}đ (vườn vi phạm)` : ''}`,
+        note: `Hoàn khách đơn ${order.orderCode}: tiền công ${settlement.rejectedAmount + refund}đ${earlyReturnNote(labor, facts)} + phí 6% tương ứng ${settlement.customerFeeRefund}đ${settlement.pickupFeeRefunded > 0n ? ` + phí lấy cây ${settlement.pickupFeeRefunded}đ (vườn có lỗi)` : ''}`,
       },
       {
         type: 'PLATFORM_FEE',
@@ -317,7 +457,7 @@ export async function settleOrder(
     { serviceOrderId: order.id, status: 'PAID' },
     { status: 'RELEASED' },
   );
-  // Chấm dứt do vườn vi phạm: phí lấy cây đã về khách → dòng PICKUP_FEE là REFUNDED (như huỷ đơn hoàn khách).
+  // Lấy về qua cửa / Admin phán cây lỗi ở đơn dừng sớm: phí lấy cây đã về khách → dòng PICKUP_FEE là REFUNDED.
   if (settlement.pickupFeeRefunded > 0n) {
     await manager.update(
       PaymentComponent,
@@ -496,14 +636,38 @@ export async function createProviderDisbursement(
   );
 }
 
-// Đoạn giải thích trong ghi chú dòng REFUND: phần chưa dùng do lấy sớm, hoặc do vườn vi phạm (trừ ngày bỏ lỡ).
-// Chỉ đơn dừng sớm mới có đoạn này (giữ đúng câu chữ cũ); số ngày trả công là của cả đơn (chưa tính khoản trừ riêng của cây).
-function earlyReturnNote(labor: OrderLaborTerms): string {
-  if (!labor.endedEarly || labor.refund === 0n) {
+// Đoạn giải thích trong ghi chú dòng REFUND: phần công không trả, nêu số ô theo từng nguồn (cả đơn chăm đủ gói).
+// Vd: " (gồm 40.000đ không trả công: bỏ báo cáo kỳ 2 (ngày 4–6, mọi cây))";
+//     " (gồm 326.667đ không trả công: 22 ngày chưa chăm do khách lấy cây về; cây 1 ngày 4–8 do phản ánh báo cáo kỳ 2)".
+export function earlyReturnNote(
+  labor: OrderLaborTerms,
+  facts: Pick<LaborFacts, 'orderGaps' | 'plantGaps' | 'plantIds'>,
+): string {
+  if (labor.refund === 0n) {
     return '';
   }
-  const paidDays = Math.max(0, labor.usedDays - labor.missedDays);
-  return labor.pickupFeeToCustomer
-    ? ` (gồm ${labor.refund}đ do khách chấm dứt vì vườn vi phạm: trả công ${paidDays}/${labor.durationDays} ngày, trừ ${labor.missedDays} ngày bỏ lỡ báo cáo)`
-    : ` (gồm ${labor.refund}đ phần chưa dùng do khách lấy cây về sớm)`;
+  const parts: string[] = [];
+  if (labor.endedEarly && labor.usedDays < labor.durationDays) {
+    parts.push(
+      `${labor.durationDays - labor.usedDays} ngày chưa chăm do khách lấy cây về`,
+    );
+  }
+  const clip = (to: number | null) =>
+    Math.min(to ?? labor.usedDays, labor.usedDays);
+  for (const gap of facts.orderGaps) {
+    if (gap.fromDay > labor.usedDays) continue;
+    parts.push(
+      `bỏ báo cáo kỳ ${gap.periodIndex} (ngày ${gap.fromDay}–${clip(gap.toDay)}, mọi cây)`,
+    );
+  }
+  for (const gap of facts.plantGaps) {
+    if (gap.fromDay > labor.usedDays) continue;
+    const plantNo = facts.plantIds.indexOf(gap.plantId) + 1;
+    parts.push(
+      `cây ${plantNo} ngày ${gap.fromDay}–${clip(gap.toDay)} do phản ánh báo cáo kỳ ${gap.periodIndex}`,
+    );
+  }
+  return parts.length > 0
+    ? ` (gồm ${labor.refund}đ không trả công: ${parts.join('; ')})`
+    : '';
 }

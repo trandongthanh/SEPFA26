@@ -2,12 +2,17 @@ import type { EntityManager } from 'typeorm';
 import { CareReport } from '../care-reports/entities/care-report.entity';
 import type { PaymentComponent } from '../payments/entities/payment-component.entity';
 import { escrowBalance } from '../payments/escrow-balance';
-import { loadSettlementSource } from '../payments/settle-order';
+import {
+  type LaborFacts,
+  loadOrderLabor,
+  loadSettlementSource,
+} from '../payments/settle-order';
 import { computeDisputeSettlement } from '../payments/settlement';
 import { hasMonitoringRules } from '../providers/care-plan';
-import { orderLaborTerms, previewEarlyReturn } from './early-return';
+import { type OrderLaborTerms, previewEarlyReturn } from './early-return';
 import { AddonProposal } from './entities/addon-proposal.entity';
 import type { ServiceOrder } from './entities/service-order.entity';
+import type { ExitReason, GapReason, PendingAs } from './labor-facts';
 import type { OrderStatus } from './order-status';
 import { providerFaultStatus } from './provider-fault';
 import { EARLY_RETURN_DUE_MS } from './return-deadlines';
@@ -22,14 +27,123 @@ import { EARLY_RETURN_DUE_MS } from './return-deadlines';
  * cây A khai giá (sổ khai giá 300.000), tiền bảo đảm của vườn 3.400.000, bắt đầu chăm 08:00 01/12.
  */
 
+// Một khoảng ô không trả công của một cây (đã cắt trong 1..usedDays).
+export interface LaborGapView {
+  fromDay: number;
+  toDay: number;
+  // MISSED_REPORT = vườn bỏ báo cáo kỳ (mọi cây) · CARE_FEEDBACK_FAULT = phản ánh báo cáo kỳ thành lỗi vườn (đúng cây).
+  reason: GapReason;
+  periodIndex: number;
+  // Phản ánh gây ra khoảng này (MISSED_REPORT → null).
+  feedbackId: string | null;
+}
+
+export interface LaborPlantView {
+  plantId: string;
+  paidDays: number;
+  unpaidDays: number;
+  // Công của riêng cây — Admin phán cây này lỗi thì hoàn đúng số này.
+  usedAmount: string;
+  gaps: LaborGapView[];
+}
+
+// Khối `labor` — lịch ô (cây, ngày) của đơn: ở gốc GET /orders/:orderId (từ lúc đang chăm), 2 khối xem trước,
+// khối `earlyReturn`, và `order.labor` của màn Admin tranh chấp.
+export interface LaborView {
+  usedDays: number;
+  durationDays: number;
+  plantCount: number;
+  // Số ô ✓.
+  paidPlantDays: number;
+  // durationDays × plantCount.
+  totalPlantDays: number;
+  // Tiền công vườn được trả.
+  usedAmount: string;
+  // Công chốt − usedAmount (tự hoàn khách).
+  autoRefund: string;
+  pickupFeeToCustomer: boolean;
+  plants: LaborPlantView[];
+}
+
+/** Kết quả hàm gốc + sự việc → khối `labor` (khoảng gạch cắt theo ngày đã chăm, theo thứ tự ngày). */
+export function toLaborView(
+  labor: OrderLaborTerms,
+  facts: Pick<LaborFacts, 'orderGaps' | 'plantGaps'>,
+): LaborView {
+  const clip = (
+    fromDay: number,
+    toDay: number | null,
+  ): { fromDay: number; toDay: number } | null => {
+    const to = Math.min(toDay ?? labor.usedDays, labor.usedDays);
+    return fromDay > to ? null : { fromDay, toDay: to };
+  };
+  return {
+    usedDays: labor.usedDays,
+    durationDays: labor.durationDays,
+    plantCount: labor.plantCount,
+    paidPlantDays: labor.paidPlantDays,
+    totalPlantDays: labor.durationDays * labor.plantCount,
+    usedAmount: labor.used.toString(),
+    autoRefund: labor.refund.toString(),
+    pickupFeeToCustomer: labor.pickupFeeToCustomer,
+    plants: labor.plants.map((plant) => {
+      const gaps: LaborGapView[] = [];
+      for (const gap of facts.orderGaps) {
+        const range = clip(gap.fromDay, gap.toDay);
+        if (range) {
+          gaps.push({
+            ...range,
+            reason: 'MISSED_REPORT',
+            periodIndex: gap.periodIndex,
+            feedbackId: null,
+          });
+        }
+      }
+      for (const gap of facts.plantGaps) {
+        const range =
+          gap.plantId === plant.plantId && clip(gap.fromDay, gap.toDay);
+        if (range) {
+          gaps.push({
+            ...range,
+            reason: 'CARE_FEEDBACK_FAULT',
+            periodIndex: gap.periodIndex,
+            feedbackId: gap.feedbackId,
+          });
+        }
+      }
+      gaps.sort((a, b) => a.fromDay - b.fromDay || a.toDay - b.toDay);
+      return {
+        plantId: plant.plantId,
+        paidDays: plant.paidDays,
+        unpaidDays: plant.unpaidDays,
+        usedAmount: plant.used.toString(),
+        gaps,
+      };
+    }),
+  };
+}
+
+// Phần số tiền "nếu dòng phản ánh đang chờ thành lỗi vườn" (cùng hình dạng số của khối chính).
+export interface IfFaultAmountsView {
+  usedAmount: string;
+  refundAmount: string;
+  feeRefund: string;
+  pickupFeeRefunded: string;
+  customerReceives: string;
+  customerTotalRefund: string;
+}
+
 // Các số dùng chung cho khối xem trước và khối đã bấm.
 // Luôn đúng: refundAmount + feeRefund + pickupFeeRefunded = customerReceives.
 export interface EarlyReturnAmountsView {
-  // CUSTOMER_EARLY = khách lấy cây về sớm; PROVIDER_FAULT = khách chấm dứt do vườn bỏ báo cáo kỳ.
+  // CUSTOMER_EARLY = lấy về thường; PROVIDER_FAULT = lấy về qua cửa "vườn có lỗi" (bỏ báo cáo / phản ánh).
   reason: 'CUSTOMER_EARLY' | 'PROVIDER_FAULT';
-  // Số ngày đã chăm (khối 24 giờ từ lúc bắt đầu chăm, phần lẻ tính 1 ngày).
+  // Lý do cửa mở (rỗng = lấy về thường), thứ tự cố định: MISSED_REPORTS trước.
+  reasons: ExitReason[];
+  // Số ngày đã chăm U (khối 24 giờ từ lúc bắt đầu chăm, phần lẻ tính 1 ngày).
   usedDays: number;
-  // Số ngày các kỳ bỏ lỡ bị trừ (lấy sớm thường: 0) và số ngày vườn được trả công = max(0, usedDays − missedDays).
+  // Số ngày bị gạch cho MỌI cây (kỳ bỏ lỡ — từ 19/12 cả lấy về thường) và usedDays − missedDaysDeducted
+  // (chưa trừ ô gạch riêng từng cây — số đúng từng cây ở `labor.plants`).
   missedDaysDeducted: number;
   paidDays: number;
   durationDays: number;
@@ -43,10 +157,18 @@ export interface EarlyReturnAmountsView {
   pickupFeeRefunded: string;
   // Khách nhận thêm NHỜ lấy sớm / chấm dứt = refundAmount + feeRefund + pickupFeeRefunded.
   customerReceives: string;
+  // Tổng khách nhận lại từ tiền đơn nếu đơn kết thúc với sự việc hiện tại (gồm phần cây bị từ chối lúc nhận).
+  customerTotalRefund: string;
+  // Còn dòng phản ánh chờ vườn trả lời / chờ Admin → số chính tính như "không lỗi", `ifFault` = nếu là lỗi.
+  pendingFeedback: boolean;
+  ifFault: IfFaultAmountsView | null;
+  labor: LaborView;
 }
 
 // Khối `earlyReturnPreview` của GET /orders/:orderId (chỉ khách, chỉ khi bấm được).
 export interface EarlyReturnPreviewView extends EarlyReturnAmountsView {
+  // Hạn muộn nhất còn lấy về vì phản ánh (min(F + 48 giờ, hạn chăm)); không có → null.
+  feedbackExitUntil: Date | null;
   // Tiền bảo đảm khai giá sẽ trả lại khách khi đơn xong (không khai giá → "0").
   declaredDepositReturned: string;
   // Hạn vườn chốt biên bản trả NẾU khách bấm ngay bây giờ (bây giờ + 24 giờ).
@@ -66,6 +188,8 @@ export interface EarlyReturnPaidAddonView {
 export interface EarlyReturnView extends EarlyReturnAmountsView {
   // Lúc khách bấm = service_end_at.
   requestedAt: Date;
+  // Lúc lần lấy về được tính là qua cửa "vườn có lỗi" (service_orders.fault_exit_at); lấy về thường → null.
+  faultExitAt: Date | null;
 }
 
 // Khối `settlementPreview` của hồ sơ Admin xét bỏ cây: mỗi bên nhận bao nhiêu nếu đơn kết thúc ngay bây giờ.
@@ -80,6 +204,8 @@ export interface SettlementPreviewView {
   declaredDepositReturned: string;
   // Sổ bảo đảm → vườn (trả đủ, không có đền).
   securityDepositReturned: string;
+  // Còn dòng phản ánh chờ phán → Admin chốt bỏ cây sẽ bị 409 CARE_FEEDBACK_PENDING; số trên tính như "không lỗi".
+  pendingFeedback: boolean;
 }
 
 interface AmountsOptions {
@@ -87,6 +213,17 @@ interface AmountsOptions {
   statuses: readonly PaymentComponent['status'][];
   // Add-on khách đã trả mà vườn chưa làm — không tính là việc đã làm (khách sẽ chọn giữ / huỷ).
   excludeAddonIds: ReadonlySet<string>;
+  // MỘT `now` cho một yêu cầu (dòng im lặng quá hạn, hạn Admin).
+  now: Date;
+}
+
+interface ComputedAmounts {
+  amounts: Omit<
+    EarlyReturnAmountsView,
+    'pendingFeedback' | 'ifFault' | 'labor'
+  >;
+  labor: LaborView;
+  facts: LaborFacts;
 }
 
 /**
@@ -105,12 +242,58 @@ async function loadEarlyReturnAmounts(
   manager: EntityManager,
   order: ServiceOrder,
   careStartedAt: Date,
+  // Lúc lấy về: đã bấm = serviceEndAt; xem trước = T giả định (bây giờ).
   at: Date,
   options: AmountsOptions,
-  // Khác null = chấm dứt do vườn vi phạm: tổng ngày các kỳ bỏ lỡ (trừ khỏi ngày trả công + phí lấy cây về khách).
-  faultMissedDays: number | null,
 ): Promise<EarlyReturnAmountsView> {
-  const source = await loadSettlementSource(manager, order, options.statuses);
+  // Số chính: dòng chờ coi như KHÔNG lỗi; còn dòng chờ thì thêm khối "nếu là lỗi".
+  const main = await computeAmounts(
+    manager,
+    order,
+    careStartedAt,
+    at,
+    options,
+    'NOT_FAULT',
+  );
+  const pendingFeedback = main.facts.hasPendingRows;
+  let ifFault: IfFaultAmountsView | null = null;
+  if (pendingFeedback) {
+    const fault = await computeAmounts(
+      manager,
+      order,
+      careStartedAt,
+      at,
+      options,
+      'FAULT',
+    );
+    ifFault = {
+      usedAmount: fault.amounts.usedAmount,
+      refundAmount: fault.amounts.refundAmount,
+      feeRefund: fault.amounts.feeRefund,
+      pickupFeeRefunded: fault.amounts.pickupFeeRefunded,
+      customerReceives: fault.amounts.customerReceives,
+      customerTotalRefund: fault.amounts.customerTotalRefund,
+    };
+  }
+  return { ...main.amounts, pendingFeedback, ifFault, labor: main.labor };
+}
+
+async function computeAmounts(
+  manager: EntityManager,
+  order: ServiceOrder,
+  careStartedAt: Date,
+  at: Date,
+  options: AmountsOptions,
+  pendingAs: PendingAs,
+): Promise<ComputedAmounts> {
+  // Lịch ô với cây thật của đơn, giả định dừng lúc `at` (đã bấm: at = serviceEndAt → đúng số chia thật).
+  const source = await loadSettlementSource(
+    manager,
+    order,
+    options.statuses,
+    options.now,
+    { assumeServiceEndAt: at, pendingAs },
+  );
   const addons = source.addonComponents
     .filter(
       (component) =>
@@ -120,13 +303,6 @@ async function loadEarlyReturnAmounts(
       amount: BigInt(component.amount),
       customerFee: BigInt(component.customerFee),
     }));
-  // Hàm gốc ngày-cây với cây thật của đơn, giả định dừng lúc `at` (đã bấm: at = serviceEndAt → đúng số chia thật).
-  const labor = orderLaborTerms({
-    ...source.laborInput,
-    careStartedAt,
-    serviceEndAt: at,
-    faultMissedDays,
-  });
   const preview = previewEarlyReturn({
     packagePaid: source.input.packagePaid,
     packageFeeCollected: source.input.packageFeeCollected,
@@ -136,8 +312,7 @@ async function loadEarlyReturnAmounts(
     careStartedAt,
     at,
     durationDays: order.durationDaysSnapshot,
-    faultMissedDays,
-    labor,
+    labor: source.labor,
   });
   // Cùng đơn nhưng KHÔNG lấy sớm (R = 0, phí lấy cây về vườn): phần khách đằng nào cũng nhận (cây bị từ chối lúc nhận + 6%).
   const baseline = computeDisputeSettlement({
@@ -148,18 +323,24 @@ async function loadEarlyReturnAmounts(
     pickupFee: source.input.pickupFee,
   });
   return {
-    reason: faultMissedDays === null ? 'CUSTOMER_EARLY' : 'PROVIDER_FAULT',
-    usedDays: preview.usedDays,
-    missedDaysDeducted: preview.missedDays,
-    paidDays: preview.paidDays,
-    durationDays: preview.durationDays,
-    usedAmount: preview.usedAmount.toString(),
-    refundAmount: preview.refundAmount.toString(),
-    feeRefund: (preview.feeRefund - baseline.customerFeeRefund).toString(),
-    pickupFeeRefunded: preview.pickupFeeRefunded.toString(),
-    customerReceives: (
-      preview.customerReceives - baseline.customerRefund
-    ).toString(),
+    amounts: {
+      reason: source.facts.faultExit ? 'PROVIDER_FAULT' : 'CUSTOMER_EARLY',
+      reasons: source.facts.reasons,
+      usedDays: preview.usedDays,
+      missedDaysDeducted: preview.missedDays,
+      paidDays: preview.paidDays,
+      durationDays: preview.durationDays,
+      usedAmount: preview.usedAmount.toString(),
+      refundAmount: preview.refundAmount.toString(),
+      feeRefund: (preview.feeRefund - baseline.customerFeeRefund).toString(),
+      pickupFeeRefunded: preview.pickupFeeRefunded.toString(),
+      customerReceives: (
+        preview.customerReceives - baseline.customerRefund
+      ).toString(),
+      customerTotalRefund: preview.customerReceives.toString(),
+    },
+    labor: toLaborView(source.labor, source.facts),
+    facts: source.facts,
   };
 }
 
@@ -174,11 +355,81 @@ function loadUndoneAddons(
   });
 }
 
+// Khối `providerFaultPreview` của GET /orders/:orderId (chỉ khách, chỉ khi cửa "vườn có lỗi" đang mở).
+export interface ProviderFaultPreviewView extends EarlyReturnPreviewView {
+  // Số ngày của chuỗi kỳ bỏ lỡ liên tiếp hiện tại — có thể < 6 (kể cả 0) khi cửa mở vì phản ánh.
+  missedRunDays: number;
+}
+
+// Xem trước chung của 2 thẻ: MỘT phép tính "nếu khách bấm lúc `now`" (cùng định nghĩa cửa với lúc bấm thật).
+async function buildExitPreview(
+  manager: EntityManager,
+  order: ServiceOrder,
+  now: Date,
+): Promise<{ preview: EarlyReturnPreviewView; faultExit: boolean } | null> {
+  if (
+    order.status !== 'IN_CARE' ||
+    order.serviceEndAt !== null ||
+    order.customerAbsentCount > 0 ||
+    !order.careStartedAt ||
+    !order.careDueAt
+  ) {
+    return null;
+  }
+  // Tới hạn chăm: cửa vì phản ánh đã đóng; chỉ đơn có luật giám sát mới còn cửa vì bỏ báo cáo → khác thì khỏi đọc DB.
+  if (
+    now.getTime() >= order.careDueAt.getTime() &&
+    !hasMonitoringRules(order.packageSnapshot)
+  ) {
+    return null;
+  }
+  const undone = await loadUndoneAddons(manager, order.id);
+  const amounts = await loadEarlyReturnAmounts(
+    manager,
+    order,
+    order.careStartedAt,
+    now,
+    {
+      statuses: ['PAID'],
+      excludeAddonIds: new Set(undone.map((proposal) => proposal.id)),
+      now,
+    },
+  );
+  const faultExit = amounts.reason === 'PROVIDER_FAULT';
+  // Tới hạn chăm: chỉ còn bấm được khi cửa mở vì bỏ báo cáo (cửa vì phản ánh đóng ở hạn chăm).
+  if (!faultExit && now.getTime() >= order.careDueAt.getTime()) {
+    return null;
+  }
+  // Hạn quyền lấy về vì phản ánh tính tại `now` (cùng sự việc, dòng chờ coi như không lỗi).
+  const { facts } = await loadOrderLabor(manager, order, now, {
+    pendingAs: 'NOT_FAULT',
+  });
+  const declaredBalance = await escrowBalance(manager, order.id, 'DECLARED');
+  return {
+    faultExit,
+    preview: {
+      ...amounts,
+      feedbackExitUntil: facts.feedbackExitUntil,
+      declaredDepositReturned: declaredBalance.toString(),
+      returnDueAt: new Date(now.getTime() + EARLY_RETURN_DUE_MS),
+      paidAddons: undone.map((proposal) => ({
+        addonId: proposal.id,
+        title: proposal.title,
+        amount: (
+          BigInt(proposal.price) + BigInt(proposal.customerFee)
+        ).toString(),
+      })),
+    },
+  };
+}
+
 /**
- * "Bấm lấy cây về sớm BÂY GIỜ thì nhận lại bao nhiêu" cho màn chi tiết đơn của KHÁCH.
+ * "Bấm lấy cây về BÂY GIỜ thì nhận lại bao nhiêu" cho màn chi tiết đơn của KHÁCH (nút thường).
  * Trả null khi khách không bấm được (đúng các điều kiện của POST /orders/:orderId/early-return): đơn không
- * IN_CARE, đã bấm rồi, đã tới hạn chăm, đã có lần vườn báo vắng; hoặc không tính được (sổ / dữ liệu lệch) —
- * không làm hỏng cả màn chi tiết (cùng cách với previewCancel).
+ * IN_CARE, đã bấm rồi, đã có lần vườn báo vắng, đã tới hạn chăm mà cửa "vườn có lỗi" không mở; hoặc không tính
+ * được (sổ / dữ liệu lệch) — không làm hỏng cả màn chi tiết (cùng cách với previewCancel).
+ * Cửa "vườn có lỗi" đang mở → bấm nút thường cũng tự tính theo cửa → khối này CÙNG SỐ với `providerFaultPreview`
+ * (reason PROVIDER_FAULT); FE chỉ hiện thẻ đỏ.
  * Add-on đã trả mà vườn chưa làm KHÔNG tính vào số xem trước: liệt kê ở `paidAddons` để khách chọn Giữ / Huỷ.
  * Đơn mẫu mở màn 14:00 10/12: 10/30 ngày · đã dùng 133.333 · chưa dùng 266.667 · phí hoàn 16.000 ·
  * khách nhận 282.667 · khai giá trả lại 300.000 · hạn vườn trả 14:00 11/12.
@@ -190,134 +441,62 @@ export async function buildEarlyReturnPreview(
   order: ServiceOrder,
   now: Date,
 ): Promise<EarlyReturnPreviewView | null> {
-  if (
-    order.status !== 'IN_CARE' ||
-    order.serviceEndAt !== null ||
-    order.customerAbsentCount > 0 ||
-    !order.careStartedAt ||
-    !order.careDueAt ||
-    now.getTime() >= order.careDueAt.getTime()
-  ) {
-    return null;
-  }
   try {
-    const undone = await loadUndoneAddons(manager, order.id);
-    const amounts = await loadEarlyReturnAmounts(
-      manager,
-      order,
-      order.careStartedAt,
-      now,
-      {
-        statuses: ['PAID'],
-        excludeAddonIds: new Set(undone.map((proposal) => proposal.id)),
-      },
-      null,
-    );
-    const declaredBalance = await escrowBalance(manager, order.id, 'DECLARED');
-    return {
-      ...amounts,
-      declaredDepositReturned: declaredBalance.toString(),
-      returnDueAt: new Date(now.getTime() + EARLY_RETURN_DUE_MS),
-      paidAddons: undone.map((proposal) => ({
-        addonId: proposal.id,
-        title: proposal.title,
-        amount: (
-          BigInt(proposal.price) + BigInt(proposal.customerFee)
-        ).toString(),
-      })),
-    };
+    return (await buildExitPreview(manager, order, now))?.preview ?? null;
   } catch {
     return null;
   }
 }
 
-// Khối `providerFaultPreview` của GET /orders/:orderId (chỉ khách, chỉ khi bấm "chấm dứt do vườn vi phạm" được).
-export interface ProviderFaultPreviewView extends EarlyReturnPreviewView {
-  // Số ngày của chuỗi kỳ bỏ lỡ liên tiếp hiện tại (≥ 6 mới có khối này).
-  missedRunDays: number;
-}
-
 /**
- * "Bấm chấm dứt do vườn vi phạm BÂY GIỜ thì nhận lại bao nhiêu" — cùng điều kiện với
- * POST /orders/:orderId/provider-fault-termination (đơn IN_CARE có luật giám sát, chưa lấy sớm, chưa có lần vắng,
- * chuỗi kỳ bỏ lỡ liên tiếp ≥ 6 ngày — KHÔNG chặn hạn chăm). Không đủ / không tính được → null.
+ * "Bấm lấy cây về vì vườn có lỗi BÂY GIỜ thì nhận lại bao nhiêu" — khác null khi cửa mở vì BẤT KỲ lý do
+ * (bỏ báo cáo liên tiếp ≥ 6 ngày — vẫn mở sau hạn chăm; hoặc phản ánh thành lỗi vườn còn trong 48 giờ, trước hạn chăm).
+ * Cùng số với `earlyReturnPreview` (một phép tính).
  * Đơn mẫu mở màn 09:00 08/12 (bỏ kỳ 1 + 2): 8 ngày · trừ 6 · trả 2 · đã dùng 26.666 · chưa dùng 373.334 ·
  * phí hoàn 22.400 · phí lấy cây 60.000 · khách nhận 455.734 · hạn vườn trả 09:00 09/12.
- * Khối `earlyReturnPreview` (lấy sớm thường) có thể cùng khác null: FE nên ưu tiên nút này — bấm lấy sớm thường
- * trước thì mất quyền chấm dứt do vườn.
  */
 export async function buildProviderFaultPreview(
   manager: EntityManager,
   order: ServiceOrder,
   now: Date,
 ): Promise<ProviderFaultPreviewView | null> {
-  const careStartedAt = order.careStartedAt;
-  if (
-    order.status !== 'IN_CARE' ||
-    order.serviceEndAt !== null ||
-    order.customerAbsentCount > 0 ||
-    !careStartedAt ||
-    !hasMonitoringRules(order.packageSnapshot)
-  ) {
-    return null;
-  }
   try {
-    const submitted = await manager.find(CareReport, {
-      where: { serviceOrderId: order.id },
-      select: { periodIndex: true },
-    });
-    const status = providerFaultStatus({
-      durationDays: order.durationDaysSnapshot,
-      reportFrequencyDays: order.reportFrequencySnapshot,
-      careStartedAt,
-      now,
-      submittedPeriods: submitted.map((report) => report.periodIndex),
-    });
-    if (!status.eligible) {
+    const result = await buildExitPreview(manager, order, now);
+    if (!result || !result.faultExit) {
       return null;
     }
-    const undone = await loadUndoneAddons(manager, order.id);
-    const amounts = await loadEarlyReturnAmounts(
-      manager,
-      order,
-      careStartedAt,
-      now,
-      {
-        statuses: ['PAID'],
-        excludeAddonIds: new Set(undone.map((proposal) => proposal.id)),
-      },
-      status.missedDaysTotal,
-    );
-    const declaredBalance = await escrowBalance(manager, order.id, 'DECLARED');
-    return {
-      ...amounts,
-      missedRunDays: status.missedRunDays,
-      declaredDepositReturned: declaredBalance.toString(),
-      returnDueAt: new Date(now.getTime() + EARLY_RETURN_DUE_MS),
-      paidAddons: undone.map((proposal) => ({
-        addonId: proposal.id,
-        title: proposal.title,
-        amount: (
-          BigInt(proposal.price) + BigInt(proposal.customerFee)
-        ).toString(),
-      })),
-    };
+    let missedRunDays = 0;
+    if (hasMonitoringRules(order.packageSnapshot) && order.careStartedAt) {
+      const submitted = await manager.find(CareReport, {
+        where: { serviceOrderId: order.id },
+        select: { periodIndex: true },
+      });
+      missedRunDays = providerFaultStatus({
+        durationDays: order.durationDaysSnapshot,
+        reportFrequencyDays: order.reportFrequencySnapshot,
+        careStartedAt: order.careStartedAt,
+        now,
+        submittedPeriods: submitted.map((report) => report.periodIndex),
+      }).missedRunDays;
+    }
+    return { ...result.preview, missedRunDays };
   } catch {
     return null;
   }
 }
 
 /**
- * Khối `earlyReturn` — khách ĐÃ bấm lấy sớm (cả hai bên xem được). Chưa bấm (`serviceEndAt` null) → null.
- * Số tính tại đúng mốc khách bấm nên đứng yên từ lúc bấm tới sau khi đơn đã chia tiền (đọc cả dòng hoá đơn
- * RELEASED). Đây là phần hoàn THEO CÔNG THỨC lấy sớm; nếu sau đó có tranh chấp thì tiền hoàn thêm nằm ở
- * khối tranh chấp / `settlement.refundAmount`, không cộng vào đây.
+ * Khối `earlyReturn` — khách ĐÃ bấm lấy về (cả hai bên xem được). Chưa bấm (`serviceEndAt` null) → null.
+ * Số tính tại đúng mốc khách bấm (U, kỳ bỏ lỡ đã ghi, dòng phản ánh) nên đứng yên tới sau khi đơn đã chia tiền
+ * (đọc cả dòng hoá đơn RELEASED). Ngoại lệ có chủ đích: khách bấm trước, vườn thành lỗi sau (≤ 48 giờ sau lúc bấm)
+ * → `reason` đổi sang PROVIDER_FAULT. Đây là phần hoàn THEO LỊCH Ô; tranh chấp hoàn thêm nằm ở khối tranh chấp.
  * Đơn mẫu bấm 14:00 10/12: requestedAt 14:00 10/12 · 10/30 · 133.333 · 266.667 · 16.000 · 282.667.
  * Không tính được (dữ liệu lệch, vd thiếu careStartedAt) → null, không làm hỏng màn chi tiết.
  */
 export async function buildEarlyReturnView(
   manager: EntityManager,
   order: ServiceOrder,
+  now: Date,
 ): Promise<EarlyReturnView | null> {
   if (!order.serviceEndAt || !order.careStartedAt) {
     return null;
@@ -328,10 +507,40 @@ export async function buildEarlyReturnView(
       order,
       order.careStartedAt,
       order.serviceEndAt,
-      { statuses: ['PAID', 'RELEASED'], excludeAddonIds: new Set() },
-      order.faultMissedDays ?? null,
+      {
+        statuses: ['PAID', 'RELEASED'],
+        excludeAddonIds: new Set(),
+        now,
+      },
     );
-    return { requestedAt: order.serviceEndAt, ...amounts };
+    return {
+      requestedAt: order.serviceEndAt,
+      faultExitAt: order.faultExitAt ?? null,
+      ...amounts,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Khối `labor` ở gốc GET /orders/:orderId — lịch ô của đơn từ lúc đang chăm (đơn chăm đủ gói cũng có ô ✗ mà
+ * không có khối `earlyReturn`). Chưa bấm → tính như chăm đủ gói (U = số ngày gói); dòng chờ coi như không lỗi.
+ * Chưa bắt đầu chăm / không tính được → null.
+ */
+export async function buildLaborView(
+  manager: EntityManager,
+  order: ServiceOrder,
+  now: Date,
+): Promise<LaborView | null> {
+  if (!order.careStartedAt) {
+    return null;
+  }
+  try {
+    const { labor, facts } = await loadOrderLabor(manager, order, now, {
+      pendingAs: 'NOT_FAULT',
+    });
+    return toLaborView(labor, facts);
   } catch {
     return null;
   }
@@ -355,13 +564,13 @@ const SETTLEABLE_STATUSES: readonly OrderStatus[] = [
  * Đơn mẫu thường (không lấy sớm): khách 0 · vườn 412.000 · nền tảng 72.000.
  * Thêm add-on 100.000 đã trả chưa làm: khách +106.000, vườn và nền tảng không đổi.
  * Trả null khi đơn không còn tiền chờ chia (chưa vào kỳ chăm / đã COMPLETED / đã huỷ) hoặc sổ lệch không
- * tính được. `_now` giữ chỗ cho chữ ký chung: phần hoàn của đơn trả sớm tính tới lúc khách bấm, không phải
- * lúc xem.
+ * tính được. Còn dòng phản ánh chờ phán → `pendingFeedback` true, số tính như "không lỗi" (Admin chốt sẽ bị 409).
+ * `now` = lúc xem (dòng im lặng quá hạn tính là lỗi vườn, cùng cách lúc chia thật).
  */
 export async function buildSettlementPreview(
   manager: EntityManager,
   order: ServiceOrder,
-  _now: Date,
+  now: Date,
 ): Promise<SettlementPreviewView | null> {
   if (!SETTLEABLE_STATUSES.includes(order.status)) {
     return null;
@@ -374,7 +583,9 @@ export async function buildSettlementPreview(
         sum + BigInt(proposal.price) + BigInt(proposal.customerFee),
       0n,
     );
-    const source = await loadSettlementSource(manager, order);
+    const source = await loadSettlementSource(manager, order, ['PAID'], now, {
+      pendingAs: 'NOT_FAULT',
+    });
     const settlement = computeDisputeSettlement({
       ...source.input,
       addons: source.addonComponents
@@ -400,6 +611,7 @@ export async function buildSettlementPreview(
       platformFee: settlement.platformFee.toString(),
       declaredDepositReturned: declaredBalance.toString(),
       securityDepositReturned: settlement.securityReturn.toString(),
+      pendingFeedback: source.facts.hasPendingRows,
     };
   } catch {
     return null;

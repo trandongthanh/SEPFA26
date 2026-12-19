@@ -23,6 +23,8 @@ import type { OrderStateService } from './order-state.service';
 const HOLD_MS = 4320 * 60 * 1000;
 jest.mock('../payments/settle-order', () => ({
   settleOrder: jest.fn(),
+  // Không có dòng phản ánh chờ → bộ quét tự xác nhận chia tiền như cũ.
+  loadOrderLabor: jest.fn(() => Promise.resolve({ pending: false })),
   disburseHoldMs: jest.fn(() => 4320 * 60 * 1000),
 }));
 
@@ -527,6 +529,7 @@ describe('OrderDeadlinesService', () => {
         feedbackReplyReminders: 0,
         silentFeedbacks: 0,
         feedbackAdminReminders: 0,
+        feedbackExitReminders: 0,
       });
       expect(order).toEqual(['deposits', 'returns', 'disputes']);
       expect(deposits).toHaveBeenCalledWith(NOW);
@@ -564,6 +567,7 @@ describe('OrderDeadlinesService', () => {
         feedbackReplyReminders: 0,
         silentFeedbacks: 0,
         feedbackAdminReminders: 0,
+        feedbackExitReminders: 0,
       });
       await expect(t.service.sweep(NOW)).resolves.not.toBeNull();
       expect(first).toHaveBeenCalledTimes(2);
@@ -597,6 +601,7 @@ describe('OrderDeadlinesService', () => {
         feedbackReplyReminders: 0,
         silentFeedbacks: 0,
         feedbackAdminReminders: 0,
+        feedbackExitReminders: 0,
       });
       expect(returns).toHaveBeenCalledTimes(1);
       expect(disputes).toHaveBeenCalledTimes(1);

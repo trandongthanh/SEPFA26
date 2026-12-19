@@ -16,7 +16,7 @@ const API = '/api/v1';
  * Khách phản ánh báo cáo kỳ → vườn trả lời / kháng → Admin phán (PR1, chốt 18/12/2026), trên Postgres thật.
  * Đơn mẫu (return-helpers.ts): 2 cây A, B × 200.000, khách trả 484.000; gói 30 ngày, báo cáo 3 ngày/lần
  * (kỳ 2 = ngày 4–6). Báo cáo kỳ ghi thẳng bằng SQL (nộp 1 giờ trước) — luật nộp báo cáo đã có e2e riêng.
- * PR1 CHƯA đổi tiền: cây bị ghi lỗi vườn rồi chăm hết gói vẫn chia 0 · 412.000 · 72.000.
+ * Tiền của phản ánh (PR2) có e2e riêng: care-feedback-money.e2e-spec.ts.
  */
 describe('Phản ánh báo cáo kỳ (e2e)', () => {
   let ctx: AuthTestApp;
@@ -550,7 +550,9 @@ describe('Phản ánh báo cáo kỳ (e2e)', () => {
     ).toHaveLength(1);
   });
 
-  it('PR1 không đổi tiền: cây bị ghi lỗi vườn rồi chăm hết gói → chia 0 · 412.000 · 72.000', async () => {
+  // PR2 (chốt 19/12) đổi số ca này: trước PR2 là 0 · 412.000 · 72.000 (PR1 chưa đổi tiền). Nay kỳ 2 lỗi vườn gạch
+  // ngày 4–6 của 2 cây, 9 kỳ còn lại vườn không nộp (đơn lùi 31 ngày) gạch nốt → 0 ô trả công.
+  it('PR2: cây bị ghi lỗi vườn kỳ 2 + vườn bỏ mọi kỳ khác, chăm hết gói → chia 424.000 · 60.000 · 0', async () => {
     const c = await monitored();
     const id = c.order.orderId;
     const { feedback } = await openFeedback(c);
@@ -568,8 +570,8 @@ describe('Phản ánh báo cáo kỳ (e2e)', () => {
     expect(done.body.status).toBe('COMPLETED');
     expect(await flow.ledger(id, 'ORDER')).toEqual([
       { entry_type: 'DEPOSIT', amount: '484000' },
-      { entry_type: 'PLATFORM_FEE', amount: '-72000' },
-      { entry_type: 'PAYOUT', amount: '-412000' },
+      { entry_type: 'REFUND', amount: '-424000' },
+      { entry_type: 'PAYOUT', amount: '-60000' },
     ]);
     await flow.expectAllBooksZero(id);
   });

@@ -1,6 +1,11 @@
+import { ConflictException } from '@nestjs/common';
 import type { ConfigService } from '@nestjs/config';
 import { type EntityManager, FindOperator } from 'typeorm';
+import { CareReportFeedback } from '../care-reports/entities/care-report-feedback.entity';
+import { CareReportFeedbackPlant } from '../care-reports/entities/care-report-feedback-plant.entity';
+import { Plant } from '../orders/entities/plant.entity';
 import type { ServiceOrder } from '../orders/entities/service-order.entity';
+import { ProviderProfile } from '../providers/entities/provider-profile.entity';
 import { Disbursement } from './entities/disbursement.entity';
 import { EscrowLedger } from './entities/escrow-ledger.entity';
 import { PaymentComponent } from './entities/payment-component.entity';
@@ -44,7 +49,13 @@ function matches(row: Row, where: Row): boolean {
  * EntityManager giả đủ cho settleOrder: hoá đơn, sổ ký quỹ, lệnh chi nằm trong mảng; số dư sổ = tổng bút toán
  * (đúng cách escrowBalance tính). Không có hồ sơ khách / vườn → lệnh chi để trống tài khoản nhận.
  */
-function fakeManager(seed: { components: Row[]; ledger: Row[] }) {
+function fakeManager(seed: {
+  components: Row[];
+  ledger: Row[];
+  plants?: Row[];
+  feedbacks?: Row[];
+  feedbackPlants?: Row[];
+}) {
   const components = seed.components.map((row, index) => ({
     id: `component-${index}`,
     providerFee: '0',
@@ -53,10 +64,21 @@ function fakeManager(seed: { components: Row[]; ledger: Row[] }) {
   })) as Row[];
   const ledger = [...seed.ledger];
   const disbursements: Row[] = [];
+  const plants = seed.plants ?? [];
+  const feedbacks = seed.feedbacks ?? [];
+  const feedbackPlants = seed.feedbackPlants ?? [];
+  // Lần ghi fault_exit_at (markFaultExit) + số lần vườn +1 bỏ đơn.
+  const faultExit: { at: Date | null; cancelledIncrements: number } = {
+    at: null,
+    cancelledIncrements: 0,
+  };
   const storeOf = (entity: unknown): Row[] | null => {
     if (entity === PaymentComponent) return components;
     if (entity === EscrowLedger) return ledger;
     if (entity === Disbursement) return disbursements;
+    if (entity === Plant) return plants;
+    if (entity === CareReportFeedback) return feedbacks;
+    if (entity === CareReportFeedbackPlant) return feedbackPlants;
     return null;
   };
   const balanceOf = (book: string) =>
@@ -79,6 +101,31 @@ function fakeManager(seed: { components: Row[]; ledger: Row[] }) {
       const where = typeof criteria === 'string' ? { id: criteria } : criteria;
       for (const row of storeOf(entity) ?? []) {
         if (matches(row, where)) Object.assign(row, patch);
+      }
+      return Promise.resolve();
+    },
+    // markFaultExit: UPDATE … WHERE fault_exit_at IS NULL (đúng 1 lần).
+    createQueryBuilder: () => {
+      let at: Date | null = null;
+      const builder = {
+        update: () => builder,
+        set: (value: { faultExitAt: Date }) => {
+          at = value.faultExitAt;
+          return builder;
+        },
+        where: () => builder,
+        andWhere: () => builder,
+        execute: () => {
+          if (faultExit.at !== null) return Promise.resolve({ affected: 0 });
+          faultExit.at = at;
+          return Promise.resolve({ affected: 1 });
+        },
+      };
+      return builder;
+    },
+    increment: (entity: unknown, _where: Row, column: string) => {
+      if (entity === ProviderProfile && column === 'cancelledOrderCount') {
+        faultExit.cancelledIncrements += 1;
       }
       return Promise.resolve();
     },
@@ -109,6 +156,7 @@ function fakeManager(seed: { components: Row[]; ledger: Row[] }) {
     components,
     ledger,
     disbursements,
+    faultExit,
     balanceOf,
     // Tổng tiền RA của một loại bút toán (đổi dấu về số dương).
     out: (type: string) =>
@@ -189,6 +237,45 @@ describe('settleOrder — đơn mẫu 2 cây × 200.000, gói 30 ngày, phí l�
       });
     }
     return fakeManager({ components, ledger });
+  };
+
+  // Cây A, B vườn nhận; phản ánh kỳ 2 (ngày 4–6) của cây A ở trạng thái `outcome`.
+  const withFeedback = (row: Row) => {
+    const db = seed();
+    const base = fakeManager({
+      components: db.components,
+      ledger: db.ledger,
+      plants: [
+        { id: 'A', serviceOrderId: 'order-1', handoverDecision: 'ACCEPT' },
+        { id: 'B', serviceOrderId: 'order-1', handoverDecision: 'ACCEPT' },
+      ],
+      feedbacks: [
+        {
+          id: 'feedback-1',
+          serviceOrderId: 'order-1',
+          periodIndex: 2,
+          // Gửi 09:00 06/12, hạn trả lời 09:00 08/12 (giờ VN).
+          createdAt: new Date('2026-12-06T02:00:00.000Z'),
+          replyDueAt: new Date('2026-12-08T02:00:00.000Z'),
+          repliedAt: new Date('2026-12-06T13:00:00.000Z'),
+        },
+      ],
+      feedbackPlants: [
+        {
+          id: 'row-1',
+          feedbackId: 'feedback-1',
+          plantId: 'A',
+          periodFromDay: 4,
+          periodToDay: 6,
+          appealed: false,
+          adminDueAt: null,
+          resolvedAt: null,
+          faultAt: null,
+          ...row,
+        },
+      ],
+    });
+    return base;
   };
 
   const expectBooksEmpty = (db: ReturnType<typeof fakeManager>) => {
@@ -343,5 +430,59 @@ describe('settleOrder — đơn mẫu 2 cây × 200.000, gói 30 ngày, phí l�
     ).rejects.toThrow(RangeError);
     expect(db.ledger).toHaveLength(3);
     expect(db.disbursements).toHaveLength(0);
+  });
+
+  it('còn dòng phản ánh chờ Admin → 409 CARE_FEEDBACK_PENDING, không ghi bút toán / lệnh chi nào', async () => {
+    const db = withFeedback({
+      outcome: 'PENDING_ADMIN',
+      appealed: true,
+      adminDueAt: new Date('2026-12-09T13:00:00.000Z'),
+    });
+    await expect(
+      settleOrder(
+        db.manager,
+        order({ serviceEndAt: new Date('2026-12-08T02:00:00.000Z') }),
+        NOW,
+        HOLD_MS,
+      ),
+    ).rejects.toThrow(ConflictException);
+    expect(db.ledger).toHaveLength(3);
+    expect(db.disbursements).toHaveLength(0);
+    expect(db.faultExit).toEqual({ at: null, cancelledIncrements: 0 });
+  });
+
+  it('vườn nhận lỗi 20:00 06/12, khách lấy về 09:00 08/12 (3 + 8 ô, qua cửa) → khách 406.267 · vườn 64.533 · nền tảng 13.200; lưới an toàn ghi fault_exit_at = lúc bấm, +1 bỏ đơn đúng 1 lần', async () => {
+    const db = withFeedback({
+      outcome: 'FAULT',
+      faultAt: new Date('2026-12-06T13:00:00.000Z'),
+    });
+    const pressedAt = new Date('2026-12-08T02:00:00.000Z');
+    const target = order({ serviceEndAt: pressedAt, faultExitAt: null });
+    await settleOrder(db.manager, target, NOW, HOLD_MS);
+    expect(db.out('REFUND')).toBe(406_267n);
+    expect(db.out('PAYOUT')).toBe(64_533n);
+    expect(db.out('PLATFORM_FEE')).toBe(13_200n);
+    expectBooksEmpty(db);
+    expect(db.faultExit).toEqual({ at: pressedAt, cancelledIncrements: 1 });
+    expect(target.faultExitAt).toEqual(pressedAt);
+  });
+
+  it('đơn đã có fault_exit_at → chia tiền không ghi lại, không +1 bỏ đơn lần hai', async () => {
+    const db = withFeedback({
+      outcome: 'FAULT',
+      faultAt: new Date('2026-12-06T13:00:00.000Z'),
+    });
+    db.faultExit.at = new Date('2026-12-08T02:00:00.000Z');
+    await settleOrder(
+      db.manager,
+      order({
+        serviceEndAt: new Date('2026-12-08T02:00:00.000Z'),
+        faultExitAt: new Date('2026-12-08T02:00:00.000Z'),
+      }),
+      NOW,
+      HOLD_MS,
+    );
+    expect(db.out('REFUND')).toBe(406_267n);
+    expect(db.faultExit.cancelledIncrements).toBe(0);
   });
 });

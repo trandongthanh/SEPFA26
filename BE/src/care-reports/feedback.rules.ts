@@ -1,7 +1,9 @@
 // Khách phản ánh báo cáo kỳ → vườn giải trình / kháng → Admin phán (PR1, anh chốt 18/12/2026) — luật thuần,
-// không đọc DB. PR1 CHƯA đổi tiền: chỉ ghi sự việc (kết quả từng cây + mốc "thành lỗi vườn").
+// không đọc DB. PR1 ghi sự việc (kết quả từng cây + mốc "thành lỗi vườn"); PR2 đổi sự việc thành ô không trả công
+// (`feedbackGap`) và quyền lấy cây về vì vườn có lỗi (48 giờ sau mốc lỗi).
 // Đơn mẫu: 2 cây A, B; gói 30 ngày, báo cáo 3 ngày/lần (kỳ 2 = ngày 4–6). Vườn nộp kỳ 2 lúc 08:30 06/12,
 // khách phản ánh 09:00 06/12 → vườn phải trả lời trước 09:00 08/12; kháng thì Admin có 72 giờ để phán.
+import { countUsedDays } from '../orders/early-return';
 import { RISK_PARTS, type RiskPart } from '../orders/handover-assessment.rules';
 
 const HOUR_MS = 60 * 60 * 1000;
@@ -16,6 +18,10 @@ export const FEEDBACK_ADMIN_WINDOW_MS = 72 * HOUR_MS;
 export const FEEDBACK_REPLY_REMIND_BEFORE_MS = 12 * HOUR_MS;
 /** Bộ quét nhắc Admin khi còn 24 giờ tới hạn phán. */
 export const FEEDBACK_ADMIN_REMIND_BEFORE_MS = 24 * HOUR_MS;
+/** Khách có quyền lấy cây về vì vườn có lỗi trong 48 giờ sau mốc lỗi F (đúng F + 48:00:00.000 vẫn được). */
+export const FEEDBACK_EXIT_RIGHT_MS = 48 * HOUR_MS;
+/** Bộ quét nhắc khách khi quyền lấy cây về còn 12 giờ (F + 36 giờ). */
+export const FEEDBACK_EXIT_REMIND_BEFORE_MS = 12 * HOUR_MS;
 /** Tối đa 3 phản ánh mỗi đơn. */
 export const MAX_FEEDBACKS_PER_ORDER = 3;
 
@@ -316,4 +322,76 @@ export function resolveAction(input: {
     };
   }
   return { error: 'CARE_FEEDBACK_LINE_FINAL' };
+}
+
+export interface FeedbackGapInput {
+  // s, e — kỳ bị phản ánh (care_report_feedback_plants.period_from_day / period_to_day).
+  periodFromDay: number;
+  periodToDay: number;
+  // F — lúc dòng thành lỗi vườn (từ `effectiveOutcome`); null = dòng còn chờ được coi là lỗi (F ở vô cùng).
+  faultAt: Date | null;
+  // Vườn kháng dòng này (feedback.appealed_plant_ids có cây) — chỉ dòng kháng mới có hạn Admin.
+  appealed: boolean;
+  adminDueAt: Date | null;
+  resolvedAt: Date | null;
+  careStartedAt: Date;
+  careDueAt: Date;
+  durationDays: number;
+  // T — lúc khách bấm lấy về (thật hoặc giả định khi xem trước); null = chăm đủ gói.
+  serviceEndAt: Date | null;
+  // Chỉ dùng cho dòng còn chờ Admin: đã quá hạn Admin chưa.
+  now: Date;
+}
+
+export interface FeedbackGap {
+  fromDay: number;
+  // null = tới hết ngày đã chăm (gạch dài).
+  toDay: number | null;
+  // Lần lấy về (T) nằm trong quyền 48 giờ của dòng này → đơn được tính là lấy về qua cửa "vườn có lỗi".
+  withinRight: boolean;
+}
+
+/**
+ * MỘT dòng cây đang là lỗi vườn → khoảng ngày không trả công của RIÊNG cây đó (chỉ gọi cho dòng có
+ * `effectiveOutcome(...).outcome === 'FAULT'`, hoặc dòng còn chờ khi xem "nếu là lỗi" với `faultAt` null).
+ *  - còn quyền: có T, T < hạn chăm, và T ≤ F + 48 giờ (T trước F cũng tính — khách bấm trước, vườn thành lỗi sau)
+ *    → gạch dài s..U; riêng dòng kháng mà Admin phán trễ (resolvedAt > adminDueAt, hoặc còn chờ mà now > adminDueAt)
+ *    → gạch tới max(e, ngày chứa hạn Admin) — vườn không chịu phần ngày Admin để trễ;
+ *  - không → gạch ngắn s..e.
+ * Đơn mẫu (nhận 08:00 01/12, kỳ 2 = ngày 4–6), F = 20:00 06/12:
+ *   T = 20:00 08/12 (đúng F + 48 giờ) → 4..null, còn quyền · T = 20:00:00.001 08/12 → 4..6
+ *   kháng, hạn Admin 20:00 09/12, Admin phán 10:00 13/12, T = 09:00 12/12 → 4..9 (ngày 9 chứa hạn Admin)
+ */
+export function feedbackGap(input: FeedbackGapInput): FeedbackGap {
+  const { serviceEndAt: end, faultAt } = input;
+  const withinRight =
+    end !== null &&
+    end.getTime() < input.careDueAt.getTime() &&
+    (faultAt === null ||
+      end.getTime() <= faultAt.getTime() + FEEDBACK_EXIT_RIGHT_MS);
+  if (!withinRight) {
+    return {
+      fromDay: input.periodFromDay,
+      toDay: input.periodToDay,
+      withinRight: false,
+    };
+  }
+  const adminDueAt = input.adminDueAt;
+  const ruledLate =
+    input.appealed &&
+    adminDueAt !== null &&
+    (input.resolvedAt !== null
+      ? input.resolvedAt.getTime() > adminDueAt.getTime()
+      : input.now.getTime() > adminDueAt.getTime());
+  if (ruledLate) {
+    return {
+      fromDay: input.periodFromDay,
+      toDay: Math.max(
+        input.periodToDay,
+        countUsedDays(input.careStartedAt, adminDueAt, input.durationDays),
+      ),
+      withinRight: true,
+    };
+  }
+  return { fromDay: input.periodFromDay, toDay: null, withinRight: true };
 }

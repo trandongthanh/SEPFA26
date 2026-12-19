@@ -7,6 +7,7 @@ import {
   addDaysToKey,
   careDay1Key,
   careDayOf,
+  periodDayRange,
   reportPeriodStates,
   vnDayStart,
   type ReportPeriodView,
@@ -237,11 +238,20 @@ export async function notifyMissedReports(
       periodIndex: period.periodIndex,
       reportDate,
     };
+    // PR2: kỳ bỏ lỡ gạch ô trả công mọi cây trong các ngày của kỳ (mọi đơn có luật giám sát).
+    const range = periodDayRange(
+      order.durationDaysSnapshot,
+      order.reportFrequencySnapshot,
+      period.periodIndex,
+    );
+    const unpaid = range
+      ? ` Vườn không được trả công ${range.toDay - range.fromDay + 1} ngày của kỳ đó cho mọi cây.`
+      : '';
     await notifications.notifyOrderPartiesSafe(order, {
       customer: {
         type: 'SYSTEM_ANNOUNCEMENT',
         title: `Vườn bỏ lỡ báo cáo kỳ ${period.periodIndex} – đơn ${order.orderCode}`,
-        body: `Nhà vườn chưa gửi báo cáo chăm sóc kỳ ${period.periodIndex} (ngày ${reportDate}) của đơn ${order.orderCode} trong hạn. Kỳ này đã được ghi nhận bỏ lỡ.`,
+        body: `Nhà vườn chưa gửi báo cáo chăm sóc kỳ ${period.periodIndex} (ngày ${reportDate}) của đơn ${order.orderCode} trong hạn. Kỳ này đã được ghi nhận bỏ lỡ.${unpaid}`,
         refEntity: 'ORDER',
         refId: order.id,
         metadata,
@@ -249,7 +259,7 @@ export async function notifyMissedReports(
       provider: {
         type: 'SYSTEM_ANNOUNCEMENT',
         title: `Bỏ lỡ báo cáo kỳ ${period.periodIndex} – đơn ${order.orderCode}`,
-        body: `Đơn ${order.orderCode} đã quá hạn nộp báo cáo kỳ ${period.periodIndex} (ngày ${reportDate}). Kỳ này bị khoá và ghi một lần bỏ lỡ vào hồ sơ vườn.`,
+        body: `Đơn ${order.orderCode} đã quá hạn nộp báo cáo kỳ ${period.periodIndex} (ngày ${reportDate}). Kỳ này bị khoá và ghi một lần bỏ lỡ vào hồ sơ vườn.${unpaid}`,
         refEntity: 'ORDER',
         refId: order.id,
         metadata,

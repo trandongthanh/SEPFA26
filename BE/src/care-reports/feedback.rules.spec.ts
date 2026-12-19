@@ -5,6 +5,8 @@ import {
   classifyOnReply,
   effectiveOutcome,
   FEEDBACK_ADMIN_WINDOW_MS,
+  FEEDBACK_EXIT_RIGHT_MS,
+  feedbackGap,
   isAwaitingReply,
   isInScope,
   isSilent,
@@ -360,5 +362,160 @@ describe('feedback.rules — Admin phán', () => {
         now: at(SENT, HOUR),
       }),
     ).toEqual({ error: 'CARE_FEEDBACK_AWAITING_REPLY' });
+  });
+});
+
+describe('feedbackGap — một dòng lỗi vườn → khoảng ngày không trả công của riêng cây', () => {
+  // Nhận cây 08:00 01/12 (giờ VN), gói 30 ngày → hạn chăm 08:00 31/12. Kỳ 2 = ngày 4–6.
+  const CARE_STARTED_AT = new Date('2026-12-01T01:00:00Z');
+  const CARE_DUE_AT = new Date('2026-12-31T01:00:00Z');
+  const F = new Date('2026-12-06T02:00:00Z'); // 09:00 06/12
+  const H48 = 48 * 60 * 60 * 1000;
+  const gap = (patch: Partial<Parameters<typeof feedbackGap>[0]> = {}) =>
+    feedbackGap({
+      periodFromDay: 4,
+      periodToDay: 6,
+      faultAt: F,
+      appealed: false,
+      adminDueAt: null,
+      resolvedAt: null,
+      careStartedAt: CARE_STARTED_AT,
+      careDueAt: CARE_DUE_AT,
+      durationDays: 30,
+      serviceEndAt: null,
+      now: new Date('2026-12-20T00:00:00Z'),
+      ...patch,
+    });
+
+  it('FEEDBACK_EXIT_RIGHT_MS = 48 giờ', () => {
+    expect(FEEDBACK_EXIT_RIGHT_MS).toBe(H48);
+  });
+
+  it('T = F + 48:00:00.000 → gạch dài (còn quyền); + 1 ms → gạch ngắn', () => {
+    expect(gap({ serviceEndAt: new Date(F.getTime() + H48) })).toEqual({
+      fromDay: 4,
+      toDay: null,
+      withinRight: true,
+    });
+    expect(gap({ serviceEndAt: new Date(F.getTime() + H48 + 1) })).toEqual({
+      fromDay: 4,
+      toDay: 6,
+      withinRight: false,
+    });
+  });
+
+  it('T trước F (khách bấm trước, vườn thành lỗi sau) → gạch dài; không có T → gạch ngắn', () => {
+    expect(gap({ serviceEndAt: new Date(F.getTime() - 3_600_000) })).toEqual({
+      fromDay: 4,
+      toDay: null,
+      withinRight: true,
+    });
+    expect(gap()).toEqual({ fromDay: 4, toDay: 6, withinRight: false });
+  });
+
+  it('T = hạn chăm → gạch ngắn; hạn chăm − 1 ms → gạch dài', () => {
+    const lateF = new Date(CARE_DUE_AT.getTime() - 3_600_000);
+    expect(
+      gap({
+        periodFromDay: 28,
+        periodToDay: 30,
+        faultAt: lateF,
+        serviceEndAt: CARE_DUE_AT,
+      }),
+    ).toEqual({ fromDay: 28, toDay: 30, withinRight: false });
+    expect(
+      gap({
+        periodFromDay: 28,
+        periodToDay: 30,
+        faultAt: lateF,
+        serviceEndAt: new Date(CARE_DUE_AT.getTime() - 1),
+      }),
+    ).toEqual({ fromDay: 28, toDay: null, withinRight: true });
+  });
+
+  describe('trần 72 giờ khi Admin phán trễ dòng vườn kháng', () => {
+    // Kháng 20:00 06/12 → hạn Admin 20:00 09/12 (= ngày 9 theo khối 24 giờ); khách lấy về 09:00 12/12.
+    const ADMIN_DUE = new Date('2026-12-09T13:00:00Z');
+    const T = new Date('2026-12-12T02:00:00Z');
+    // Phán đúng hạn (≈ 20:00 09/12) thì quyền 48 giờ hết 20:00 11/12 → khách lấy về 09:00 10/12.
+    const T_ON_TIME = new Date('2026-12-10T02:00:00Z');
+
+    it('phán đúng hạn → gạch tới hết; phán trễ (10:00 13/12) → tới ngày chứa hạn Admin (ngày 9)', () => {
+      expect(
+        gap({
+          appealed: true,
+          adminDueAt: ADMIN_DUE,
+          resolvedAt: new Date(ADMIN_DUE.getTime() - 1),
+          faultAt: new Date(ADMIN_DUE.getTime() - 1),
+          serviceEndAt: T_ON_TIME,
+        }),
+      ).toEqual({ fromDay: 4, toDay: null, withinRight: true });
+      const ruledAt = new Date('2026-12-13T03:00:00Z');
+      expect(
+        gap({
+          appealed: true,
+          adminDueAt: ADMIN_DUE,
+          resolvedAt: ruledAt,
+          faultAt: ruledAt,
+          serviceEndAt: T,
+        }),
+      ).toEqual({ fromDay: 4, toDay: 9, withinRight: true });
+      // Phán đúng mốc hạn (resolvedAt = adminDueAt) chưa phải trễ.
+      expect(
+        gap({
+          appealed: true,
+          adminDueAt: ADMIN_DUE,
+          resolvedAt: ADMIN_DUE,
+          faultAt: ADMIN_DUE,
+          serviceEndAt: T_ON_TIME,
+        }).toDay,
+      ).toBeNull();
+    });
+
+    it('trần không nhỏ hơn ngày cuối kỳ: kỳ 4 (ngày 10–12), hạn Admin ở ngày 9 → tới 12', () => {
+      const ruledAt = new Date('2026-12-13T03:00:00Z');
+      expect(
+        gap({
+          periodFromDay: 10,
+          periodToDay: 12,
+          appealed: true,
+          adminDueAt: ADMIN_DUE,
+          resolvedAt: ruledAt,
+          faultAt: ruledAt,
+          serviceEndAt: T,
+        }),
+      ).toEqual({ fromDay: 10, toDay: 12, withinRight: true });
+    });
+
+    it('dòng chờ Admin coi như lỗi (faultAt null): đã quá hạn Admin → có trần; chưa quá → tới hết', () => {
+      const pending = {
+        appealed: true,
+        adminDueAt: ADMIN_DUE,
+        resolvedAt: null,
+        faultAt: null,
+        serviceEndAt: T,
+      };
+      expect(
+        gap({ ...pending, now: new Date(ADMIN_DUE.getTime() + 1) }),
+      ).toEqual({ fromDay: 4, toDay: 9, withinRight: true });
+      expect(gap({ ...pending, now: ADMIN_DUE })).toEqual({
+        fromDay: 4,
+        toDay: null,
+        withinRight: true,
+      });
+    });
+
+    it('Admin phán trễ nhưng lấy về đã hết quyền → vẫn chỉ gạch ngắn', () => {
+      const ruledAt = new Date('2026-12-13T03:00:00Z');
+      expect(
+        gap({
+          appealed: true,
+          adminDueAt: ADMIN_DUE,
+          resolvedAt: ruledAt,
+          faultAt: ruledAt,
+          serviceEndAt: new Date(ruledAt.getTime() + H48 + 1),
+        }),
+      ).toEqual({ fromDay: 4, toDay: 6, withinRight: false });
+    });
   });
 });
