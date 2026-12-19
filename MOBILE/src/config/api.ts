@@ -214,7 +214,7 @@ const ERROR_CODE_MAP: Record<string, string> = {
   DISPUTE_NOT_NEGOTIATING: 'Tranh chấp đã hết thời gian thương lượng hoặc đã chuyển quản trị viên phân xử.',
   OFFER_INVALID: 'Số tiền đề nghị không hợp lệ.',
   OFFER_EMPTY: 'Tiền hoàn công và tiền bồi thường không thể cùng bằng 0.',
-  OFFER_EXCEEDS_CAP: 'Số tiền đề nghị vượt trần cho phép của tranh chấp này.',
+  OFFER_EXCEEDS_CAP: 'Số tiền vượt mức tối đa hiện tại của tranh chấp. Vui lòng gửi đề nghị mới.',
   OFFER_NOT_FOUND: 'Không tìm thấy đề nghị này. Vui lòng tải lại đơn.',
   OFFER_OWN: 'Bạn không thể tự đồng ý đề nghị do chính mình gửi.',
   OFFER_NOT_PENDING: 'Đề nghị này đã bị thay bằng đề nghị mới hơn hoặc đã hết hạn thương lượng.',

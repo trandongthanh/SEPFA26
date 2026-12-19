@@ -555,11 +555,11 @@ export default function AdminDisputeDetailPage() {
 
             <Section title="Đơn hàng">
               <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-xs m-0">
-                <dt className="text-[#6E6A8A]">Tiền công</dt>
+                <dt className="text-[#6E6A8A]">Giá gói / cây</dt>
                 <dd className="m-0 font-semibold">{formatVnd(d.order.basePrice)}</dd>
                 <dt className="text-[#6E6A8A]">Phí lấy cây</dt>
                 <dd className="m-0 font-semibold">{formatVnd(d.order.pickupFee)}</dd>
-                <dt className="text-[#6E6A8A]">Tổng đơn</dt>
+                <dt className="text-[#6E6A8A]">Tiền công chốt</dt>
                 <dd className="m-0 font-extrabold text-[#4E1BA8]">{formatVnd(d.order.finalTotal)}</dd>
                 <dt className="text-[#6E6A8A]">Thời gian chăm</dt>
                 <dd className="m-0">
@@ -677,19 +677,15 @@ export default function AdminDisputeDetailPage() {
             {(() => {
               // Xem trước số tiền — đúng công thức BE (computeVerdictAmounts + customerReceives).
               const er = d.order.earlyReturn;
+              // Cây vườn đã nhận chăm — giống loadLaborFacts của BE.
+              const caredCount = d.orderPlants.filter(
+                (op) => op.handoverDecision === 'ACCEPT' || op.handoverDecision === 'ACCEPT_HIGH_RISK'
+              ).length;
               const preview = computeVerdictPreview(
-                d.order.basePrice,
+                d.order.finalTotal,
+                caredCount,
                 d.plants.map((p) => ({ verdict: verdicts[p.plantId], compensationCap: p.compensationCap })),
-                er
-                  ? {
-                      usedAmount: er.usedAmount,
-                      refundPerPlant: er.refundPerPlant,
-                      // Cây vườn đã nhận chăm — giống isCaredPlant của BE.
-                      caredPlantCount: d.orderPlants.filter(
-                        (op) => op.handoverDecision === 'ACCEPT' || op.handoverDecision === 'ACCEPT_HIGH_RISK'
-                      ).length,
-                    }
-                  : null
+                er ? { usedAmount: er.usedAmount, refundPerPlant: er.refundPerPlant } : null
               );
               const lostNames = d.plants
                 .filter((p) => verdicts[p.plantId] === 'VALUE_LOST')
@@ -710,14 +706,14 @@ export default function AdminDisputeDetailPage() {
               );
               return (
                 <div className="rounded-xl border border-[#DDD6FE] bg-[#FAF8FF] p-3.5 flex flex-col gap-2">
-                  <div className="text-xs font-bold text-[#6027D2]">Số tiền dự kiến (hệ thống tự tính)</div>
+                  <div className="text-xs font-bold text-[#6027D2]">Số tiền dự kiến</div>
                   {row(
                     <>
                       Hoàn tiền công{' '}
                       <span className="text-[#6E6A8A]">
                         {preview.refundIsFullUsed
-                          ? '(mọi cây đang chăm đều lỗi → hoàn trọn phần công đã dùng)'
-                          : `(${preview.faultyCount} cây vườn có lỗi × ${formatVnd(preview.refundPerPlant)}${er ? ' phần công đã dùng/cây' : ''})`}
+                          ? `(mọi cây đều lỗi → hoàn trọn ${er ? 'phần công đã dùng' : 'tiền công'})`
+                          : `(${preview.faultyCount} cây lỗi × ${formatVnd(preview.refundPerPlant)}/cây)`}
                       </span>
                     </>,
                     preview.refund
@@ -739,25 +735,32 @@ export default function AdminDisputeDetailPage() {
                       {formatVnd(preview.customerReceives)}
                     </span>
                   </div>
-                  {er && (
-                    <div className="text-[11px] text-[#5F5A7A] leading-relaxed">
-                      Khách đã lấy cây về sớm (chăm {er.usedDays}/{er.durationDays} ngày): phần công chưa dùng hệ thống tự
-                      hoàn riêng lúc chia tiền, không tính ở đây. Dòng 6% có thể lệch 1 đồng so với số chốt cuối.
-                    </div>
-                  )}
-                  {forfeitNames.length > 0 && (
-                    <div className="text-xs text-[#4B4764] leading-relaxed bg-white border border-dashed border-[#DDD6FE] rounded-lg px-2.5 py-2">
-                      <b>{forfeitNames.join(', ')}</b> có khai giá: tiền bảo đảm khai giá khách nộp cho{' '}
-                      {forfeitNames.length > 1 ? 'các cây này' : 'cây này'} sẽ <b>chuyển cho nhà vườn</b> (vườn không có
-                      lỗi). Số tiền chính xác hiện sau khi phân xử.
-                    </div>
-                  )}
-                  {Number(preview.compensation) > 0 && (
-                    <div className="text-[11px] text-[#5F5A7A] leading-relaxed">
-                      Tiền đền chỉ trả tối đa bằng tiền bảo đảm nhà vườn đã nộp cho đơn; đơn cũ chưa có tiền bảo đảm thì
-                      tiền đền thực tế có thể thấp hơn.
-                    </div>
-                  )}
+                  {(() => {
+                    // Lưu ý: mỗi ý một dòng ngắn, không dồn thành đoạn.
+                    const notes: React.ReactNode[] = [];
+                    if (er) {
+                      notes.push(<>Phần công chưa dùng ({er.usedDays}/{er.durationDays} ngày) hệ thống tự hoàn riêng.</>);
+                      notes.push(<>Dòng 6% có thể lệch 1 đồng so với số chốt cuối.</>);
+                    }
+                    if (forfeitNames.length > 0) {
+                      notes.push(
+                        <>
+                          Tiền bảo đảm khai giá của <b>{forfeitNames.join(', ')}</b> chuyển cho nhà vườn.
+                        </>
+                      );
+                    }
+                    if (Number(preview.compensation) > 0) {
+                      notes.push(<>Tiền đền tối đa bằng tiền bảo đảm vườn đã nộp.</>);
+                    }
+                    if (notes.length === 0) return null;
+                    return (
+                      <ul className="m-0 pl-4 flex flex-col gap-1 text-xs text-[#5F5A7A] list-disc">
+                        {notes.map((note, i) => (
+                          <li key={i}>{note}</li>
+                        ))}
+                      </ul>
+                    );
+                  })()}
                 </div>
               );
             })()}
