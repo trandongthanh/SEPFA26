@@ -66,7 +66,7 @@ import { useOrderLiveRefresh } from '../hooks/useOrderLiveRefresh';
 import { HandoverRecordSheet } from '../components/order/HandoverRecordSheet';
 import { OrderCareCalendarCard } from '../components/order/OrderCareCalendarCard';
 import { ContractCarePlanAppendix } from '../components/order/ContractCarePlanAppendix';
-import { MONITORING_COMMITMENT_SHORT } from '../types/carePlan';
+import { CommitmentCheckBox } from '../components/order/CommitmentCheckBox';
 
 interface OrderDetailScreenProps {
   navigation: any;
@@ -1555,23 +1555,7 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
                     ) : null}
                     {/* Đối chiếu cam kết của gói (BE commitmentCheck): mỗi cây một dòng; null = đơn cũ, [] = gói không cam kết */}
                     {rpt.commitmentCheck && rpt.commitmentCheck.length > 0 && (
-                      <View style={styles.commitBox}>
-                        <Text style={styles.commitTitle}>Đối chiếu cam kết của gói</Text>
-                        {[...new Map(rpt.commitmentCheck.map((c) => [c.plantId, c.plantName])).entries()].map(([plantId, plantName]) => (
-                          <View key={plantId ?? 'report'} style={styles.commitRow}>
-                            <Text style={styles.commitLabel} numberOfLines={1}>{plantName ?? 'Nước tưới'}</Text>
-                            <View style={styles.commitMarks}>
-                              {rpt.commitmentCheck!.filter((c) => c.plantId === plantId).map((c) => (
-                                <Text key={`${c.code}-${c.source ?? 'PACKAGE'}`} style={[styles.commitMark, c.met ? styles.commitMet : styles.commitMissed]} numberOfLines={1}>
-                                  {MONITORING_COMMITMENT_SHORT[c.code] ?? c.code}
-                                  {/* RISK_FLAG: ảnh cận bộ phận vườn ghi trên cờ rủi ro lúc nhận cây (BE c123795) */}
-                                  {c.source === 'RISK_FLAG' ? ' (rủi ro)' : ''} {c.met ? '✓' : '✗'}
-                                </Text>
-                              ))}
-                            </View>
-                          </View>
-                        ))}
-                      </View>
+                      <CommitmentCheckBox rows={rpt.commitmentCheck} />
                     )}
 
                     {(rpt.plants ?? []).map((entry, pIdx) => (
@@ -4059,14 +4043,6 @@ const styles = StyleSheet.create({
   tagChipText: { fontSize: 11.5, fontWeight: '700', color: '#6027D2' },
   periodCodeText: { fontSize: 11, fontWeight: '700', color: '#6027D2' },
   carePlantTag: { fontSize: 11, fontWeight: '700', color: '#6027D2' },
-  commitBox: { marginTop: 8, padding: 10, borderRadius: 10, backgroundColor: '#F8F7FD', borderWidth: 1, borderColor: '#ECE7FA', gap: 4 },
-  commitTitle: { fontSize: 12, fontWeight: '700', color: '#2D3748', marginBottom: 2 },
-  commitRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  commitLabel: { flex: 1, fontSize: 12, color: '#4A5568' },
-  commitMarks: { flexDirection: 'row', gap: 8 },
-  commitMark: { fontSize: 12, fontWeight: '700' },
-  commitMet: { color: '#16A34A' },
-  commitMissed: { color: '#DC2626' },
   rejectedPlantsBox: {
     backgroundColor: '#F8FAFC',
     borderWidth: 1,
