@@ -3,6 +3,7 @@ import type { ConfigService } from '@nestjs/config';
 import { type EntityManager, FindOperator } from 'typeorm';
 import { CareReportFeedback } from '../care-reports/entities/care-report-feedback.entity';
 import { CareReportFeedbackPlant } from '../care-reports/entities/care-report-feedback-plant.entity';
+import { Dispute } from '../orders/entities/dispute.entity';
 import { Plant } from '../orders/entities/plant.entity';
 import type { ServiceOrder } from '../orders/entities/service-order.entity';
 import { ProviderProfile } from '../providers/entities/provider-profile.entity';
@@ -69,6 +70,8 @@ function fakeManager(seed: {
   })) as Row[];
   const ledger = [...seed.ledger];
   const disbursements: Row[] = [];
+  // Tranh chấp đã xong (màn tiền vườn trừ refund_amount của các dòng RESOLVED).
+  const disputes: Row[] = [];
   const plants = seed.plants ?? [];
   const feedbacks = seed.feedbacks ?? [];
   const feedbackPlants = seed.feedbackPlants ?? [];
@@ -118,6 +121,32 @@ function fakeManager(seed: {
     // markFaultExit: UPDATE … WHERE fault_exit_at IS NULL (đúng 1 lần); màn tiền (customer-settlement.ts
     // sumLedgerOut): SUM(amount) của một sổ + một loại bút toán.
     createQueryBuilder: (entity?: unknown) => {
+      if (entity === Dispute) {
+        const params: Row = {};
+        const sum = {
+          select: () => sum,
+          where: (_sql: string, value: Row) => {
+            Object.assign(params, value);
+            return sum;
+          },
+          andWhere: () => sum,
+          getRawOne: () =>
+            Promise.resolve({
+              sum: disputes
+                .filter(
+                  (row) =>
+                    row.serviceOrderId === params.orderId &&
+                    row.status === 'RESOLVED',
+                )
+                .reduce(
+                  (total, row) => total + BigInt(row.refundAmount as string),
+                  0n,
+                )
+                .toString(),
+            }),
+        };
+        return sum;
+      }
       if (entity === EscrowLedger) {
         const params: Row = {};
         const sum: {
@@ -198,6 +227,7 @@ function fakeManager(seed: {
   };
   return {
     manager: manager as unknown as EntityManager,
+    disputes,
     components,
     ledger,
     disbursements,
@@ -330,11 +360,9 @@ describe('settleOrder — đơn mẫu 2 cây × 200.000, gói 30 ngày, phí l�
   };
 
   // Bất biến màn tiền vườn (đọc lại bằng chính loadProviderSettlement sau khi chia): cộng ra đúng lệnh chi PAYOUT.
-  // `disputeRefund` = phần hoàn của tranh chấp mà màn chưa trừ khỏi serviceAmount (xem assertProviderScreenAddsUp).
   const expectProviderScreen = async (
     db: ReturnType<typeof fakeManager>,
     target: ServiceOrder,
-    disputeRefund = 0n,
   ) => {
     const customerPart = await loadCustomerSettlement(db.manager, target.id);
     expect(customerPart).not.toBeNull();
@@ -344,7 +372,7 @@ describe('settleOrder — đơn mẫu 2 cây × 200.000, gói 30 ngày, phí l�
       customerPart!,
       NOW,
     );
-    assertProviderScreenAddsUp(screen, db.disbursed('PAYOUT'), disputeRefund);
+    assertProviderScreenAddsUp(screen, db.disbursed('PAYOUT'));
     return screen;
   };
 
@@ -460,13 +488,19 @@ describe('settleOrder — đơn mẫu 2 cây × 200.000, gói 30 ngày, phí l�
     expect(db.out('SECURITY_RETURN')).toBe(400_000n);
     expect(db.out('DECLARED_RETURN')).toBe(300_000n);
     expectBooksEmpty(db);
-    // CHỖ LỆCH ĐÃ BIẾT (có từ trước PR2): màn vườn hiện serviceAmount 133.333 (chưa trừ 66.666 hoàn tranh chấp) →
-    // cộng ra 177.333 chứ không phải 118.667. Bất biến chỉ đúng khi trừ thêm phần hoàn tranh chấp.
-    await expectProviderScreen(
-      db,
-      order({ serviceEndAt: new Date('2026-12-10T07:00:00.000Z') }),
-      66_666n,
-    );
+    // Màn vườn trừ cả tiền công hoàn qua tranh chấp: (133.333 − 66.666) − 8.000 + 60.000 = 118.667 = lệnh chi.
+    // (Trước đây quên trừ → hiện 133.333, cộng ra 185.333 ≠ 118.667.)
+    db.disputes.push({
+      serviceOrderId: 'order-1',
+      status: 'RESOLVED',
+      refundAmount: '66666',
+    });
+    expect(
+      await expectProviderScreen(
+        db,
+        order({ serviceEndAt: new Date('2026-12-10T07:00:00.000Z') }),
+      ),
+    ).toMatchObject({ serviceAmount: '66667', providerFee: '8000' });
   });
 
   it('lấy sớm ngày 10 + add-on 100.000 đã làm xong: khách 282.667, vườn 265.333, nền tảng 42.000', async () => {

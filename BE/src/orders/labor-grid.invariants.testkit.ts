@@ -78,25 +78,21 @@ export interface ProviderScreenInput {
 
 /**
  * Màn tiền vườn cộng ra đúng lệnh chi: serviceAmount − providerFee + pickupFee − pickupFeeForfeited = providerReceives,
- * và providerReceives = tổng lệnh chi PAYOUT thật. `disputeRefund` = tiền công tranh chấp đã hoàn (disputes.refund_amount):
- * màn hiện CHƯA trừ khoản này khỏi serviceAmount (đã có từ trước PR2, test disputes.e2e khoá số 400.000) → nơi gọi
- * truyền để bất biến vẫn kiểm được phần còn lại; đơn không tranh chấp truyền 0.
+ * và providerReceives = tổng lệnh chi PAYOUT thật (serviceAmount đã trừ cả tiền công hoàn qua tranh chấp).
  */
 export function assertProviderScreenAddsUp(
   screen: ProviderScreenInput,
   payout: bigint,
-  disputeRefund = 0n,
 ): void {
   const sum =
     BigInt(screen.serviceAmount) -
-    disputeRefund -
     BigInt(screen.providerFee) +
     BigInt(screen.pickupFee) -
     BigInt(screen.pickupFeeForfeited);
   if (sum !== BigInt(screen.providerReceives)) {
     fail(
       'màn tiền vườn cộng ra providerReceives',
-      `${screen.serviceAmount} − ${disputeRefund} − ${screen.providerFee} + ${screen.pickupFee} − ${screen.pickupFeeForfeited} = ${sum} ≠ ${screen.providerReceives}`,
+      `${screen.serviceAmount} − ${screen.providerFee} + ${screen.pickupFee} − ${screen.pickupFeeForfeited} = ${sum} ≠ ${screen.providerReceives}`,
     );
   }
   if (BigInt(screen.providerReceives) !== payout) {

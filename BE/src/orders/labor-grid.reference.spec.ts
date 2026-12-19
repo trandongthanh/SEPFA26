@@ -202,7 +202,7 @@ describe('lịch ô — đối chiếu máy tính ngây thơ trên 40.000 lượ
               finalTotal: sc.finalTotal,
               labor,
             });
-            // Màn tiền vườn dựng đúng như loadProviderSettlement: công chốt − tự hoàn + add-on, phí 12% đã ghi,
+            // Màn tiền vườn dựng đúng như loadProviderSettlement: công chốt − tự hoàn − hoàn tranh chấp + add-on, phí 12% đã ghi,
             // phí lấy cây mất cho khách → cộng ra đúng số vườn nhận.
             const addonAmount = sc.addons.reduce(
               (sum, a) => sum + a.amount,
@@ -212,7 +212,8 @@ describe('lịch ô — đối chiếu máy tính ngây thơ trên 40.000 lượ
               {
                 serviceAmount: (
                   sc.finalTotal -
-                  labor.refund +
+                  labor.refund -
+                  sc.extraRefund +
                   addonAmount
                 ).toString(),
                 providerFee: settlement.providerFee.toString(),
@@ -221,7 +222,6 @@ describe('lịch ô — đối chiếu máy tính ngây thơ trên 40.000 lượ
                 providerReceives: settlement.providerReceives.toString(),
               },
               settlement.providerReceives,
-              sc.extraRefund,
             );
             // Mở lại màn sau khi chia: cùng sự việc tiền ở +0, +1 giờ, +49 giờ, +73 giờ, +40 ngày.
             const atSettle = moneyFacts(facts);

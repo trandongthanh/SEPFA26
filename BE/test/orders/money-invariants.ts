@@ -56,7 +56,7 @@ async function moneyScreens(flow: ReturnFlow, c: ReturnCtx) {
  *  của tranh chấp = tiền thật; 7. mở lại màn (sau 1 lượt bộ quét) không đổi số; 8. fault_exit_at khớp 60.000;
  *  9. màn tiền vườn (GET đơn của vườn → settlement) cộng ra đúng lệnh chi:
  *     serviceAmount − providerFee + pickupFee − pickupFeeForfeited = providerReceives = Σ lệnh chi PAYOUT
- *     (đơn có tranh chấp hoàn công: trừ thêm disputes.refund_amount — màn chưa trừ khoản này, xem báo cáo PR2).
+ *     (serviceAmount đã trừ tiền công hoàn qua tranh chấp).
  */
 export async function expectMoneyInvariants(
   ctx: AuthTestApp,
@@ -100,17 +100,8 @@ export async function expectMoneyInvariants(
       WHERE service_order_id = $1 AND type = 'PAYOUT'`,
     [id],
   );
-  const [disputeRow] = await flow.sql(
-    `SELECT COALESCE(SUM(refund_amount), 0)::text AS sum FROM disputes
-      WHERE service_order_id = $1 AND status = 'RESOLVED'`,
-    [id],
-  );
   expect(BigInt(payoutRow.sum as string)).toBe(payout);
-  assertProviderScreenAddsUp(
-    screen,
-    BigInt(payoutRow.sum as string),
-    BigInt(disputeRow.sum as string),
-  );
+  assertProviderScreenAddsUp(screen, BigInt(payoutRow.sum as string));
 
   // 3. Không âm: mọi balance_after của ba sổ ≥ 0, mọi lệnh chi > 0.
   const negative = await flow.sql(
