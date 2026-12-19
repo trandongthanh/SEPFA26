@@ -274,11 +274,14 @@ export const HandoverRecordSheet: React.FC<Props> = ({
             const dt = decision ? TONES[decision.tone] : TONES.grey;
             const mine = plant.initialPhotos?.[0]?.photoUrl;
             // Ảnh "lúc vườn nhận" = ảnh toàn cảnh (OVERVIEW); bản ghi cũ không có loại ảnh → ảnh đầu.
-            const theirs = (a?.photos?.find((p) => p.evidenceType === 'OVERVIEW') ?? a?.photos?.[0])?.photoUrl;
+            const main = a?.photos?.find((p) => p.evidenceType === 'OVERVIEW') ?? a?.photos?.[0];
+            const theirs = main?.photoUrl;
             const closeUps =
               kind === 'IN'
                 ? (a?.photos ?? []).filter((p) => p.evidenceType && p.evidenceType !== 'OVERVIEW')
                 : [];
+            // Biên bản trả: vườn có thể chụp nhiều ảnh mỗi cây → ảnh đầu so sánh cạnh "Lúc gửi", các ảnh còn lại xếp dưới.
+            const moreOut = kind === 'OUT' ? (a?.photos ?? []).filter((p) => p !== main) : [];
             const scores =
               kind === 'IN' && a
                 ? PARTS.map((part) => ({ part, cond: COND[a[part.field] ?? ''] })).filter((s) => !!s.cond)
@@ -307,6 +310,15 @@ export const HandoverRecordSheet: React.FC<Props> = ({
                   <Photo label={kind === 'IN' ? 'Lúc bạn gửi' : 'Lúc gửi'} url={mine} onPress={setPreview} />
                   <Photo label={kind === 'IN' ? 'Lúc vườn nhận' : 'Lúc vườn trả'} url={theirs} onPress={setPreview} />
                 </View>
+                {moreOut.length > 0 ? (
+                  <View style={styles.closeUps}>
+                    {moreOut.map((p, i) => (
+                      <View key={`${p.photoUrl}-${i}`} style={styles.closeUp}>
+                        <Photo label={`Ảnh ${i + 2}`} url={p.photoUrl} onPress={setPreview} />
+                      </View>
+                    ))}
+                  </View>
+                ) : null}
 
                 {kind === 'OUT' && (check.leaf || check.root || check.pest !== undefined) ? (
                   <View style={{ gap: 2 }}>
@@ -613,7 +625,7 @@ const styles = StyleSheet.create({
   scores: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
   score: { paddingHorizontal: 9, paddingVertical: 3, borderRadius: 999 },
   scoreText: { fontSize: 12, fontWeight: '700' },
-  closeUps: { flexDirection: 'row', gap: 8 },
+  closeUps: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   closeUp: { width: '31%' },
   riskText: { color: TONES.warn.fg, fontWeight: '700' },
   keepRow: {
