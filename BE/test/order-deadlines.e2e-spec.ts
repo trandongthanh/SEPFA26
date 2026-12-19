@@ -368,6 +368,9 @@ describe('Bộ quét ba hạn tự chạy (e2e)', () => {
       lateReturns: 0,
       abandonReviews: 0,
       missedReports: 0,
+      feedbackReplyReminders: 0,
+      silentFeedbacks: 0,
+      feedbackAdminReminders: 0,
     });
     expect((await disputeRow(dueId)).status).toBe('NEGOTIATING');
 

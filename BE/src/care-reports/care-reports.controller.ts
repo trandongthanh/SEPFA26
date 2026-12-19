@@ -91,7 +91,8 @@ export class CareReportsController {
     status: 200,
     description:
       '{ id, serviceOrderId, periodIndex, isLate, submittedAt, ..., plants: [{ plant, ..., photos }] } + ' +
-      'periodCode (mã kỳ 4 số, null nếu đơn ngoài luật giám sát), commitmentCheck: [{ code, label, plantId, plantName, met }] ([] gói không cam kết, null đơn cũ), plants[].plant.tagCode (thẻ chậu)',
+      'periodCode (mã kỳ 4 số, null nếu đơn ngoài luật giám sát), commitmentCheck: [{ code, label, plantId, plantName, met }] ([] gói không cam kết, null đơn cũ), plants[].plant.tagCode (thẻ chậu), ' +
+      'feedback: null | { id, createdAt, replyDueAt, repliedAt, awaitingReply, silent, plants: [{ plantId, parts, outcome, faultAt }] } (phản ánh của khách)',
   })
   @ApiResponse({ status: 404, description: 'CARE_REPORT_NOT_FOUND' })
   getCareReport(

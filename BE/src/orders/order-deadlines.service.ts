@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, type EntityManager, Repository } from 'typeorm';
+import { CareReportFeedbacksService } from '../care-reports/care-report-feedbacks.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { SecurityDeposit } from '../payments/entities/security-deposit.entity';
 import { disburseHoldMs, settleOrder } from '../payments/settle-order';
@@ -96,6 +97,7 @@ export class OrderDeadlinesService {
     private readonly orderCancel: OrderCancelService,
     private readonly config: ConfigService,
     @Optional() private readonly notifications?: NotificationsService,
+    @Optional() private readonly feedbacks?: CareReportFeedbacksService,
   ) {}
 
   /**
@@ -116,6 +118,9 @@ export class OrderDeadlinesService {
     lateReturns: number;
     abandonReviews: number;
     missedReports: number;
+    feedbackReplyReminders: number;
+    silentFeedbacks: number;
+    feedbackAdminReminders: number;
   } | null> {
     if (this.running) {
       return null;
@@ -159,6 +164,16 @@ export class OrderDeadlinesService {
         ),
         missedReports: await this.runStep('recordMissedReports', () =>
           this.recordMissedReports(now),
+        ),
+        feedbackReplyReminders: await this.runStep(
+          'remindFeedbackReplies',
+          () => this.remindFeedbackReplies(now),
+        ),
+        silentFeedbacks: await this.runStep('recordSilentFeedbacks', () =>
+          this.recordSilentFeedbacks(now),
+        ),
+        feedbackAdminReminders: await this.runStep('remindFeedbackAdmins', () =>
+          this.remindFeedbackAdmins(now),
         ),
       };
     } finally {
@@ -913,6 +928,52 @@ export class OrderDeadlinesService {
       }
     }
     return reminded;
+  }
+
+  /**
+   * (PR1 phản ánh báo cáo kỳ) Còn 12 giờ tới hạn vườn trả lời phản ánh mà chưa trả lời → nhắc vườn 1 lần
+   * (care_report_feedbacks.provider_reminded_at). Vd khách gửi 09:00 06/12, hạn 09:00 08/12 → lượt quét đầu
+   * từ 21:00 07/12 nhắc. Trả số phản ánh đã nhắc.
+   */
+  async remindFeedbackReplies(now: Date = new Date()): Promise<number> {
+    const feedbacks = this.feedbacks;
+    if (!feedbacks) {
+      return 0;
+    }
+    return this.processEach(
+      'Nhắc vườn còn 12 giờ tới hạn trả lời phản ánh',
+      await feedbacks.replyReminderCandidates(now),
+      (manager, { id }) => feedbacks.remindReply(manager, id, now),
+    );
+  }
+
+  /**
+   * Quá hạn trả lời phản ánh mà vườn chưa trả lời → GHI LẠI kết quả im lặng (mọi cây thành lỗi vườn, mốc lỗi =
+   * hạn trả lời; kết quả đã đúng theo giờ từ trước nhờ hàm thuần) + báo khách và vườn. Chạy lại không ghi trùng.
+   */
+  async recordSilentFeedbacks(now: Date = new Date()): Promise<number> {
+    const feedbacks = this.feedbacks;
+    if (!feedbacks) {
+      return 0;
+    }
+    return this.processEach(
+      'Ghi vườn im lặng phản ánh',
+      await feedbacks.silenceCandidates(now),
+      (manager, { id }) => feedbacks.recordSilence(manager, id, now),
+    );
+  }
+
+  /** Còn 24 giờ tới hạn Admin phán cây vườn kháng → nhắc mọi Admin 1 lần (admin_reminded_at). */
+  async remindFeedbackAdmins(now: Date = new Date()): Promise<number> {
+    const feedbacks = this.feedbacks;
+    if (!feedbacks) {
+      return 0;
+    }
+    return this.processEach(
+      'Nhắc Admin còn 24 giờ tới hạn phán phản ánh',
+      await feedbacks.adminReminderCandidates(now),
+      (manager, { id }) => feedbacks.remindAdmin(manager, id, now),
+    );
   }
 
   private async processEach(

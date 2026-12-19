@@ -31,6 +31,8 @@ import { CustomerProfile } from '../customers/entities/customer-profile.entity';
 import { NotificationsService } from '../notifications/notifications.service';
 import { CareReport } from './entities/care-report.entity';
 import { CareReportPlant } from './entities/care-report-plant.entity';
+import { CareReportFeedback } from './entities/care-report-feedback.entity';
+import { toFeedbackSummary } from './care-report-feedback.view';
 import { CreateCareReportDto } from './dto/create-care-report.dto';
 import { QueryCareReportDto } from './dto/query-care-report.dto';
 import { computeCarePeriod, countTotalPeriods } from './care-period';
@@ -322,7 +324,18 @@ export class CareReportsService {
       }
     }
     const snapshots = await this.snapshotsOf([report.serviceOrderId]);
-    return toCareReportView(report, snapshots.get(report.serviceOrderId));
+    // Phản ánh của khách về báo cáo này (tóm tắt, kết quả có hiệu lực theo giờ); chưa có → null.
+    // Chỉ chi tiết mới có trường này — danh sách giữ nguyên shape.
+    const feedback = await this.dataSource
+      .getRepository(CareReportFeedback)
+      .findOne({
+        where: { careReportId: report.id },
+        relations: { plants: { plant: true } },
+      });
+    return {
+      ...toCareReportView(report, snapshots.get(report.serviceOrderId)),
+      feedback: feedback ? toFeedbackSummary(feedback, new Date()) : null,
+    };
   }
 
   // Bản chụp gói của các đơn — gắn cờ số đo ngoài khoảng môi trường + bảng đối chiếu cam kết lúc đọc.
