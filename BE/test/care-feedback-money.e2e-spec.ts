@@ -258,6 +258,42 @@ describe('Tiền của phản ánh báo cáo kỳ — lịch ô + cửa "vườn
     at: at(6, 20),
   };
 
+  // Mốc luật "bỏ 1 kỳ → gạch ô ở mọi đơn" (labor-facts.ts MISSED_REPORT_STRIKE_FROM): đơn đặt trước mốc giữ luật cũ.
+  const STRIKE_FROM = '2026-12-19T04:20:00.000Z';
+  const BEFORE_STRIKE_FROM = '2026-12-19T04:19:59.999Z';
+  const setCreatedAt = (c: ReturnCtx, iso: string) =>
+    flow.sql(`UPDATE service_orders SET created_at = $2 WHERE id = $1`, [
+      c.order.orderId,
+      iso,
+    ]);
+  // Đơn trước 13/12: bản chụp gói không có luật giám sát (vẫn có lộ trình + tần suất báo cáo → vẫn ghi kỳ bỏ lỡ).
+  const dropMonitoringRules = (c: ReturnCtx) =>
+    flow.sql(
+      `UPDATE service_orders SET package_snapshot = package_snapshot - 'monitoringCommitments' WHERE id = $1`,
+      [c.order.orderId],
+    );
+  // Nội dung thông báo "bỏ lỡ báo cáo kỳ" một tài khoản nhận (cũ trước).
+  const missedBodies = async (accountId: string) =>
+    (
+      await flow.sql(
+        `SELECT body FROM notifications WHERE account_id = $1 AND metadata->>'event' = 'REPORT_MISSED'
+          ORDER BY created_at`,
+        [accountId],
+      )
+    ).map((row) => row.body as string);
+  // Mốc (gốc = lúc nhận cây) + khoảng, đọc từ DB để so tới mili-giây.
+  const momentAt = async (c: ReturnCtx, elapsed: string) =>
+    (
+      (
+        await flow.sql(
+          `SELECT care_started_at + $2::interval AS t FROM service_orders WHERE id = $1`,
+          [c.order.orderId, elapsed],
+        )
+      )[0].t as Date
+    ).getTime();
+  const nearMs = (iso: string, ms: number) =>
+    expect(Math.abs(new Date(iso).getTime() - ms)).toBeLessThan(1);
+
   // ======================================================================================================
   describe('Nhóm 1 — chỉ có phản ánh', () => {
     it('1.1 vườn kháng, Admin phán không lỗi, chăm đủ gói (30 + 30) → 0 · 412.000 · 72.000', async () => {
@@ -1534,6 +1570,140 @@ describe('Tiền của phản ánh báo cáo kỳ — lịch ô + cửa "vườn
         });
       }
     });
+
+    it('6.7 hai lớp (ca 4.1): lớp 1 tự động 434.534 · 41.066 · 8.400; khách tranh chấp, Admin phán cây A mất giá trị → 448.667 · 29.333 · 6.000 + đền 3.000.000 (dòng 3.014.133); cả 2 cây chết → 484.000 · 0 · 0 + đền 3.400.000 (dòng 3.449.466)', async () => {
+      for (const [plants, expected] of [
+        [['A'], ['448667', '29333', '6000', '3000000', '3014133']],
+        [
+          ['A', 'B'],
+          ['484000', '0', '0', '3400000', '3449466'],
+        ],
+      ] as const) {
+        const c = await pressedAt(at(11, 20), [2, 3], 3);
+        await addFeedback(c, {
+          plants: ['A'],
+          period: 1,
+          kind: 'ACCEPTED',
+          at: at(3, 10),
+        });
+        const res = await press(c, 'fault').expect(200);
+        // Lớp 1: cây A chỉ mất kỳ 1 của chính nó (quyền 48 giờ đã hết) → 2 + 5 ô.
+        expect(res.body.earlyReturn).toMatchObject({
+          reasons: ['MISSED_REPORTS'],
+          customerReceives: '434534',
+        });
+        await flow.returnToAwaiting(c);
+        const ids = plants.map((p) => (p === 'A' ? c.plantA : c.plantB));
+        const disputeId = await openDispute(c, ids);
+        await escalate(disputeId);
+        const verdict = await adjudicate(
+          disputeId,
+          ids.map((id) => [id, 'VALUE_LOST']),
+        );
+        // Lớp 2: hoàn thêm đúng công đã trả của cây bị phán (A 13.333 = 2/60; B 33.333 = 5/60) + đền trọn mức đền
+        // (cây A 3.000.000, cây B 400.000 — sổ bảo đảm 3.400.000).
+        expect(verdict.body).toMatchObject({
+          refundAmount: plants.length === 1 ? '13333' : '46666',
+          compensationAmount: expected[3],
+        });
+        await money(c, {
+          customer: expected[0],
+          provider: expected[1],
+          platform: expected[2],
+          refundBeforeDispute: '434534',
+          compensation: expected[3],
+          disputeLine: expected[4],
+          faultExit: true,
+          cancelledOrders: 1,
+        });
+        const compensation = await flow.sql(
+          `SELECT COALESCE(SUM(amount), 0)::text AS sum FROM disbursements
+            WHERE service_order_id = $1 AND type = 'COMPENSATION'`,
+          [c.order.orderId],
+        );
+        expect(compensation[0].sum).toBe(expected[3]);
+      }
+    });
+
+    it('6.8 màn Admin của tranh chấp khi còn dòng chờ: lịch ô `order.labor` tính như dòng đó là lỗi (73.333 = trần), pendingFeedback = true; phán xong → false', async () => {
+      const c = await pressedAt(at(8, 9), [], 2);
+      const feedbackId = await addFeedback(c, {
+        plants: ['A'],
+        period: 2,
+        kind: 'APPEAL',
+        at: at(6, 20),
+      });
+      await press(c, 'early').expect(200);
+      await flow.returnToAwaiting(c);
+      const disputeId = await openDispute(c, [c.plantA, c.plantB]);
+      const adminAuth = (await admin()).auth;
+      const adminView = async () =>
+        (
+          await http()
+            .get(`${API}/admin/disputes/${disputeId}`)
+            .set(adminAuth)
+            .expect(200)
+        ).body as {
+          caps: { refundCap: string };
+          order: {
+            pendingFeedback: boolean;
+            labor: { usedAmount: string };
+            earlyReturn: { usedAmount: string } | null;
+          };
+        };
+      const pending = await adminView();
+      // Trước đây: trần 73.333 (như lỗi, 3 + 8 ô) nhưng lịch ô 106.666 (như không lỗi, 8 + 8 ô) trên cùng màn,
+      // không có cờ chờ.
+      expect(pending.caps.refundCap).toBe('73333');
+      expect(pending.order.pendingFeedback).toBe(true);
+      expect(pending.order.labor.usedAmount).toBe('73333');
+      expect(pending.order.earlyReturn?.usedAmount).toBe('73333');
+
+      await resolveFeedback(feedbackId, [c.plantA], false);
+      const cleared = await adminView();
+      expect(cleared.order.pendingFeedback).toBe(false);
+      expect(cleared.caps.refundCap).toBe('106666');
+      expect(cleared.order.labor.usedAmount).toBe('106666');
+      await escalate(disputeId);
+      await adjudicate(disputeId, [
+        [c.plantA, 'NOT_AT_FAULT'],
+        [c.plantB, 'NOT_AT_FAULT'],
+      ]);
+      await money(c, {
+        customer: '310934',
+        provider: '153866',
+        platform: '19200',
+        refundBeforeDispute: '310934',
+        disputeLine: '0',
+        faultExit: false,
+        cancelledOrders: 0,
+      });
+    });
+
+    it('6.9 [đơn trước mốc 19/12] bỏ kỳ 2, chăm đủ gói, tranh chấp cây A: trần 400.000, lịch ô Admin 400.000 (kỳ bỏ lỡ không gạch); Admin phán cây A lỗi → 212.000 · 236.000 · 36.000', async () => {
+      const c = await fullTerm([2]);
+      await setCreatedAt(c, BEFORE_STRIKE_FROM);
+      await flow.returnToAwaiting(c);
+      const disputeId = await openDispute(c, [c.plantA]);
+      // Trần hoàn công của đơn = công đã trả cả đơn (đơn mới cùng sự việc: 360.000 — ca 6.6).
+      expect((await caps(c)).refundCap).toBe('400000');
+      const view = await http()
+        .get(`${API}/admin/disputes/${disputeId}`)
+        .set((await admin()).auth)
+        .expect(200);
+      expect(view.body.order.labor.usedAmount).toBe('400000');
+      await escalate(disputeId);
+      await adjudicate(disputeId, [[c.plantA, 'SERVICE_FAULT']]);
+      await money(c, {
+        customer: '212000',
+        provider: '236000',
+        platform: '36000',
+        refundBeforeDispute: '0',
+        disputeLine: '212000',
+        faultExit: false,
+        cancelledOrders: 0,
+      });
+    });
   });
 
   // ======================================================================================================
@@ -1780,6 +1950,395 @@ describe('Tiền của phản ánh báo cáo kỳ — lịch ô + cửa "vườn
       expect(
         await flow.notices(adminUser.accountId, 'CARE_FEEDBACK_APPEALED'),
       ).toHaveLength(1);
+    });
+  });
+  // ======================================================================================================
+  describe('Nhóm 9 — mốc 19/12, đơn không luật giám sát, thông báo, Carbon', () => {
+    it('9.1 [đơn trước mốc] bỏ kỳ 2, chăm đủ gói → 0 · 412.000 · 72.000 (luật cũ: không qua cửa thì không trừ); đúng mốc → 42.400 · 376.800 · 64.800; thông báo bỏ lỡ chỉ đơn từ mốc có câu "không được trả công"', async () => {
+      for (const [createdAt, expected, sentence] of [
+        [BEFORE_STRIKE_FROM, ['0', '412000', '72000'], false],
+        [STRIKE_FROM, ['42400', '376800', '64800'], true],
+      ] as const) {
+        const c = await fullTerm([2]);
+        await setCreatedAt(c, createdAt);
+        // Màn gốc GET đơn (khối `labor`) trước khi chia.
+        const before = await flow.detail(c.order.orderId, c.customer.auth);
+        expect(before.labor.usedAmount).toBe(sentence ? '360000' : '400000');
+        await finish(c);
+        await money(c, {
+          customer: expected[0],
+          provider: expected[1],
+          platform: expected[2],
+          faultExit: false,
+          cancelledOrders: 0,
+        });
+        const [order] = await flow.sql(
+          `SELECT COUNT(*)::int AS n FROM care_report_misses WHERE service_order_id = $1`,
+          [c.order.orderId],
+        );
+        expect(order.n).toBe(1);
+        for (const accountId of [c.customer.accountId, c.provider.accountId]) {
+          const bodies = await missedBodies(accountId);
+          expect(bodies).toHaveLength(1);
+          expect(bodies[0].includes('không được trả công')).toBe(sentence);
+        }
+      }
+    });
+
+    it('9.2 [đơn trước mốc] nộp kỳ 1, bỏ kỳ 2, lấy về thường 20:00 08/12 (8 + 8) → 310.934 · 153.866 · 19.200; không nộp gì, qua cửa vì bỏ báo cáo (2 + 2) → 455.734 · 23.466 · 4.800 như đơn mới', async () => {
+      const early = await pressedAt(at(8, 20), [2], 2);
+      await setCreatedAt(early, BEFORE_STRIKE_FROM);
+      const res = await press(early, 'early').expect(200);
+      expect(res.body.earlyReturn).toMatchObject({
+        missedDaysDeducted: 0,
+        customerReceives: '310934',
+      });
+      await finish(early);
+      await money(early, {
+        customer: '310934',
+        provider: '153866',
+        platform: '19200',
+        previewCustomerReceives: '310934',
+        faultExit: false,
+        cancelledOrders: 0,
+      });
+
+      const door = await pressedAt(at(8, 20), [1, 2], 2);
+      await setCreatedAt(door, BEFORE_STRIKE_FROM);
+      const opened = await press(door, 'fault').expect(200);
+      expect(opened.body.earlyReturn).toMatchObject({
+        reasons: ['MISSED_REPORTS'],
+        missedDaysDeducted: 6,
+        customerReceives: '455734',
+      });
+      await finish(door);
+      await money(door, {
+        customer: '455734',
+        provider: '23466',
+        platform: '4800',
+        previewCustomerReceives: '455734',
+        faultExit: true,
+        cancelledOrders: 1,
+      });
+    });
+
+    it('9.3 [đơn trước mốc] bỏ kỳ 2, khách vắng, Admin chốt bỏ cây: hồ sơ Admin xem trước 0 · 412.000 · 72.000 = lệnh chi thật', async () => {
+      const c = await fullTerm([2]);
+      await setCreatedAt(c, BEFORE_STRIKE_FROM);
+      await flow.startAndReportAbsent(c);
+      await flow.sql(
+        `UPDATE service_orders SET absent_reported_at = now() - interval '48 hours 1 minute' WHERE id = $1`,
+        [c.order.orderId],
+      );
+      const adminAuth = (await admin()).auth;
+      const review = await http()
+        .get(`${API}/admin/orders/${c.order.orderId}/abandon-review`)
+        .set(adminAuth)
+        .expect(200);
+      expect(review.body.settlementPreview).toMatchObject({
+        customerReceives: '0',
+        providerReceives: '412000',
+        platformFee: '72000',
+      });
+      await http()
+        .post(`${API}/admin/orders/${c.order.orderId}/abandon`)
+        .set(adminAuth)
+        .send({
+          note: 'Đã gọi khách 3 lần lúc 19:05, 19:15, 19:25 không nghe máy',
+        })
+        .expect(200);
+      await money(c, {
+        customer: '0',
+        provider: '412000',
+        platform: '72000',
+        faultExit: false,
+        cancelledOrders: 0,
+      });
+    });
+
+    it('9.4 đơn trước 13/12 không luật giám sát, bỏ kỳ 2, chăm đủ gói → 0 · 412.000 · 72.000; thông báo bỏ lỡ không có câu "không được trả công"', async () => {
+      const c = await fullTerm([2]);
+      await dropMonitoringRules(c);
+      await setCreatedAt(c, '2026-12-10T03:00:00.000Z');
+      await finish(c);
+      await money(c, {
+        customer: '0',
+        provider: '412000',
+        platform: '72000',
+        faultExit: false,
+        cancelledOrders: 0,
+      });
+      for (const accountId of [c.customer.accountId, c.provider.accountId]) {
+        const bodies = await missedBodies(accountId);
+        expect(bodies).toHaveLength(1);
+        expect(bodies[0]).not.toContain('không được trả công');
+      }
+    });
+
+    it('9.5 đơn đặt từ mốc nhưng không luật giám sát: bỏ kỳ 2 — chăm đủ gói 0 · 412.000 · 72.000; lấy về 20:00 08/12 (8 + 8) 310.934 · 153.866 · 19.200; kỳ bỏ lỡ vẫn được ghi', async () => {
+      const full = await fullTerm([2]);
+      await dropMonitoringRules(full);
+      await finish(full);
+      await money(full, {
+        customer: '0',
+        provider: '412000',
+        platform: '72000',
+        faultExit: false,
+        cancelledOrders: 0,
+      });
+
+      const early = await pressedAt(at(8, 20), [2], 2);
+      await dropMonitoringRules(early);
+      await press(early, 'early').expect(200);
+      await finish(early);
+      await money(early, {
+        customer: '310934',
+        provider: '153866',
+        platform: '19200',
+        previewCustomerReceives: '310934',
+        faultExit: false,
+        cancelledOrders: 0,
+      });
+      for (const c of [full, early]) {
+        const [row] = await flow.sql(
+          `SELECT COUNT(*)::int AS n FROM care_report_misses WHERE service_order_id = $1 AND period_index = 2`,
+          [c.order.orderId],
+        );
+        expect(row.n).toBe(1);
+        expect(
+          (await missedBodies(c.customer.accountId)).some((body) =>
+            body.includes('không được trả công'),
+          ),
+        ).toBe(false);
+      }
+    });
+
+    it('9.6 khách bấm lấy về TRƯỚC (10:00 06/12), sau đó vườn trả lời "nhận lỗi" qua API thật → fault_exit_at = đúng lúc nhận lỗi, bỏ đơn + 1 đúng 1 lần, hai bên được báo 1 lần → 420.400 · 52.800 · 10.800', async () => {
+      const c = await pressedAt(at(6, 10), [], 1);
+      await addReports(c, [2]);
+      const feedbackId = await addFeedback(c, {
+        plants: ['A'],
+        period: 2,
+        kind: 'AWAITING',
+        at: at(6, 9),
+      });
+      const res = await press(c, 'early').expect(200);
+      expect(res.body.earlyReturn).toMatchObject({
+        reason: 'CUSTOMER_EARLY',
+        pendingFeedback: true,
+        ifFault: expect.objectContaining({ customerReceives: '420400' }),
+      });
+      expect((await orderRow(c)).fault_exit_at).toBeNull();
+      await http()
+        .post(`${API}/care-report-feedbacks/${feedbackId}/reply`)
+        .set(c.provider.auth)
+        .send({
+          note: 'Vườn nhận lỗi: tưới quá tay làm rễ úng',
+          photos: [
+            {
+              evidenceType: 'ROOT',
+              photoUrl: `https://example.com/giai-trinh-${Math.random()}.jpg`,
+            },
+          ],
+        })
+        .expect(200);
+      const [moments] = await flow.sql(
+        `SELECT o.fault_exit_at = p.fault_at AS at_f, p.fault_at > o.service_end_at AS after_press
+           FROM service_orders o
+           JOIN care_report_feedbacks f ON f.service_order_id = o.id
+           JOIN care_report_feedback_plants p ON p.feedback_id = f.id
+          WHERE f.id = $1`,
+        [feedbackId],
+      );
+      expect(moments).toEqual({ at_f: true, after_press: true });
+      expect((await orderRow(c)).cancelled_order_count).toBe(1);
+      // Bộ quét chạy lại không +1 lần hai, không báo lần hai.
+      await deadlines.sweep(new Date());
+      expect((await orderRow(c)).cancelled_order_count).toBe(1);
+      for (const accountId of [c.customer.accountId, c.provider.accountId]) {
+        expect(
+          await flow.notices(accountId, 'EARLY_RETURN_BECAME_FAULT_EXIT'),
+        ).toHaveLength(1);
+      }
+      await finish(c);
+      await money(c, {
+        customer: '420400',
+        provider: '52800',
+        platform: '10800',
+        faultExit: true,
+        cancelledOrders: 1,
+      });
+      for (const accountId of [c.customer.accountId, c.provider.accountId]) {
+        expect(
+          await flow.notices(accountId, 'EARLY_RETURN_BECAME_FAULT_EXIT'),
+        ).toHaveLength(1);
+      }
+    });
+
+    it('9.7 [Carbon 2] vườn im lặng sau lúc khách bấm, cây về và khách xác nhận TRƯỚC lượt quét ghi im lặng → lần chia ghi "qua cửa" và vẫn báo hai bên đúng 1 lần → 420.400 · 52.800 · 10.800', async () => {
+      const c = await pressedAt(at(6, 10), [], 1);
+      await addReports(c, [2]);
+      const feedbackId = await addFeedback(c, {
+        plants: ['A'],
+        period: 2,
+        kind: 'AWAITING',
+        at: at(6, 9),
+      });
+      await press(c, 'early').expect(200);
+      // Hạn trả lời ngay sau lúc bấm, bộ quét CHƯA ghi im lặng.
+      await flow.sql(
+        `UPDATE care_report_feedbacks f SET reply_due_at = o.service_end_at + interval '5 milliseconds'
+           FROM service_orders o WHERE f.id = $1 AND o.id = f.service_order_id`,
+        [feedbackId],
+      );
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      await finish(c);
+      const [row] = await flow.sql(
+        `SELECT silent_recorded_at FROM care_report_feedbacks WHERE id = $1`,
+        [feedbackId],
+      );
+      expect(row.silent_recorded_at).toBeNull();
+      expect((await orderRow(c)).cancelled_order_count).toBe(1);
+      for (const accountId of [c.customer.accountId, c.provider.accountId]) {
+        expect(
+          await flow.notices(accountId, 'EARLY_RETURN_BECAME_FAULT_EXIT'),
+        ).toHaveLength(1);
+      }
+      // money() chạy thêm 1 lượt quét (ghi im lặng) → không báo lần hai.
+      await money(c, {
+        customer: '420400',
+        provider: '52800',
+        platform: '10800',
+        faultExit: true,
+        cancelledOrders: 1,
+      });
+      for (const accountId of [c.customer.accountId, c.provider.accountId]) {
+        expect(
+          await flow.notices(accountId, 'EARLY_RETURN_BECAME_FAULT_EXIT'),
+        ).toHaveLength(1);
+      }
+    });
+
+    it('9.8 [Carbon 1] vườn im lặng (bộ quét chưa ghi), Admin lật thành không lỗi → khách KHÔNG nhận "được lấy cây về vì vườn có lỗi" lẫn "vườn im lặng"; Admin giữ là lỗi → mỗi thông báo 1 lần', async () => {
+      for (const fault of [false, true]) {
+        const c = await pressedAt(at(9, 9), [], 3);
+        const feedbackId = await addFeedback(c, {
+          plants: ['A'],
+          period: 2,
+          kind: 'SILENT_UNRECORDED',
+          at: at(8, 9),
+        });
+        await resolveFeedback(feedbackId, [c.plantA], fault);
+        const [row] = await flow.sql(
+          `SELECT f.silent_recorded_at, p.outcome FROM care_report_feedbacks f
+             JOIN care_report_feedback_plants p ON p.feedback_id = f.id WHERE f.id = $1`,
+          [feedbackId],
+        );
+        expect(row.silent_recorded_at).not.toBeNull();
+        expect(row.outcome).toBe(fault ? 'FAULT' : 'NOT_FAULT');
+        expect(
+          await flow.notices(c.customer.accountId, 'CARE_FEEDBACK_EXIT_RIGHT'),
+        ).toHaveLength(fault ? 1 : 0);
+        expect(
+          await flow.notices(c.customer.accountId, 'CARE_FEEDBACK_SILENT'),
+        ).toHaveLength(fault ? 1 : 0);
+        // Lượt quét sau không ghi / báo lại.
+        expect(await deadlines.recordSilentFeedbacks(new Date())).toBe(0);
+        if (!fault) {
+          // Khách không bị dụ bấm: màn lấy về cho thấy cửa đóng, lấy về thường (8 + 8 … tại 09:00 09/12 = 9 + 9).
+          const view = await flow.detail(c.order.orderId, c.customer.auth);
+          expect(view.providerFaultPreview).toBeNull();
+          expect(view.earlyReturnPreview.reasons).toEqual([]);
+        }
+      }
+    });
+
+    it('9.9 [Carbon 3] nhắc 12 giờ sát hạn chăm: cây A lỗi kỳ 10 lúc 10:00 30/12 (F + 36 giờ rơi sau hạn 08:00 31/12) → 19:59 30/12 chưa nhắc; 20:00 30/12 nhắc 1 lần, hạn in = 08:00 31/12; từ hạn chăm → không nhắc', async () => {
+      const make = async (now: string) => {
+        const c = await pressedAt(now, [], 10);
+        await addFeedback(c, {
+          plants: ['A'],
+          period: 10,
+          kind: 'ACCEPTED',
+          at: at(30, 10),
+        });
+        return c;
+      };
+      await make(at(30, 19, 59));
+      expect(await deadlines.remindFeedbackExits(new Date())).toBe(0);
+      await ctx.reset();
+
+      const c = await make(at(30, 20, 1));
+      expect(await deadlines.remindFeedbackExits(new Date())).toBe(1);
+      const [notice] = await flow.notices(
+        c.customer.accountId,
+        'CARE_FEEDBACK_EXIT_REMINDER',
+      );
+      nearMs(notice.metadata.exitRightUntil, await momentAt(c, '30 days'));
+      expect(notice.metadata.plants).toEqual([
+        expect.objectContaining({ plantId: c.plantA, periodIndex: 10 }),
+      ]);
+      expect(await deadlines.remindFeedbackExits(new Date())).toBe(0);
+      await ctx.reset();
+
+      await make(at(31, 8, 1));
+      expect(await deadlines.remindFeedbackExits(new Date())).toBe(0);
+    });
+
+    it('9.10 [Carbon 3b] 2 dòng lỗi khác hạn: cây A kỳ 1 (F = 09:00 04/12, hết 09:00 06/12), cây B kỳ 2 (F = 20:00 05/12, hết 20:00 07/12) — 21:00 05/12 nhắc riêng cây A với hạn 09:00 06/12; cây B chưa nhắc', async () => {
+      const c = await pressedAt(at(5, 21), [], 2);
+      await addFeedback(c, {
+        plants: ['A'],
+        period: 1,
+        kind: 'ACCEPTED',
+        at: at(4, 9),
+      });
+      await addFeedback(c, {
+        plants: ['B'],
+        period: 2,
+        kind: 'ACCEPTED',
+        at: at(5, 20),
+      });
+      expect(await deadlines.remindFeedbackExits(new Date())).toBe(1);
+      const [notice] = await flow.notices(
+        c.customer.accountId,
+        'CARE_FEEDBACK_EXIT_REMINDER',
+      );
+      nearMs(notice.metadata.exitRightUntil, await momentAt(c, at(6, 9)));
+      expect(notice.metadata.plants).toEqual([
+        expect.objectContaining({ plantId: c.plantA, periodIndex: 1 }),
+      ]);
+      const reminded = await flow.sql(
+        `SELECT plant_id, exit_reminded_at IS NOT NULL AS done FROM care_report_feedback_plants
+          WHERE plant_id = ANY($1) ORDER BY plant_id`,
+        [[c.plantA, c.plantB]],
+      );
+      expect(
+        Object.fromEntries(reminded.map((r) => [r.plant_id, r.done])),
+      ).toEqual({ [c.plantA]: true, [c.plantB]: false });
+    });
+
+    it('9.11 [Carbon 4] 20:00 08/12 đang chăm, kỳ 2 đã đóng mà bộ quét chưa ghi: khối `labor` GET đơn = 360.000 (như chia thật); đơn trước mốc = 400.000', async () => {
+      for (const [createdAt, expected] of [
+        [STRIKE_FROM, '360000'],
+        [BEFORE_STRIKE_FROM, '400000'],
+      ] as const) {
+        const c = await pressedAt(at(8, 20), [2], 2);
+        await setCreatedAt(c, createdAt);
+        const [misses] = await flow.sql(
+          `SELECT COUNT(*)::int AS n FROM care_report_misses WHERE service_order_id = $1`,
+          [c.order.orderId],
+        );
+        expect(misses.n).toBe(0);
+        const view = await flow.detail(c.order.orderId, c.customer.auth);
+        expect(view.labor.usedAmount).toBe(expected);
+        // Sau lượt quét ghi kỳ bỏ lỡ → không đổi số.
+        expect(await deadlines.recordMissedReports(new Date())).toBe(1);
+        expect(
+          (await flow.detail(c.order.orderId, c.customer.auth)).labor
+            .usedAmount,
+        ).toBe(expected);
+      }
     });
   });
 });

@@ -4,6 +4,8 @@ import { escrowBalance } from '../payments/escrow-balance';
 import {
   buildEarlyReturnPreview,
   buildEarlyReturnView,
+  buildExitPreviews,
+  buildProviderFaultPreview,
   buildSettlementPreview,
 } from './early-return-view';
 import { AddonProposal } from './entities/addon-proposal.entity';
@@ -251,6 +253,47 @@ describe('buildEarlyReturnPreview', () => {
     ).not.toBeNull();
     find.mockRejectedValueOnce(new Error('db'));
     expect(await buildEarlyReturnPreview(manager, order(), DAY_10)).toBeNull();
+  });
+});
+
+describe('buildEarlyReturnPreview — lệch đồng hồ, tính một lần cho 2 thẻ', () => {
+  it('máy chủ chậm hơn mốc bắt đầu chăm 3 ms (vừa nhận cây) → vẫn có thẻ, tính như bấm đúng lúc nhận: 1 ngày · 409.867', async () => {
+    const { manager } = setup({});
+    // Như EarlyReturnService.exit: T = max(now, careStartedAt) — trước đây countUsedDays ném RangeError, thẻ biến mất.
+    const preview = await buildEarlyReturnPreview(
+      manager,
+      order(),
+      new Date(CARE_START.getTime() - 3),
+    );
+    expect(preview).toMatchObject({
+      usedDays: 1,
+      usedAmount: '13333',
+      customerReceives: '409867',
+    });
+  });
+
+  it('buildExitPreviews: 1 lượt đọc cho cả 2 thẻ, cùng kết quả như gọi riêng từng hàm', async () => {
+    const { manager, find } = setup({});
+    const both = await buildExitPreviews(manager, order(), DAY_10);
+    const callsOnce = find.mock.calls.length;
+    find.mockClear();
+    const early = await buildEarlyReturnPreview(manager, order(), DAY_10);
+    const fault = await buildProviderFaultPreview(manager, order(), DAY_10);
+    // Gọi riêng = 2 lượt đọc → gọi chung đọc đúng một nửa.
+    expect(find.mock.calls.length).toBe(callsOnce * 2);
+    expect(both).toEqual({
+      earlyReturnPreview: early,
+      providerFaultPreview: fault,
+    });
+    // Cửa "vườn có lỗi" đóng (đơn không luật giám sát) → chỉ thẻ thường.
+    expect(both.earlyReturnPreview?.customerReceives).toBe('282667');
+    expect(both.providerFaultPreview).toBeNull();
+    // Đọc sổ lỗi → cả 2 thẻ null, không ném.
+    find.mockRejectedValueOnce(new Error('db'));
+    expect(await buildExitPreviews(manager, order(), DAY_10)).toEqual({
+      earlyReturnPreview: null,
+      providerFaultPreview: null,
+    });
   });
 });
 

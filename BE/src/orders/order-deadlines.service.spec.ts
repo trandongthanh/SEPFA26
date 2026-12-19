@@ -22,7 +22,8 @@ import type { OrderStateService } from './order-state.service';
 // Khoảng chờ đối soát mặc định 3 ngày (env DISBURSE_HOLD_MINUTES = 4320).
 const HOLD_MS = 4320 * 60 * 1000;
 jest.mock('../payments/settle-order', () => ({
-  settleOrder: jest.fn(),
+  // Kết quả mặc định: lần chia không làm đơn thành "qua cửa".
+  settleOrder: jest.fn(() => Promise.resolve({ becameFaultExit: null })),
   // Không có dòng phản ánh chờ → bộ quét tự xác nhận chia tiền như cũ.
   loadOrderLabor: jest.fn(() => Promise.resolve({ pending: false })),
   disburseHoldMs: jest.fn(() => 4320 * 60 * 1000),
@@ -130,7 +131,9 @@ describe('OrderDeadlinesService', () => {
     logError = jest
       .spyOn(Logger.prototype, 'error')
       .mockImplementation(() => undefined);
-    (settleOrder as jest.Mock).mockReset();
+    (settleOrder as jest.Mock)
+      .mockReset()
+      .mockResolvedValue({ becameFaultExit: null });
   });
 
   afterEach(() => {
@@ -245,7 +248,7 @@ describe('OrderDeadlinesService', () => {
       t.manager.findOne.mockResolvedValue({ dueAt: PAST });
       t.handoverService.cancelForUnpaidDeposit
         .mockRejectedValueOnce(new Error('ESCROW_BALANCE_INSUFFICIENT'))
-        .mockResolvedValueOnce(undefined);
+        .mockResolvedValueOnce({ becameFaultExit: null });
 
       await expect(t.service.expireUnpaidDeposits(NOW)).resolves.toBe(1);
 
@@ -305,6 +308,45 @@ describe('OrderDeadlinesService', () => {
       expect(logError).not.toHaveBeenCalled();
     });
 
+    it('lần chia vừa ghi "qua cửa" (vườn im lặng chưa được quét) → báo hai bên EARLY_RETURN_BECAME_FAULT_EXIT đúng 1 lần, sau commit', async () => {
+      const t = build({ handovers: candidate });
+      const order = {
+        id: 'o1',
+        orderCode: 'LC-1',
+        customerId: 'c1',
+        providerId: 'p1',
+        status: 'RETURN_AWAITING_CONFIRM',
+      };
+      t.orderState.lock.mockResolvedValue(order);
+      t.manager.findOne.mockResolvedValue({
+        id: 'h1',
+        customerConfirmDueAt: PAST,
+      });
+      const faultExitAt = new Date('2026-11-16T03:00:00.000Z');
+      (settleOrder as jest.Mock).mockResolvedValueOnce({
+        becameFaultExit: { faultExitAt, reasons: ['CARE_FEEDBACK_FAULT'] },
+      });
+
+      await expect(t.service.autoConfirmReturns(NOW)).resolves.toBe(1);
+
+      const sent = t.notifications.notifyOrderPartiesSafe.mock.calls.filter(
+        ([, payload]) =>
+          (payload as { customer: { metadata?: { event?: string } } }).customer
+            .metadata?.event === 'EARLY_RETURN_BECAME_FAULT_EXIT',
+      );
+      expect(sent).toHaveLength(1);
+      expect(sent[0][0]).toBe(order);
+      expect(sent[0][1]).toMatchObject({
+        customer: {
+          metadata: {
+            reasons: ['CARE_FEEDBACK_FAULT'],
+            faultExitAt: faultExitAt.toISOString(),
+          },
+        },
+        provider: { metadata: { event: 'EARLY_RETURN_BECAME_FAULT_EXIT' } },
+      });
+    });
+
     it('chia tiền lỗi ở đơn đầu → ghi log, đơn sau vẫn tự hoàn tất', async () => {
       const t = build({
         handovers: [
@@ -321,7 +363,7 @@ describe('OrderDeadlinesService', () => {
       });
       (settleOrder as jest.Mock)
         .mockRejectedValueOnce(new Error('ESCROW_BALANCE_INSUFFICIENT'))
-        .mockResolvedValueOnce(undefined);
+        .mockResolvedValueOnce({ becameFaultExit: null });
 
       await expect(t.service.autoConfirmReturns(NOW)).resolves.toBe(1);
 
@@ -494,6 +536,15 @@ describe('OrderDeadlinesService', () => {
     it('gọi lần lượt ba hạn với cùng một `now`, trả số dòng từng hạn', async () => {
       const t = build();
       const order: string[] = [];
+      // Ghi kỳ bỏ lỡ + phản ánh im lặng chạy TRƯỚC tự xác nhận trả cây (đơn chia tiền trong lượt đã đủ sự việc).
+      jest.spyOn(t.service, 'recordMissedReports').mockImplementation(() => {
+        order.push('misses');
+        return Promise.resolve(0);
+      });
+      jest.spyOn(t.service, 'recordSilentFeedbacks').mockImplementation(() => {
+        order.push('silence');
+        return Promise.resolve(0);
+      });
       const deposits = jest
         .spyOn(t.service, 'expireUnpaidDeposits')
         .mockImplementation(() => {
@@ -531,7 +582,13 @@ describe('OrderDeadlinesService', () => {
         feedbackAdminReminders: 0,
         feedbackExitReminders: 0,
       });
-      expect(order).toEqual(['deposits', 'returns', 'disputes']);
+      expect(order).toEqual([
+        'misses',
+        'silence',
+        'deposits',
+        'returns',
+        'disputes',
+      ]);
       expect(deposits).toHaveBeenCalledWith(NOW);
       expect(returns).toHaveBeenCalledWith(NOW);
       expect(disputes).toHaveBeenCalledWith(NOW);
@@ -540,8 +597,9 @@ describe('OrderDeadlinesService', () => {
     it('cờ running: lượt trước chưa xong thì lượt sau bỏ qua (null); xong rồi thì chạy lại được', async () => {
       const t = build();
       let release!: (value: number) => void;
+      // Bước đầu tiên của lượt quét là ghi kỳ bỏ lỡ (chạy trước tự xác nhận trả cây).
       const first = jest
-        .spyOn(t.service, 'expireUnpaidDeposits')
+        .spyOn(t.service, 'recordMissedReports')
         .mockImplementationOnce(
           () => new Promise<number>((resolve) => (release = resolve)),
         );

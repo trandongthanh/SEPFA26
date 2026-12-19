@@ -1,17 +1,27 @@
 import { periodDayRange } from '../care-reports/report-windows';
 import { computeDisputeSettlement } from '../payments/settlement';
 import { orderLaborTerms } from './early-return';
-import { type FeedbackRowFact, laborFactsFrom } from './labor-facts';
-import { assertSplitInvariants } from './labor-grid.invariants';
 import {
+  type FeedbackRowFact,
+  laborFactsFrom,
+  missesStrikeAlwaysFor,
+} from './labor-facts';
+import {
+  assertProviderScreenAddsUp,
+  assertSplitInvariants,
+} from './labor-grid.invariants.testkit';
+import {
+  REF_STRIKE_FROM_MS,
   type RefScenario,
   mulberry32,
   randomScenario,
   referenceSettle,
-} from './labor-grid.reference';
+} from './labor-grid.reference.testkit';
 
-// Test đối chiếu: máy tính ngây thơ (dựng mảng ô rồi đếm, labor-grid.reference.ts) so với đường thật
-// laborFactsFrom → orderLaborTerms → computeDisputeSettlement trên 10 seed × 2.000 kịch bản × 2 phương án gạch kỳ.
+// Test đối chiếu: máy tính ngây thơ (dựng mảng ô rồi đếm, labor-grid.reference.testkit.ts) so với đường thật
+// laborFactsFrom → orderLaborTerms → computeDisputeSettlement trên 10 seed × 2.000 kịch bản × 2 lúc đặt đơn (1 ms
+// trước mốc 19/12 / đúng mốc — mốc qua missesStrikeAlwaysFor thật). Kịch bản có cả đơn không luật giám sát và dòng
+// phản ánh còn chờ tính như không lỗi / như lỗi.
 const SEEDS = [20261219, 1, 2, 3, 4, 5, 6, 7, 8, 9];
 const PER_SEED = 2_000;
 const HOUR_MS = 3_600_000;
@@ -25,6 +35,26 @@ const toJson = (sc: RefScenario) =>
 // Kịch bản → đầu vào hàm thật (dòng lỗi đều đã là FAULT; cây đặt mã P0..Pn-1).
 function realFacts(sc: RefScenario, now: Date) {
   const plantIds = Array.from({ length: sc.plantCount }, (_, i) => `P${i}`);
+  const pendingRows: FeedbackRowFact[] = sc.pending.map((row, index) => {
+    const range = periodDayRange(
+      sc.durationDays,
+      sc.reportFrequencyDays,
+      row.period,
+    );
+    if (!range) throw new Error(`kỳ ${row.period} không có`);
+    return {
+      feedbackId: `W${index}`,
+      plantId: plantIds[row.plant],
+      periodIndex: row.period,
+      periodFromDay: range.fromDay,
+      periodToDay: range.toDay,
+      state: 'PENDING',
+      faultAt: null,
+      appealed: false,
+      adminDueAt: null,
+      resolvedAt: null,
+    };
+  });
   const rows: FeedbackRowFact[] = sc.faults.map((fault, index) => {
     const range = periodDayRange(
       sc.durationDays,
@@ -54,13 +84,13 @@ function realFacts(sc: RefScenario, now: Date) {
     careDueAt: new Date(sc.careStartedAtMs + sc.durationDays * DAY_MS),
     serviceEndAt:
       sc.serviceEndAtMs === null ? null : new Date(sc.serviceEndAtMs),
-    monitored: true,
+    monitored: sc.monitored,
     plantIds,
     missedPeriods: sc.missedPeriods,
     missedDoorOpen: sc.missedDoorOpen,
-    rows,
-    pendingAs: 'BLOCK',
-    missesStrikeAlways: sc.missesStrikeAlways,
+    rows: [...rows, ...pendingRows],
+    pendingAs: sc.pendingAs,
+    missesStrikeAlways: missesStrikeAlwaysFor(new Date(sc.createdAtMs)),
     now,
   });
 }
@@ -115,13 +145,27 @@ const toJsonValue = (value: unknown) =>
 
 describe('lịch ô — đối chiếu máy tính ngây thơ trên 40.000 lượt (seed cố định)', () => {
   it('U, cờ qua cửa, ô ✓ từng cây, tiền công, khách / vườn / sàn khớp từng đồng; bất biến đứng vững', () => {
-    const stats = { compared: 0, exit: 0, late: 0, zero: 0 };
+    const stats = {
+      compared: 0,
+      exit: 0,
+      late: 0,
+      zero: 0,
+      unmonitored: 0,
+      pendingFault: 0,
+      pendingClear: 0,
+      oldStrikeDiffers: 0,
+    };
     for (const seed of SEEDS) {
       const rand = mulberry32(seed);
       for (let index = 0; index < PER_SEED; index += 1) {
         const base = randomScenario(rand);
-        for (const missesStrikeAlways of [true, false]) {
-          const sc: RefScenario = { ...base, missesStrikeAlways };
+        let newOrderMoney = '';
+        for (const createdAtMs of [
+          REF_STRIKE_FROM_MS,
+          REF_STRIKE_FROM_MS - 1,
+        ]) {
+          const missesStrikeAlways = createdAtMs >= REF_STRIKE_FROM_MS;
+          const sc: RefScenario = { ...base, createdAtMs };
           const ref = referenceSettle(sc);
           const { settleAt, facts, labor, settlement } = realSettle(sc);
           const real = {
@@ -158,6 +202,27 @@ describe('lịch ô — đối chiếu máy tính ngây thơ trên 40.000 lượ
               finalTotal: sc.finalTotal,
               labor,
             });
+            // Màn tiền vườn dựng đúng như loadProviderSettlement: công chốt − tự hoàn + add-on, phí 12% đã ghi,
+            // phí lấy cây mất cho khách → cộng ra đúng số vườn nhận.
+            const addonAmount = sc.addons.reduce(
+              (sum, a) => sum + a.amount,
+              0n,
+            );
+            assertProviderScreenAddsUp(
+              {
+                serviceAmount: (
+                  sc.finalTotal -
+                  labor.refund +
+                  addonAmount
+                ).toString(),
+                providerFee: settlement.providerFee.toString(),
+                pickupFee: sc.pickupFee.toString(),
+                pickupFeeForfeited: settlement.pickupFeeRefunded.toString(),
+                providerReceives: settlement.providerReceives.toString(),
+              },
+              settlement.providerReceives,
+              sc.extraRefund,
+            );
             // Mở lại màn sau khi chia: cùng sự việc tiền ở +0, +1 giờ, +49 giờ, +73 giờ, +40 ngày.
             const atSettle = moneyFacts(facts);
             for (const later of [
@@ -176,11 +241,22 @@ describe('lịch ô — đối chiếu máy tính ngây thơ trên 40.000 lượ
             }
           } catch (error) {
             throw new Error(
-              `Lệch ở seed ${seed}, kịch bản #${index}, missesStrikeAlways=${missesStrikeAlways}\n` +
+              `Lệch ở seed ${seed}, kịch bản #${index}, đặt đơn ${new Date(createdAtMs).toISOString()}\n` +
                 `${toJson(sc)}\n${(error as Error).message}`,
             );
           }
           stats.compared += 1;
+          const moneyKey = `${real.customer}:${real.provider}`;
+          if (missesStrikeAlways) {
+            newOrderMoney = moneyKey;
+            if (!sc.monitored) stats.unmonitored += 1;
+            if (sc.pending.length > 0) {
+              if (sc.pendingAs === 'FAULT') stats.pendingFault += 1;
+              else stats.pendingClear += 1;
+            }
+          } else if (moneyKey !== newOrderMoney) {
+            stats.oldStrikeDiffers += 1;
+          }
           if (missesStrikeAlways) {
             if (ref.faultExit) stats.exit += 1;
             if (ref.labor === 0n) stats.zero += 1;
@@ -206,5 +282,10 @@ describe('lịch ô — đối chiếu máy tính ngây thơ trên 40.000 lượ
     expect(stats.exit).toBeGreaterThanOrEqual(1_000);
     expect(stats.late).toBeGreaterThanOrEqual(1_000);
     expect(stats.zero).toBeGreaterThanOrEqual(500);
+    // Đủ ca của phần mới: đơn không luật giám sát, dòng chờ (2 cách xử), đơn trước mốc ra số khác đơn mới.
+    expect(stats.unmonitored).toBeGreaterThanOrEqual(1_000);
+    expect(stats.pendingFault).toBeGreaterThanOrEqual(1_000);
+    expect(stats.pendingClear).toBeGreaterThanOrEqual(1_000);
+    expect(stats.oldStrikeDiffers).toBeGreaterThanOrEqual(500);
   });
 });

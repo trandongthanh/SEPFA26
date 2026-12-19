@@ -1,4 +1,5 @@
 // Bất biến tiền của một lần chia theo lịch ô — CHỈ test dùng (unit + test đối chiếu ngẫu nhiên).
+// Đuôi `.testkit.ts`: tsconfig.build.json loại khỏi bản build (không lọt vào dist), jest vẫn import được.
 // Ném Error kèm tên bất biến bị vỡ để dòng lỗi của jest nói rõ vỡ chỗ nào.
 import type { OrderLaborTerms } from './early-return';
 
@@ -63,5 +64,45 @@ export function assertSplitInvariants(input: SplitInvariantInput): void {
         `cây ${plant.plantId}: ${plant.paidDays} + ${plant.unpaidDays} ≠ ${labor.usedDays}`,
       );
     }
+  }
+}
+
+// Các số của màn tiền vườn (`loadProviderSettlement`, payments/customer-settlement.ts) — chuỗi đồng như API trả.
+export interface ProviderScreenInput {
+  serviceAmount: string;
+  providerFee: string;
+  pickupFee: string;
+  pickupFeeForfeited: string;
+  providerReceives: string;
+}
+
+/**
+ * Màn tiền vườn cộng ra đúng lệnh chi: serviceAmount − providerFee + pickupFee − pickupFeeForfeited = providerReceives,
+ * và providerReceives = tổng lệnh chi PAYOUT thật. `disputeRefund` = tiền công tranh chấp đã hoàn (disputes.refund_amount):
+ * màn hiện CHƯA trừ khoản này khỏi serviceAmount (đã có từ trước PR2, test disputes.e2e khoá số 400.000) → nơi gọi
+ * truyền để bất biến vẫn kiểm được phần còn lại; đơn không tranh chấp truyền 0.
+ */
+export function assertProviderScreenAddsUp(
+  screen: ProviderScreenInput,
+  payout: bigint,
+  disputeRefund = 0n,
+): void {
+  const sum =
+    BigInt(screen.serviceAmount) -
+    disputeRefund -
+    BigInt(screen.providerFee) +
+    BigInt(screen.pickupFee) -
+    BigInt(screen.pickupFeeForfeited);
+  if (sum !== BigInt(screen.providerReceives)) {
+    fail(
+      'màn tiền vườn cộng ra providerReceives',
+      `${screen.serviceAmount} − ${disputeRefund} − ${screen.providerFee} + ${screen.pickupFee} − ${screen.pickupFeeForfeited} = ${sum} ≠ ${screen.providerReceives}`,
+    );
+  }
+  if (BigInt(screen.providerReceives) !== payout) {
+    fail(
+      'providerReceives = lệnh chi PAYOUT',
+      `${screen.providerReceives} ≠ ${payout}`,
+    );
   }
 }

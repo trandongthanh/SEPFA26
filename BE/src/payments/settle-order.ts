@@ -11,7 +11,7 @@ import { CareReportMiss } from '../care-reports/entities/care-report-miss.entity
 import { reportPeriodStates } from '../care-reports/report-windows';
 import { CustomerProfile } from '../customers/entities/customer-profile.entity';
 import { loadCaredPlantIds } from '../orders/cared-plants';
-import { markFaultExit } from '../orders/fault-exit';
+import { type BecameFaultExit, markFaultExit } from '../orders/fault-exit';
 import {
   type OrderLaborInput,
   type OrderLaborTerms,
@@ -24,6 +24,7 @@ import {
   type PendingAs,
   feedbackRowFact,
   laborFactsFrom,
+  missesStrikeAlwaysFor,
 } from '../orders/labor-facts';
 import { providerFaultStatus } from '../orders/provider-fault';
 import { hasMonitoringRules } from '../providers/care-plan';
@@ -53,6 +54,11 @@ export function disburseHoldMs(config: ConfigService): number {
     config.get<number>('DISBURSE_HOLD_MINUTES') ??
     DEFAULT_DISBURSE_HOLD_MINUTES;
   return Number(minutes) * MINUTE_MS;
+}
+
+// Việc nơi gọi phải làm sau commit. becameFaultExit khác null = lần chia này vừa ghi lần lấy về thành "qua cửa".
+export interface SettleOrderResult {
+  becameFaultExit: BecameFaultExit | null;
 }
 
 export interface SettleOrderOptions {
@@ -108,11 +114,13 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 /**
  * MỘT chỗ đọc DB duy nhất cho hàm gốc lịch ô, rồi gọi `laborFactsFrom` (orders/labor-facts.ts):
  *  - cây đang chăm (`loadCaredPlantIds`); không có cây nào vườn nhận (dữ liệu cũ) → coi cả đơn là 1 cây;
- *  - kỳ bỏ lỡ: care_report_misses của đơn (dòng đã ghi đứng yên — không tính lại theo giờ); xem trước (chưa bấm)
- *    cộng thêm kỳ MISSED của `reportPeriodStates` tại T giả định — bộ quét có thể chưa kịp ghi;
+ *  - kỳ bỏ lỡ: care_report_misses của đơn (dòng đã ghi đứng yên — không tính lại theo giờ); đơn IN_CARE chưa bấm
+ *    có luật giám sát cộng thêm kỳ MISSED của `reportPeriodStates` (tại T giả định khi xem trước, tại `now` khi
+ *    không) — bộ quét có thể chưa kịp ghi;
  *  - cửa vì bỏ báo cáo: đã bấm → `fault_missed_days` khác null (dấu chụp lúc bấm); xem trước →
  *    `providerFaultStatus(T).eligible`; chăm đủ gói → không;
- *  - dòng phản ánh qua `effectiveOutcome(row, feedback, now)` (`feedbackRowFact`).
+ *  - dòng phản ánh qua `effectiveOutcome(row, feedback, now)` (`feedbackRowFact`);
+ *  - kỳ bỏ lỡ luôn gạch hay chỉ gạch khi qua cửa: theo `order.createdAt` so với mốc 19/12 (`missesStrikeAlwaysFor`).
  * Đơn chưa bắt đầu chăm (chưa có careStartedAt) → không có ô gạch.
  */
 export async function loadLaborFacts(
@@ -158,7 +166,13 @@ export async function loadLaborFacts(
   const missedPeriods = new Set(misses.map((miss) => miss.periodIndex));
   // Đơn cũ / object test không có cột → undefined = không mở.
   let missedDoorOpen = pressed && (order.faultMissedDays ?? null) !== null;
-  if (previewing && monitored && serviceEndAt) {
+  // Đơn còn đang chăm, chưa bấm, có luật giám sát: cộng bù kỳ MISSED bộ quét chưa kịp ghi (tính tại T giả định khi xem
+  // trước, tại `now` khi không) — mọi màn đọc tiền (khối `labor` gốc của GET đơn, Admin xét bỏ cây) cùng số với lúc
+  // chia thật (đường rời IN_CARE nào cũng ghi kỳ bỏ lỡ trước khi chia: recordClosedMisses). Đơn đã bấm: kỳ đóng
+  // trước T đã ghi lúc bấm, kỳ sau T bị huỷ → chỉ đọc care_report_misses. Đơn trước mốc 19/12 cũng cộng bù, nhưng
+  // `laborFactsFrom` chỉ gạch khi qua cửa.
+  if (monitored && order.status === 'IN_CARE' && !pressed) {
+    const at = serviceEndAt ?? now;
     const reports = await manager.find(CareReport, {
       where: { serviceOrderId: order.id },
     });
@@ -170,19 +184,19 @@ export async function loadLaborFacts(
       serviceEndAt: null,
       orderStatus: order.status,
       submittedPeriods,
-      now: serviceEndAt,
+      now: at,
     })) {
       if (period.state === 'MISSED') missedPeriods.add(period.periodIndex);
     }
-    missedDoorOpen =
-      order.status === 'IN_CARE' &&
-      providerFaultStatus({
+    if (previewing) {
+      missedDoorOpen = providerFaultStatus({
         durationDays: order.durationDaysSnapshot,
         reportFrequencyDays: order.reportFrequencySnapshot,
         careStartedAt,
-        now: serviceEndAt,
+        now: at,
         submittedPeriods,
       }).eligible;
+    }
   }
 
   const feedbacks = await manager.find(CareReportFeedback, {
@@ -211,6 +225,9 @@ export async function loadLaborFacts(
     missedDoorOpen,
     rows,
     pendingAs: options.pendingAs ?? 'BLOCK',
+    // Luật "bỏ 1 kỳ → gạch ô kỳ đó ở mọi đơn" chỉ cho đơn đặt từ mốc 19/12 (labor-facts.ts MISSED_REPORT_STRIKE_FROM):
+    // đây là chỗ đọc DB DUY NHẤT nên chia tiền, xem trước, màn tiền vườn, màn Admin, trần tranh chấp cùng một quyết định.
+    missesStrikeAlways: missesStrikeAlwaysFor(order.createdAt),
     now,
   });
   // Hạn quyền lấy về chỉ có nghĩa khi khách còn bấm được (đang chăm, chưa bấm, chưa có lần vắng).
@@ -334,8 +351,9 @@ export async function loadSettlementSource(
  * `opts.refund` cộng lên trên: admin xử cây A lỗi (66.666) → REFUND −353.333, PLATFORM_FEE −12.000,
  * PAYOUT −118.667 → 0. Admin chốt "khách bỏ cây" cũng đi đúng đường này.
  * Sổ không khớp tiền để chia → 500 ESCROW_BALANCE_INSUFFICIENT, cả transaction huỷ.
- * Cố ý KHÔNG trả về số nào: nơi gọi là route của khách, phần của vườn (phí 12%, số vườn nhận)
- * không được lọt vào response — màn hình đọc qua customer-settlement.ts / chi tiết đơn.
+ * Cố ý KHÔNG trả về số tiền nào: nơi gọi là route của khách, phần của vườn (phí 12%, số vườn nhận)
+ * không được lọt vào response — màn hình đọc qua customer-settlement.ts / chi tiết đơn. Chỉ trả `becameFaultExit`
+ * (lần chia này vừa ghi fault_exit_at) để nơi gọi gửi `notifyBecameFaultExit` SAU commit.
  */
 export async function settleOrder(
   manager: EntityManager,
@@ -344,7 +362,7 @@ export async function settleOrder(
   // Khoảng chờ đối soát của lệnh chi cho vườn — nơi gọi lấy từ `disburseHoldMs(config)`.
   holdMs: number,
   opts: SettleOrderOptions = {},
-): Promise<void> {
+): Promise<SettleOrderResult> {
   // Mọi dòng hoá đơn khách đã trả. Add-on lúc này đều đã làm xong: còn add-on dở thì vườn chưa
   // bắt đầu trả cây được (đơn trả sớm / bỏ cây: add-on dở đã được hoàn riêng trước khi tới đây).
   const { addonComponents, input, labor, laborPending, facts } =
@@ -355,8 +373,16 @@ export async function settleOrder(
   }
   // Lưới an toàn cho dấu "qua cửa": dòng im lặng bộ quét chưa kịp ghi vẫn làm lần lấy về thành qua cửa (tiền đã tính
   // theo effectiveOutcome) → ghi fault_exit_at + vườn +1 bỏ đơn ngay lúc chia (đã ghi rồi thì không làm gì).
+  // Ghi được ở đây → trả `becameFaultExit` để nơi gọi báo hai bên sau commit (lượt quét im lặng sau đó thấy
+  // fault_exit_at đã có nên không báo nữa — không trả ra thì thông báo mất hẳn).
+  let becameFaultExit: BecameFaultExit | null = null;
   if (facts.faultExit && facts.faultExitMoment && !order.faultExitAt) {
-    await markFaultExit(manager, order, facts.faultExitMoment);
+    if (await markFaultExit(manager, order, facts.faultExitMoment)) {
+      becameFaultExit = {
+        faultExitAt: facts.faultExitMoment,
+        reasons: facts.reasons,
+      };
+    }
   }
   const { securityBalance } = input;
   // Tiền công hoàn THỰC = phần nơi gọi yêu cầu (thoả thuận / admin phân xử; đơn thường 0)
@@ -531,6 +557,7 @@ export async function settleOrder(
     declaredForfeit,
     eligibleAt,
   );
+  return { becameFaultExit };
 }
 
 export interface LedgerEntryInput {

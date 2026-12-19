@@ -96,10 +96,9 @@ import {
 } from './order-care-calendar';
 import { assertTransition, type OrderStatus } from './order-status';
 import {
-  buildEarlyReturnPreview,
   buildEarlyReturnView,
+  buildExitPreviews,
   buildLaborView,
-  buildProviderFaultPreview,
 } from './early-return-view';
 import { buildAbandonment, buildReturnSchedule } from './return-schedule-view';
 import {
@@ -901,6 +900,11 @@ export class OrdersService {
       role === 'CUSTOMER'
         ? await this.orderCancel.previewDecline(order, handover, now)
         : null;
+    // Hai thẻ xem trước lấy cây về (thường / "vườn có lỗi") từ MỘT lần tính — chỉ khách; vườn khỏi đọc gì.
+    const exitPreviews =
+      role === 'CUSTOMER'
+        ? await buildExitPreviews(this.dataSource.manager, order, now)
+        : { earlyReturnPreview: null, providerFaultPreview: null };
 
     // abandonedByAccountId: id tài khoản Admin chốt "khách bỏ cây" — không đưa ra cho khách / vườn.
     const { abandonedByAccountId: _abandonedBy, ...orderView } = order;
@@ -1060,16 +1064,10 @@ export class OrdersService {
       // Chặng trả cây (khách lấy sớm / khách vắng / khách bỏ cây) — contract FE: api-lay-cay-som-fe.html mục 2.
       // Bốn khối luôn có trong response, không áp dụng thì null.
       // Xem trước "lấy cây về sớm bây giờ thì nhận lại bao nhiêu" — chỉ khách, chỉ khi bấm được (khác → null).
-      earlyReturnPreview:
-        role === 'CUSTOMER'
-          ? await buildEarlyReturnPreview(this.dataSource.manager, order, now)
-          : null,
+      earlyReturnPreview: exitPreviews.earlyReturnPreview,
       // Xem trước "lấy cây về vì vườn có lỗi" — chỉ khách, chỉ khi cửa đang mở (bỏ báo cáo liên tiếp ≥ 6 ngày, hoặc
       // phản ánh thành lỗi vườn còn trong 48 giờ). Cửa mở thì `earlyReturnPreview` cùng số.
-      providerFaultPreview:
-        role === 'CUSTOMER'
-          ? await buildProviderFaultPreview(this.dataSource.manager, order, now)
-          : null,
+      providerFaultPreview: exitPreviews.providerFaultPreview,
       earlyReturn: await buildEarlyReturnView(
         this.dataSource.manager,
         order,

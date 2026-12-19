@@ -142,8 +142,8 @@ export interface EarlyReturnAmountsView {
   reasons: ExitReason[];
   // Số ngày đã chăm U (khối 24 giờ từ lúc bắt đầu chăm, phần lẻ tính 1 ngày).
   usedDays: number;
-  // Số ngày bị gạch cho MỌI cây (kỳ bỏ lỡ — từ 19/12 cả lấy về thường) và usedDays − missedDaysDeducted
-  // (chưa trừ ô gạch riêng từng cây — số đúng từng cây ở `labor.plants`).
+  // Số ngày bị gạch cho MỌI cây (kỳ bỏ lỡ — đơn đặt từ mốc 19/12 thì cả lấy về thường, đơn trước mốc chỉ khi qua
+  // cửa) và usedDays − missedDaysDeducted (chưa trừ ô gạch riêng từng cây — số đúng từng cây ở `labor.plants`).
   missedDaysDeducted: number;
   paidDays: number;
   durationDays: number;
@@ -384,11 +384,14 @@ async function buildExitPreview(
     return null;
   }
   const undone = await loadUndoneAddons(manager, order.id);
+  // T giả định = max(now, careStartedAt), đúng như lúc bấm thật (EarlyReturnService.exit): máy chủ lệch vài ms ngay
+  // lúc nhận cây thì vẫn tính 1 ngày, không ném RangeError rồi bị nuốt thành "không có thẻ".
+  const at = new Date(Math.max(now.getTime(), order.careStartedAt.getTime()));
   const amounts = await loadEarlyReturnAmounts(
     manager,
     order,
     order.careStartedAt,
-    now,
+    at,
     {
       statuses: ['PAID'],
       excludeAddonIds: new Set(undone.map((proposal) => proposal.id)),
@@ -435,17 +438,14 @@ async function buildExitPreview(
  * khách nhận 282.667 · khai giá trả lại 300.000 · hạn vườn trả 14:00 11/12.
  * Mở màn 09:00 30/12 (24 giờ cuối): 30/30 ngày, refundAmount "0" — vẫn trả khối này (vẫn cho bấm).
  * Số tính tại `now`; khách bấm muộn hơn mà sang khối 24 giờ kế thì số ngày tăng 1.
+ * Màn chi tiết đơn cần cả 2 thẻ → gọi `buildExitPreviews` (tính 1 lần); hàm này chỉ là lối tắt lấy thẻ thường.
  */
 export async function buildEarlyReturnPreview(
   manager: EntityManager,
   order: ServiceOrder,
   now: Date,
 ): Promise<EarlyReturnPreviewView | null> {
-  try {
-    return (await buildExitPreview(manager, order, now))?.preview ?? null;
-  } catch {
-    return null;
-  }
+  return (await buildExitPreviews(manager, order, now)).earlyReturnPreview;
 }
 
 /**
@@ -454,17 +454,58 @@ export async function buildEarlyReturnPreview(
  * Cùng số với `earlyReturnPreview` (một phép tính).
  * Đơn mẫu mở màn 09:00 08/12 (bỏ kỳ 1 + 2): 8 ngày · trừ 6 · trả 2 · đã dùng 26.666 · chưa dùng 373.334 ·
  * phí hoàn 22.400 · phí lấy cây 60.000 · khách nhận 455.734 · hạn vườn trả 09:00 09/12.
+ * Màn chi tiết đơn gọi `buildExitPreviews`; hàm này chỉ là lối tắt lấy thẻ "vườn có lỗi".
  */
 export async function buildProviderFaultPreview(
   manager: EntityManager,
   order: ServiceOrder,
   now: Date,
 ): Promise<ProviderFaultPreviewView | null> {
+  return (await buildExitPreviews(manager, order, now)).providerFaultPreview;
+}
+
+export interface ExitPreviewsView {
+  earlyReturnPreview: EarlyReturnPreviewView | null;
+  providerFaultPreview: ProviderFaultPreviewView | null;
+}
+
+/**
+ * Hai thẻ xem trước của màn chi tiết đơn (khách) từ MỘT lần tính `buildExitPreview` — trước đây mỗi thẻ tự tính
+ * lại (đọc hoá đơn, sổ, lịch ô, phản ánh 2 lần cho một yêu cầu). Kết quả giữ nguyên như gọi riêng từng hàm:
+ *  - tính chung lỗi (sổ / dữ liệu lệch) → cả 2 thẻ null;
+ *  - khách không bấm được → cả 2 null; bấm được mà cửa "vườn có lỗi" đóng → chỉ thẻ thường;
+ *  - cửa mở → 2 thẻ cùng số, thẻ "vườn có lỗi" thêm `missedRunDays` (đọc lỗi riêng phần này → chỉ thẻ đó null).
+ */
+export async function buildExitPreviews(
+  manager: EntityManager,
+  order: ServiceOrder,
+  now: Date,
+): Promise<ExitPreviewsView> {
+  let result: Awaited<ReturnType<typeof buildExitPreview>>;
   try {
-    const result = await buildExitPreview(manager, order, now);
-    if (!result || !result.faultExit) {
-      return null;
-    }
+    result = await buildExitPreview(manager, order, now);
+  } catch {
+    return { earlyReturnPreview: null, providerFaultPreview: null };
+  }
+  if (!result) {
+    return { earlyReturnPreview: null, providerFaultPreview: null };
+  }
+  return {
+    earlyReturnPreview: result.preview,
+    providerFaultPreview: result.faultExit
+      ? await withMissedRunDays(manager, order, now, result.preview)
+      : null,
+  };
+}
+
+// Thẻ "vườn có lỗi" = thẻ thường + số ngày của chuỗi kỳ bỏ lỡ liên tiếp hiện tại. Đọc lỗi → null (như trước).
+async function withMissedRunDays(
+  manager: EntityManager,
+  order: ServiceOrder,
+  now: Date,
+  preview: EarlyReturnPreviewView,
+): Promise<ProviderFaultPreviewView | null> {
+  try {
     let missedRunDays = 0;
     if (hasMonitoringRules(order.packageSnapshot) && order.careStartedAt) {
       const submitted = await manager.find(CareReport, {
@@ -479,7 +520,7 @@ export async function buildProviderFaultPreview(
         submittedPeriods: submitted.map((report) => report.periodIndex),
       }).missedRunDays;
     }
-    return { ...result.preview, missedRunDays };
+    return { ...preview, missedRunDays };
   } catch {
     return null;
   }

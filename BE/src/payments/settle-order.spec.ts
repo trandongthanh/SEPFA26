@@ -9,6 +9,11 @@ import { ProviderProfile } from '../providers/entities/provider-profile.entity';
 import { Disbursement } from './entities/disbursement.entity';
 import { EscrowLedger } from './entities/escrow-ledger.entity';
 import { PaymentComponent } from './entities/payment-component.entity';
+import { assertProviderScreenAddsUp } from '../orders/labor-grid.invariants.testkit';
+import {
+  loadCustomerSettlement,
+  loadProviderSettlement,
+} from './customer-settlement';
 import {
   DEFAULT_DISBURSE_HOLD_MINUTES,
   disburseHoldMs,
@@ -90,7 +95,13 @@ function fakeManager(seed: {
       Promise.resolve(
         (storeOf(entity) ?? []).filter((row) => matches(row, options.where)),
       ),
-    findOne: () => Promise.resolve(null),
+    // Bảng không có trong bộ nhớ (hồ sơ khách / vườn) → null; lệnh chi → dòng khớp đầu tiên (màn tiền vườn đọc PAYOUT).
+    findOne: (entity: unknown, options?: { where: Row }) =>
+      Promise.resolve(
+        (storeOf(entity) ?? []).find((row) =>
+          matches(row, options?.where ?? {}),
+        ) ?? null,
+      ),
     exists: () => Promise.resolve(false),
     create: (entity: unknown, value: Row) => ({ __entity: entity, ...value }),
     save: (value: Row) => {
@@ -104,8 +115,42 @@ function fakeManager(seed: {
       }
       return Promise.resolve();
     },
-    // markFaultExit: UPDATE … WHERE fault_exit_at IS NULL (đúng 1 lần).
-    createQueryBuilder: () => {
+    // markFaultExit: UPDATE … WHERE fault_exit_at IS NULL (đúng 1 lần); màn tiền (customer-settlement.ts
+    // sumLedgerOut): SUM(amount) của một sổ + một loại bút toán.
+    createQueryBuilder: (entity?: unknown) => {
+      if (entity === EscrowLedger) {
+        const params: Row = {};
+        const sum: {
+          select: () => typeof sum;
+          where: (_sql: string, value: Row) => typeof sum;
+          andWhere: (_sql: string, value: Row) => typeof sum;
+          getRawOne: () => Promise<{ sum: string }>;
+        } = {
+          select: () => sum,
+          where: (_sql, value) => {
+            Object.assign(params, value);
+            return sum;
+          },
+          andWhere: (_sql, value) => {
+            Object.assign(params, value);
+            return sum;
+          },
+          getRawOne: () =>
+            Promise.resolve({
+              sum: ledger
+                .filter(
+                  (row) =>
+                    row.book === params.book && row.entryType === params.type,
+                )
+                .reduce(
+                  (total, row) => total + BigInt(row.amount as string),
+                  0n,
+                )
+                .toString(),
+            }),
+        };
+        return sum;
+      }
       let at: Date | null = null;
       const builder = {
         update: () => builder,
@@ -284,9 +329,36 @@ describe('settleOrder — đơn mẫu 2 cây × 200.000, gói 30 ngày, phí l�
     expect(db.balanceOf('DECLARED')).toBe(0n);
   };
 
+  // Bất biến màn tiền vườn (đọc lại bằng chính loadProviderSettlement sau khi chia): cộng ra đúng lệnh chi PAYOUT.
+  // `disputeRefund` = phần hoàn của tranh chấp mà màn chưa trừ khỏi serviceAmount (xem assertProviderScreenAddsUp).
+  const expectProviderScreen = async (
+    db: ReturnType<typeof fakeManager>,
+    target: ServiceOrder,
+    disputeRefund = 0n,
+  ) => {
+    const customerPart = await loadCustomerSettlement(db.manager, target.id);
+    expect(customerPart).not.toBeNull();
+    const screen = await loadProviderSettlement(
+      db.manager,
+      target,
+      customerPart!,
+      NOW,
+    );
+    assertProviderScreenAddsUp(screen, db.disbursed('PAYOUT'), disputeRefund);
+    return screen;
+  };
+
   it('đơn thường (kể cả Admin chốt bỏ cây): vườn 412.000, nền tảng 72.000, khách không có hoàn công', async () => {
     const db = seed();
-    await settleOrder(db.manager, order(), NOW, HOLD_MS);
+    expect(await settleOrder(db.manager, order(), NOW, HOLD_MS)).toEqual({
+      becameFaultExit: null,
+    });
+    expect(await expectProviderScreen(db, order())).toMatchObject({
+      serviceAmount: '400000',
+      providerFee: '48000',
+      pickupFeeForfeited: '0',
+      providerReceives: '412000',
+    });
 
     expect(db.out('REFUND')).toBe(0n);
     expect(db.out('PLATFORM_FEE')).toBe(72_000n);
@@ -334,6 +406,11 @@ describe('settleOrder — đơn mẫu 2 cây × 200.000, gói 30 ngày, phí l�
     // Bút toán hoàn ghi rõ phần chưa dùng.
     const refundEntry = db.ledger.find((row) => row.entryType === 'REFUND');
     expect(refundEntry?.note).toContain('266667');
+    // Màn vườn: 133.333 − 16.000 + 60.000 = 177.333 = lệnh chi.
+    await expectProviderScreen(
+      db,
+      order({ serviceEndAt: new Date('2026-12-10T07:00:00.000Z') }),
+    );
   });
 
   it('lấy sớm sau 2 giờ (1/30 ngày): khách 409.867, vườn 71.733, nền tảng 2.400', async () => {
@@ -383,6 +460,13 @@ describe('settleOrder — đơn mẫu 2 cây × 200.000, gói 30 ngày, phí l�
     expect(db.out('SECURITY_RETURN')).toBe(400_000n);
     expect(db.out('DECLARED_RETURN')).toBe(300_000n);
     expectBooksEmpty(db);
+    // CHỖ LỆCH ĐÃ BIẾT (có từ trước PR2): màn vườn hiện serviceAmount 133.333 (chưa trừ 66.666 hoàn tranh chấp) →
+    // cộng ra 177.333 chứ không phải 118.667. Bất biến chỉ đúng khi trừ thêm phần hoàn tranh chấp.
+    await expectProviderScreen(
+      db,
+      order({ serviceEndAt: new Date('2026-12-10T07:00:00.000Z') }),
+      66_666n,
+    );
   });
 
   it('lấy sớm ngày 10 + add-on 100.000 đã làm xong: khách 282.667, vườn 265.333, nền tảng 42.000', async () => {
@@ -398,6 +482,13 @@ describe('settleOrder — đơn mẫu 2 cây × 200.000, gói 30 ngày, phí l�
     expect(db.out('PAYOUT')).toBe(265_333n);
     expect(db.out('PLATFORM_FEE')).toBe(42_000n);
     expectBooksEmpty(db);
+    // Màn vườn: (133.333 + 100.000) − 28.000 + 60.000 = 265.333.
+    expect(
+      await expectProviderScreen(
+        db,
+        order({ serviceEndAt: new Date('2026-12-10T07:00:00.000Z') }),
+      ),
+    ).toMatchObject({ serviceAmount: '233333', providerFee: '28000' });
   });
 
   it('lấy sớm + hoàn thêm vượt phần công đã dùng (133.334 > 133.333) → RangeError, không ghi bút toán nào', async () => {
@@ -458,13 +549,24 @@ describe('settleOrder — đơn mẫu 2 cây × 200.000, gói 30 ngày, phí l�
     });
     const pressedAt = new Date('2026-12-08T02:00:00.000Z');
     const target = order({ serviceEndAt: pressedAt, faultExitAt: null });
-    await settleOrder(db.manager, target, NOW, HOLD_MS);
+    // Vừa ghi được dấu "qua cửa" → trả về để nơi gọi báo hai bên sau commit (trước đây kết quả bị bỏ).
+    expect(await settleOrder(db.manager, target, NOW, HOLD_MS)).toEqual({
+      becameFaultExit: {
+        faultExitAt: pressedAt,
+        reasons: ['CARE_FEEDBACK_FAULT'],
+      },
+    });
     expect(db.out('REFUND')).toBe(406_267n);
     expect(db.out('PAYOUT')).toBe(64_533n);
     expect(db.out('PLATFORM_FEE')).toBe(13_200n);
     expectBooksEmpty(db);
     expect(db.faultExit).toEqual({ at: pressedAt, cancelledIncrements: 1 });
     expect(target.faultExitAt).toEqual(pressedAt);
+    // Màn vườn: 73.333 (11 ô) − 8.800 + 60.000 − 60.000 (phí lấy cây về khách) = 64.533.
+    expect(await expectProviderScreen(db, target)).toMatchObject({
+      pickupFeeForfeited: '60000',
+      providerReceives: '64533',
+    });
   });
 
   it('đơn đã có fault_exit_at → chia tiền không ghi lại, không +1 bỏ đơn lần hai', async () => {
@@ -473,7 +575,7 @@ describe('settleOrder — đơn mẫu 2 cây × 200.000, gói 30 ngày, phí l�
       faultAt: new Date('2026-12-06T13:00:00.000Z'),
     });
     db.faultExit.at = new Date('2026-12-08T02:00:00.000Z');
-    await settleOrder(
+    const result = await settleOrder(
       db.manager,
       order({
         serviceEndAt: new Date('2026-12-08T02:00:00.000Z'),
@@ -482,6 +584,7 @@ describe('settleOrder — đơn mẫu 2 cây × 200.000, gói 30 ngày, phí l�
       NOW,
       HOLD_MS,
     );
+    expect(result).toEqual({ becameFaultExit: null });
     expect(db.out('REFUND')).toBe(406_267n);
     expect(db.faultExit.cancelledIncrements).toBe(0);
   });

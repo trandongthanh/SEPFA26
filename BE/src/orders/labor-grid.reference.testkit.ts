@@ -1,3 +1,4 @@
+// Đuôi `.testkit.ts`: tsconfig.build.json loại khỏi bản build (không lọt vào dist), jest vẫn import được.
 // Máy tính đối chiếu — CHỈ dùng trong test. Cố ý viết ngây thơ: dựng mảng ô thật rồi đếm từng ô.
 // KHÔNG import hàm thật nào (countUsedDays, periodDayRange, unionDayCount, feedbackGap, laborFactsFrom,
 // computeDisputeSettlement) — hai cách viết độc lập mà ra cùng số thì mới đáng tin.
@@ -15,6 +16,15 @@ export interface RefFault {
   adminDueAtMs: number | null;
   resolvedAtMs: number | null;
 }
+
+// Dòng phản ánh còn chờ (chờ vườn trả lời / chờ Admin), không kháng, không hạn Admin.
+export interface RefPending {
+  plant: number;
+  period: number;
+}
+
+// Mốc luật "bỏ 1 kỳ → gạch ở mọi đơn" viết lại độc lập (không import hằng thật): 11:20 19/12/2026 giờ VN.
+export const REF_STRIKE_FROM_MS = Date.UTC(2026, 11, 19, 4, 20, 0, 0);
 
 export interface RefScenario {
   plantCount: number;
@@ -41,8 +51,13 @@ export interface RefScenario {
   extraRefund: bigint;
   // Admin phán ≥ 1 cây lỗi trong tranh chấp của đơn dừng sớm.
   verdictPickupToCustomer: boolean;
-  // true = kỳ bỏ lỡ luôn gạch ô (phương án đang đề xuất); false = chỉ gạch khi lấy về qua cửa.
-  missesStrikeAlways: boolean;
+  // Lúc đặt đơn: từ REF_STRIKE_FROM_MS kỳ bỏ lỡ luôn gạch ô; trước đó chỉ gạch khi lấy về qua cửa.
+  createdAtMs: number;
+  // Đơn có luật giám sát — không có thì kỳ bỏ lỡ không gạch ô nào.
+  monitored: boolean;
+  // Dòng còn chờ + cách xử khi tính: NOT_FAULT = như không lỗi · FAULT = như lỗi, F ở vô cùng.
+  pending: RefPending[];
+  pendingAs: 'NOT_FAULT' | 'FAULT';
 }
 
 export interface RefResult {
@@ -102,14 +117,20 @@ export function referenceSettle(sc: RefScenario): RefResult {
     period === 1 ? 1 : reportDays[period - 2] + 1;
   const lastDay = (period: number) => reportDays[period - 1];
 
-  // 4. Lấy về qua cửa "vườn có lỗi"?
+  // 4. Lấy về qua cửa "vườn có lỗi"? Dòng chờ coi như lỗi: F ở vô cùng → chỉ cần T trước hạn chăm.
   const inRight = (fault: RefFault) =>
     T !== null && T < careDueAtMs && T <= fault.faultAtMs + 48 * HOUR_MS;
+  const pendingFaults = sc.pendingAs === 'FAULT' ? sc.pending : [];
+  const pendingInRight = T !== null && T < careDueAtMs;
   const faultExit =
-    T !== null && (sc.missedDoorOpen || sc.faults.some(inRight));
+    T !== null &&
+    (sc.missedDoorOpen ||
+      sc.faults.some(inRight) ||
+      (pendingFaults.length > 0 && pendingInRight));
 
-  // 5. Kỳ bỏ lỡ báo cáo → gạch ô của MỌI cây.
-  if (sc.missesStrikeAlways || faultExit) {
+  // 5. Kỳ bỏ lỡ báo cáo → gạch ô của MỌI cây (đơn có luật giám sát; đơn trước mốc chỉ khi qua cửa).
+  const strikesAlways = sc.createdAtMs >= REF_STRIKE_FROM_MS;
+  if (sc.monitored && (strikesAlways || faultExit)) {
     for (const period of sc.missedPeriods) {
       for (let p = 0; p < n; p += 1) {
         for (let day = firstDay(period); day <= lastDay(period); day += 1) {
@@ -142,6 +163,14 @@ export function referenceSettle(sc: RefScenario): RefResult {
     }
     for (let day = firstDay(fault.period); day <= Math.min(last, D); day += 1) {
       grid[fault.plant][day - 1] = false;
+    }
+  }
+
+  // 6b. Dòng chờ coi như lỗi → gạch dài s..U khi T trước hạn chăm, ngược lại gạch ngắn s..e.
+  for (const row of pendingFaults) {
+    const last = pendingInRight ? D : lastDay(row.period);
+    for (let day = firstDay(row.period); day <= Math.min(last, D); day += 1) {
+      grid[row.plant][day - 1] = false;
     }
   }
 
@@ -281,6 +310,13 @@ export function randomScenario(rand: () => number): RefScenario {
     addons,
     extraRefund: 0n,
     verdictPickupToCustomer: false,
-    missesStrikeAlways: true,
+    // Nơi gọi chạy cả đơn trước mốc lẫn từ mốc (ghi đè createdAtMs).
+    createdAtMs: REF_STRIKE_FROM_MS,
+    monitored: rand() < 0.85,
+    pending: Array.from({ length: pick([0, 0, 1, 2]) }, () => ({
+      plant: int(0, plantCount - 1),
+      period: int(1, periodCount),
+    })),
+    pendingAs: pick(['NOT_FAULT', 'FAULT'] as const),
   };
 }

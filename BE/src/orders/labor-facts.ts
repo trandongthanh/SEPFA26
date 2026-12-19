@@ -12,10 +12,27 @@ import { periodDayRange } from '../care-reports/report-windows';
 import type { DayRange } from './early-return';
 
 /**
- * Điểm chốt 1 (19/12): kỳ vườn bỏ báo cáo LUÔN gạch ô của mọi cây, ở mọi đơn (kể cả chăm đủ gói, lấy về thường).
- * false = chỉ gạch khi đơn lấy về qua cửa — giữ lại để test đối chiếu chạy cả hai phương án.
+ * Điểm chốt 1 (19/12): kỳ vườn bỏ báo cáo LUÔN gạch ô của mọi cây, ở mọi đơn (kể cả chăm đủ gói, lấy về thường) —
+ * NHƯNG chỉ cho đơn đặt từ mốc này (service_orders.created_at ≥ mốc). Mốc đặt ngay sau đơn mới nhất trên DB deploy
+ * (Neon) lúc chốt: 4 đơn test đã hoàn tất ở đó đã chi tiền theo luật cũ, đổi luật cho chúng thì màn hình (GET đơn,
+ * màn tiền vườn, màn Admin) sẽ hiện số khác lệnh chi đã ghi. Đơn trước mốc giữ luật 17/12: kỳ bỏ lỡ chỉ trừ khi khách
+ * lấy cây về qua cửa "vườn có lỗi".
  */
-export const MISSED_REPORT_STRIKES_ALWAYS = true;
+export const MISSED_REPORT_STRIKE_FROM = new Date('2026-12-19T04:20:00.000Z');
+
+/**
+ * Đơn này có áp luật "bỏ 1 kỳ báo cáo → gạch ô kỳ đó ở mọi đơn" không — MỘT quyết định cho mọi nơi tính tiền công
+ * (chia tiền, xem trước, màn tiền vườn, màn Admin, trần tranh chấp — tất cả đi qua `loadLaborFacts`) và cho câu
+ * "vườn không được trả công" trong thông báo kỳ bỏ lỡ. Thiếu `createdAt` (object test, dữ liệu dựng tay) → coi là đơn mới.
+ * Vd 04:19:59.999Z 19/12 → false · đúng 04:20:00.000Z → true.
+ */
+export function missesStrikeAlwaysFor(
+  createdAt: Date | null | undefined,
+): boolean {
+  return (
+    !createdAt || createdAt.getTime() >= MISSED_REPORT_STRIKE_FROM.getTime()
+  );
+}
 
 /** Lý do cửa mở: bỏ báo cáo liên tiếp ≥ 6 ngày · phản ánh báo cáo kỳ thành lỗi vườn còn trong 48 giờ. */
 export type ExitReason = 'MISSED_REPORTS' | 'CARE_FEEDBACK_FAULT';
@@ -104,7 +121,8 @@ export interface LaborFactsInput {
   missedDoorOpen: boolean;
   rows: readonly FeedbackRowFact[];
   pendingAs: PendingAs;
-  // Mặc định MISSED_REPORT_STRIKES_ALWAYS; test truyền cả hai.
+  // true = kỳ bỏ lỡ luôn gạch (đơn từ mốc `MISSED_REPORT_STRIKE_FROM`) · false = chỉ gạch khi qua cửa (đơn trước mốc).
+  // Nơi đọc DB truyền `missesStrikeAlwaysFor(order.createdAt)`; bỏ trống = đơn mới (true). Test truyền cả hai.
   missesStrikeAlways?: boolean;
   now: Date;
 }
@@ -145,13 +163,13 @@ export interface LaborFactsResult {
  * Sự việc → ô không trả công + cờ qua cửa.
  *  - plantGaps = `feedbackGap` của mọi dòng FAULT (+ dòng PENDING khi pendingAs = 'FAULT', F coi như vô cùng);
  *  - faultExit = có T và (cửa mở vì bỏ báo cáo, hoặc có dòng lỗi còn quyền 48 giờ — kể cả T trước F);
- *  - orderGaps = khoảng ngày của từng kỳ bỏ lỡ, khi đơn có luật giám sát và (luôn gạch, hoặc qua cửa).
+ *  - orderGaps = khoảng ngày của từng kỳ bỏ lỡ, khi đơn có luật giám sát và (luôn gạch — đơn từ mốc 19/12, hoặc qua cửa).
  * Đơn mẫu (2 cây, gói 30/3, nhận 08:00 01/12), lấy về 09:00 08/12, cây A lỗi kỳ 2 lúc 20:00 06/12:
  *   → plantGaps [A 4..null còn quyền], orderGaps [], faultExit true, reasons [CARE_FEEDBACK_FAULT] → 3 + 8 ô ✓.
  */
 export function laborFactsFrom(input: LaborFactsInput): LaborFactsResult {
   const T = input.serviceEndAt;
-  const strikeAlways = input.missesStrikeAlways ?? MISSED_REPORT_STRIKES_ALWAYS;
+  const strikeAlways = input.missesStrikeAlways ?? true;
   const hasPendingRows = input.rows.some((row) => row.state === 'PENDING');
   const plantGaps: PlantGap[] = [];
   for (const row of input.rows) {

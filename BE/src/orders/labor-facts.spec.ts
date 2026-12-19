@@ -6,9 +6,10 @@ import {
   type LaborFactsInput,
   feedbackRowFact,
   laborFactsFrom,
-  MISSED_REPORT_STRIKES_ALWAYS,
+  MISSED_REPORT_STRIKE_FROM,
+  missesStrikeAlwaysFor,
 } from './labor-facts';
-import { assertSplitInvariants } from './labor-grid.invariants';
+import { assertSplitInvariants } from './labor-grid.invariants.testkit';
 import { providerFaultStatus } from './provider-fault';
 
 // Đơn mẫu: 2 cây A, B × 200.000; gói 30 ngày, báo cáo 3 ngày/lần; nhận cây 08:00 01/12 (giờ VN); khách trả 484.000.
@@ -88,8 +89,62 @@ function split(result: ReturnType<typeof laborFactsFrom>, end: Date | null) {
 }
 
 describe('laborFactsFrom — sự việc → ô gạch + cửa "lấy cây về vì vườn có lỗi"', () => {
-  it('điểm chốt 1: kỳ bỏ lỡ luôn gạch (MISSED_REPORT_STRIKES_ALWAYS = true)', () => {
-    expect(MISSED_REPORT_STRIKES_ALWAYS).toBe(true);
+  it('điểm chốt 1 + mốc 19/12: kỳ bỏ lỡ luôn gạch chỉ với đơn đặt từ 2026-12-19T04:20:00.000Z (đơn trước mốc giữ luật cũ)', () => {
+    expect(MISSED_REPORT_STRIKE_FROM.toISOString()).toBe(
+      '2026-12-19T04:20:00.000Z',
+    );
+    expect(missesStrikeAlwaysFor(new Date('2026-12-19T04:19:59.999Z'))).toBe(
+      false,
+    );
+    expect(missesStrikeAlwaysFor(new Date('2026-12-19T04:20:00.000Z'))).toBe(
+      true,
+    );
+    expect(missesStrikeAlwaysFor(new Date('2026-12-12T03:00:00.000Z'))).toBe(
+      false,
+    );
+    // Thiếu createdAt (object test / dữ liệu dựng tay) → coi là đơn mới.
+    expect(missesStrikeAlwaysFor(undefined)).toBe(true);
+    expect(missesStrikeAlwaysFor(null)).toBe(true);
+    // Bỏ trống trong laborFactsFrom = đơn mới (luôn gạch).
+    expect(facts({ missedPeriods: [2] }).orderGaps).toEqual([
+      { periodIndex: 2, fromDay: 4, toDay: 6 },
+    ]);
+  });
+
+  it('đơn trước mốc, bỏ kỳ 2: chăm đủ gói → 0 · 412.000 · 72.000; lấy về thường 09:00 08/12 (8 + 8) → 310.934 · 153.866 · 19.200; qua cửa vì bỏ báo cáo → kỳ bỏ lỡ gạch như đơn mới', () => {
+    const old = { missedPeriods: [2], missesStrikeAlways: false };
+    expect(split(facts(old), null)).toEqual({
+      cells: [30, 30],
+      money: [0n, 412_000n, 72_000n],
+    });
+    const end = at('2026-12-08T09:00:00');
+    expect(split(facts({ ...old, serviceEndAt: end }), end)).toEqual({
+      cells: [8, 8],
+      money: [310_934n, 153_866n, 19_200n],
+    });
+    // Đơn mới cùng sự việc: 42.400 · 376.800 · 64.800 và 353.334 · 118.666 · 12.000 (5 + 5).
+    expect(split(facts({ missedPeriods: [2] }), null).money).toEqual([
+      42_400n,
+      376_800n,
+      64_800n,
+    ]);
+    expect(
+      split(facts({ missedPeriods: [2], serviceEndAt: end }), end).money,
+    ).toEqual([353_334n, 118_666n, 12_000n]);
+    // Bỏ kỳ 1 + 2, qua cửa vì bỏ báo cáo (2 + 2) → 455.734 · 23.466 · 4.800 ở cả hai luật.
+    for (const missesStrikeAlways of [false, true]) {
+      expect(
+        split(
+          facts({
+            missedPeriods: [1, 2],
+            missedDoorOpen: true,
+            missesStrikeAlways,
+            serviceEndAt: end,
+          }),
+          end,
+        ).money,
+      ).toEqual([455_734n, 23_466n, 4_800n]);
+    }
   });
 
   it('cây A lỗi kỳ 2 (F 20:00 06/12), lấy về 09:00 08/12 → gạch dài, qua cửa vì phản ánh → 3 + 8 ô · 406.267 · 64.533 · 13.200', () => {

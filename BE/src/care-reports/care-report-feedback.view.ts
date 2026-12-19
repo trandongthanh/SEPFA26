@@ -12,8 +12,9 @@ import {
 
 /**
  * Kết quả có hiệu lực của 1 dòng cho FE: `faultAt` chỉ có khi đang là FAULT (dòng im lặng bị Admin lật vẫn giữ mốc
- * trong DB); `exitRightUntil` = F + 48 giờ, không quá hạn chăm (không nạp đơn → chỉ F + 48 giờ). Đây là hạn
- * của quyền theo dòng — khách có dùng được hay không còn tuỳ đơn (đã bấm, vắng…), xem khối xem trước của đơn.
+ * trong DB); `exitRightUntil` = F + 48 giờ, không quá hạn chăm (không nạp đơn → chỉ F + 48 giờ); F từ hạn chăm trở đi
+ * → null. Đây là hạn của quyền theo dòng — khách có dùng được hay không còn tuỳ đơn (đã bấm, vắng…), xem khối xem
+ * trước của đơn.
  */
 function rowOutcome(
   row: CareReportFeedbackPlant,
@@ -23,12 +24,16 @@ function rowOutcome(
   const effective = effectiveOutcome(row, feedback, now);
   const faultAt = effective.outcome === 'FAULT' ? effective.faultAt : null;
   const careDueAt = feedback.serviceOrder?.careDueAt ?? null;
-  const rightEnd = faultAt
-    ? Math.min(
-        faultAt.getTime() + FEEDBACK_EXIT_RIGHT_MS,
-        careDueAt ? careDueAt.getTime() : Number.POSITIVE_INFINITY,
-      )
-    : null;
+  // Vườn thành lỗi ĐÚNG lúc / SAU hạn chăm → cửa vì phản ánh đã đóng (chỉ mở trước hạn chăm), không còn quyền nào
+  // → null (trước đây trả hạn chăm — một mốc đã qua, FE hiểu nhầm là còn quyền).
+  // Vd hạn chăm 08:00 31/12: F = 07:00 31/12 → 08:00 31/12 · F = 08:00 31/12 hoặc 10:00 31/12 → null.
+  const rightEnd =
+    faultAt && (!careDueAt || faultAt.getTime() < careDueAt.getTime())
+      ? Math.min(
+          faultAt.getTime() + FEEDBACK_EXIT_RIGHT_MS,
+          careDueAt ? careDueAt.getTime() : Number.POSITIVE_INFINITY,
+        )
+      : null;
   return {
     outcome: effective.outcome,
     faultAt,

@@ -24,10 +24,12 @@ import {
   disburseHoldMs,
   loadOrderLabor,
   loadSettlementSource,
+  type SettleOrderResult,
   settleOrder,
 } from '../payments/settle-order';
 import { ProviderProfile } from '../providers/entities/provider-profile.entity';
 import { isCaredPlant } from './cared-plants';
+import { notifyBecameFaultExit } from './fault-exit';
 import {
   type DisputeCaps,
   type DisputeOutcome,
@@ -38,8 +40,7 @@ import {
   capCompensation,
   computeDisputeCaps,
   computeVerdictAmounts,
-  customerReceives,
-  customerReceivesExtra,
+  disputeReceivesCalculator,
   earlyReturnVerdictBasis,
   negotiationDueAt,
 } from './dispute-rules';
@@ -421,6 +422,7 @@ export class DisputesService {
     );
 
     let disputeId = '';
+    let settled: SettleOrderResult | null = null;
     const result = await this.dataSource.transaction(async (manager) => {
       const { locked, dispute } = await this.lockOrderAndDispute(
         manager,
@@ -459,7 +461,7 @@ export class DisputesService {
       offer.status = 'ACCEPTED';
       offer.respondedAt = now;
       await manager.save(offer);
-      await this.closeDispute(manager, locked, dispute, now, {
+      settled = await this.closeDispute(manager, locked, dispute, now, {
         outcome: 'AGREED',
         refund: BigInt(offer.refundAmount),
         compensation: BigInt(offer.compensationAmount),
@@ -473,6 +475,7 @@ export class DisputesService {
           : customerPart;
       return { status: dispute.status, outcome: dispute.outcome, settlement };
     });
+    await this.notifySettled(order, settled);
 
     const acceptedPayload = {
       type: 'DISPUTE_OFFER_ACCEPTED' as const,
@@ -510,6 +513,7 @@ export class DisputesService {
       orderId,
     );
     let disputeId = '';
+    let settled: SettleOrderResult | null = null;
     const result = await this.dataSource.transaction(async (manager) => {
       const { locked, dispute } = await this.lockOrderAndDispute(
         manager,
@@ -521,13 +525,14 @@ export class DisputesService {
         throw new ConflictException('DISPUTE_NOT_NEGOTIATING');
       }
       // Còn dòng phản ánh chờ phán → settleOrder chặn 409 CARE_FEEDBACK_PENDING, cả transaction huỷ.
-      await this.closeDispute(manager, locked, dispute, now, {
+      settled = await this.closeDispute(manager, locked, dispute, now, {
         outcome: 'WITHDRAWN',
         refund: 0n,
         compensation: 0n,
       });
       return { status: dispute.status, outcome: dispute.outcome };
     });
+    await this.notifySettled(order, settled);
 
     await this.notifications?.notifyOrderProviderSafe(order, {
       type: 'DISPUTE_WITHDRAWN',
@@ -695,13 +700,15 @@ export class DisputesService {
         : null;
     };
     // Mỗi cây lỗi hoàn công của RIÊNG cây đó theo lịch ô (`order.labor.plants[].usedAmount`) — cùng hàm gốc với
-    // lúc bấm phân xử (`resolve`) nên số admin xem khớp số sẽ chia. Dòng phản ánh còn chờ coi như không lỗi
-    // (Admin phân xử khi còn dòng chờ bị 409 CARE_FEEDBACK_PENDING).
+    // lúc bấm phân xử (`resolve`) nên số admin xem khớp số sẽ chia. Dòng phản ánh còn chờ coi như LỖI — cùng cách với
+    // `caps` (loadCaps) trên cùng màn, để công từng cây không bao giờ vượt trần đang hiện; `pendingFeedback` báo Admin
+    // phải phán phản ánh trước (phân xử khi còn dòng chờ bị 409 CARE_FEEDBACK_PENDING). Không còn dòng chờ → hai cách
+    // ra cùng số.
     const { labor, facts } = await loadOrderLabor(
       this.dataSource.manager,
       order,
       now,
-      { pendingAs: 'NOT_FAULT' },
+      { pendingAs: 'FAULT' },
     );
     const earlyReturn = earlyReturnVerdictBasis(order, labor);
     return {
@@ -718,6 +725,8 @@ export class DisputesService {
         pickupFee: order.pickupFeeSnapshot,
         careStartedAt: order.careStartedAt,
         careDueAt: order.careDueAt,
+        // Còn dòng phản ánh chờ vườn trả lời / chờ Admin → `labor`, `earlyReturn`, `caps` tính như dòng đó là lỗi.
+        pendingFeedback: facts.hasPendingRows,
         // Lịch ô của đơn: mỗi cây lỗi hoàn `labor.plants[].usedAmount` của chính cây đó (KHÔNG phải `basePrice`,
         // không phải `earlyReturn.refundPerPlant`); mọi cây còn ngày trả công đều lỗi thì hoàn trọn `labor.usedAmount`.
         // Lấy về 09:00 08/12, cây A còn 3 ô: A "20000" · B "53333" (số trung bình 36.666 là sai).
@@ -802,6 +811,7 @@ export class DisputesService {
       customerId: string;
       providerId: string;
     } | null = null;
+    let settled: SettleOrderResult | null = null;
     const result = await this.dataSource.transaction(async (manager) => {
       const { locked, dispute } = await this.lockOrderAndDispute(
         manager,
@@ -900,7 +910,7 @@ export class DisputesService {
         amounts.declaredForfeit > declaredBalance
           ? declaredBalance
           : amounts.declaredForfeit;
-      await this.closeDispute(manager, locked, dispute, now, {
+      settled = await this.closeDispute(manager, locked, dispute, now, {
         outcome: 'ADJUDICATED',
         refund: amounts.refund,
         compensation,
@@ -925,6 +935,7 @@ export class DisputesService {
         customerId: string;
         providerId: string;
       };
+      await this.notifySettled(targetOrder, settled);
       const payload = {
         type: 'DISPUTE_RESOLVED' as const,
         title: `Admin đã phân xử tranh chấp đơn ${targetOrder.orderCode}`,
@@ -951,6 +962,23 @@ export class DisputesService {
   // ---- helpers ----
 
   /**
+   * Sau commit của mọi đường đóng tranh chấp: lúc chia vừa ghi lần lấy về thành "qua cửa" (`settleOrder` trả
+   * becameFaultExit) → báo hai bên. Nhận biến nơi gọi gán trong transaction.
+   */
+  private async notifySettled(
+    order: Pick<ServiceOrder, 'id' | 'orderCode' | 'customerId' | 'providerId'>,
+    settled: SettleOrderResult | null,
+  ): Promise<void> {
+    if (settled?.becameFaultExit) {
+      await notifyBecameFaultExit(
+        this.notifications,
+        order,
+        settled.becameFaultExit,
+      );
+    }
+  }
+
+  /**
    * Điểm kết thúc DUY NHẤT của tranh chấp — gọi trong transaction đã khoá dòng đơn rồi dòng tranh chấp.
    * Tranh chấp RESOLVED + hai số R/C, đề nghị còn treo đóng lại, đơn DISPUTED → COMPLETED, phiên trả cây
    * chốt (dừng ở DISPUTED từ lúc mở) và chia tiền cả hai sổ. Lỗi bất kỳ bước nào → cả transaction huỷ,
@@ -962,7 +990,7 @@ export class DisputesService {
     dispute: Dispute,
     now: Date,
     input: CloseDisputeInput,
-  ): Promise<void> {
+  ): Promise<SettleOrderResult> {
     if (
       locked.status !== 'DISPUTED' ||
       !canTransitionDispute(dispute.status, 'RESOLVED')
@@ -990,7 +1018,7 @@ export class DisputesService {
       { serviceOrderId: locked.id, handoverType: 'OUT', status: 'DISPUTED' },
       { status: 'CONFIRMED', confirmedAt: now },
     );
-    await settleOrder(manager, locked, now, disburseHoldMs(this.config), {
+    return settleOrder(manager, locked, now, disburseHoldMs(this.config), {
       refund: input.refund,
       compensation: input.compensation,
       declaredForfeit: input.declaredForfeit,
@@ -1047,8 +1075,8 @@ export class DisputesService {
   }
 
   /**
-   * Hàm tính dòng "khách nhận tổng cộng" (customerReceives) cho các đề nghị / kết quả tranh chấp của MỘT đơn.
-   * Đơn chăm đủ gói không có phần tự hoàn: R + 6% của R + C (`customerReceives`) — giữ như cũ.
+   * Hàm tính dòng "khách nhận tổng cộng" (customerReceives) cho các đề nghị / kết quả tranh chấp của MỘT đơn
+   * (`disputeReceivesCalculator`, dispute-rules.ts).
    * Đơn dừng sớm / có phần tự hoàn: phần khách nhận THÊM so với khoản tự hoàn, tính bằng chính hàm chia tiền với đúng
    * nguồn `settleOrder` đọc — vì lúc chia 6% được làm tròn MỘT lần trên (phần chưa dùng + R), tính riêng 6% của R
    * có thể lệch 1 đồng so với bút toán thật (đơn mẫu ngày 10/30, R 100.008: 106.009 chứ không phải 106.008).
@@ -1070,28 +1098,7 @@ export class DisputesService {
       now,
       { pendingAs: 'FAULT' },
     );
-    if (!labor.endedEarly && labor.refund === 0n) {
-      return (refund, compensation) => customerReceives(refund, compensation);
-    }
-    return (refund, compensation, verdictFault = false) => {
-      try {
-        return customerReceivesExtra({
-          settlement: input,
-          autoRefund: labor.refund,
-          refund,
-          compensation,
-          // Trước = cờ của lịch ô (qua cửa); sau = thêm 60.000 khi Admin phán ≥ 1 cây lỗi ở đơn dừng sớm.
-          pickupFeeToCustomerBefore: labor.pickupFeeToCustomer,
-          pickupFeeToCustomerAfter:
-            labor.pickupFeeToCustomer || (labor.endedEarly && verdictFault),
-        });
-      } catch (error) {
-        if (error instanceof RangeError) {
-          return customerReceives(refund, compensation);
-        }
-        throw error;
-      }
-    };
+    return disputeReceivesCalculator(input, labor);
   }
 
   /**

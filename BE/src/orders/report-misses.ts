@@ -13,8 +13,10 @@ import {
   type ReportPeriodView,
 } from '../care-reports/report-windows';
 import type { NotificationsService } from '../notifications/notifications.service';
+import { hasMonitoringRules } from '../providers/care-plan';
 import { ProviderProfile } from '../providers/entities/provider-profile.entity';
 import type { ServiceOrder } from './entities/service-order.entity';
+import { missesStrikeAlwaysFor } from './labor-facts';
 
 type MissOrder = Pick<
   ServiceOrder,
@@ -227,6 +229,9 @@ export async function notifyMissedReports(
   if (!notifications || !careStartedAt) {
     return;
   }
+  const strikes =
+    hasMonitoringRules(order.packageSnapshot) &&
+    missesStrikeAlwaysFor(order.createdAt);
   for (const period of missed) {
     const reportDate = formatDayMonth(
       addDaysToKey(careDay1Key(careStartedAt), period.reportDay - 1),
@@ -238,12 +243,16 @@ export async function notifyMissedReports(
       periodIndex: period.periodIndex,
       reportDate,
     };
-    // PR2: kỳ bỏ lỡ gạch ô trả công mọi cây trong các ngày của kỳ (mọi đơn có luật giám sát).
-    const range = periodDayRange(
-      order.durationDaysSnapshot,
-      order.reportFrequencySnapshot,
-      period.periodIndex,
-    );
+    // PR2: kỳ bỏ lỡ gạch ô trả công mọi cây trong các ngày của kỳ — CHỈ khi tiền thật gạch (`loadLaborFacts`): đơn có
+    // luật giám sát VÀ đặt từ mốc 19/12. Đơn khác (không luật giám sát / trước mốc) không ghi câu này: kỳ bỏ lỡ chưa
+    // làm vườn mất đồng nào (đơn trước mốc chỉ trừ khi khách lấy cây về qua cửa "vườn có lỗi").
+    const range = strikes
+      ? periodDayRange(
+          order.durationDaysSnapshot,
+          order.reportFrequencySnapshot,
+          period.periodIndex,
+        )
+      : null;
     const unpaid = range
       ? ` Vườn không được trả công ${range.toDay - range.fromDay + 1} ngày của kỳ đó cho mọi cây.`
       : '';
