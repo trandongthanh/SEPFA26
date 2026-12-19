@@ -161,6 +161,8 @@ export async function loadProviderSettlement(
   manager: EntityManager,
   order: ServiceOrder,
   customerPart: CustomerSettlement,
+  // MỘT `now` của yêu cầu (nơi gọi truyền) — đơn đã chia nên lịch ô đứng yên, không tự lấy giờ.
+  now: Date,
 ): Promise<ProviderSettlement> {
   // Tuần tự (không Promise.all): `manager` có thể là transaction — một kết nối chỉ chạy một câu một lúc.
   const components = await manager.find(PaymentComponent, {
@@ -183,8 +185,8 @@ export async function loadProviderSettlement(
     'SECURITY',
     'OVERPAY_RETURN',
   );
-  // Cùng hàm gốc ngày-cây với settleOrder → phần tự hoàn khớp số đã chia.
-  const { labor } = await loadOrderLabor(manager, order, new Date());
+  // Cùng hàm gốc lịch ô với settleOrder → phần tự hoàn khớp số đã chia.
+  const { labor } = await loadOrderLabor(manager, order, now);
   return {
     ...customerPart,
     // Giá dịch vụ đã làm = giá gói chốt + các add-on đã làm; phí 12% cộng từ từng dòng hoá đơn.
@@ -199,7 +201,8 @@ export async function loadProviderSettlement(
       .reduce((sum, component) => sum + BigInt(component.providerFee), 0n)
       .toString(),
     providerReceives: payout?.amount ?? '0',
-    // Khách chấm dứt do vườn vi phạm: phí lấy cây về khách (dòng PICKUP_FEE REFUNDED) → vườn không nhận khoản này.
+    // Lấy về qua cửa "vườn có lỗi" / Admin phán cây lỗi ở đơn dừng sớm: phí lấy cây về khách (dòng PICKUP_FEE
+    // REFUNDED) → vườn không nhận khoản này.
     // Màn vườn cộng: serviceAmount − providerFee + pickupFee − pickupFeeForfeited = providerReceives.
     pickupFeeForfeited:
       components.find(

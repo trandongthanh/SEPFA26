@@ -451,7 +451,7 @@ export class OrdersController {
   @HttpCode(200)
   @ApiOperation({
     summary:
-      'Khách lấy cây về sớm: chốt số ngày đã dùng, vườn có 24 giờ để trả; add-on đã trả tiền phải chọn giữ hoặc huỷ (huỷ → hoàn ngay)',
+      'Khách lấy cây về sớm: chốt số ngày đã dùng, vườn có 24 giờ để trả; add-on đã trả tiền phải chọn giữ hoặc huỷ (huỷ → hoàn ngay). Đang có quyền "lấy cây về vì vườn có lỗi" thì tính như đi qua cửa đó',
   })
   @ApiResponse({
     status: 400,
@@ -462,7 +462,7 @@ export class OrdersController {
   @ApiResponse({
     status: 409,
     description:
-      'INVALID_STATE_TRANSITION (đơn không đang chăm) | EARLY_RETURN_ALREADY_REQUESTED | CARE_ALREADY_DUE (đã tới hạn chăm, chờ vườn trả như thường) | RETURN_ABSENCE_PENDING (vườn đã báo khách vắng, chọn lại giờ giao)',
+      'INVALID_STATE_TRANSITION (đơn không đang chăm) | EARLY_RETURN_ALREADY_REQUESTED | CARE_ALREADY_DUE (đã tới hạn chăm và không còn quyền lấy về vì vườn có lỗi, chờ vườn trả như thường) | RETURN_ABSENCE_PENDING (vườn đã báo khách vắng, chọn lại giờ giao)',
   })
   requestEarlyReturn(
     @CurrentUser() user: CurrentUserData,
@@ -477,7 +477,7 @@ export class OrdersController {
   @HttpCode(200)
   @ApiOperation({
     summary:
-      'Khách chấm dứt do vườn vi phạm (bỏ báo cáo kỳ liên tiếp ≥ 6 ngày): vườn có 24 giờ để trả cây; lúc chia tiền vườn không được trả công các ngày bỏ báo cáo và mất phí lấy cây cho khách; vườn +1 lần bỏ đơn',
+      'Khách lấy cây về vì vườn có lỗi (bỏ báo cáo kỳ liên tiếp ≥ 6 ngày, hoặc trong 48 giờ từ lúc phản ánh báo cáo kỳ thành lỗi vườn, trước hạn chăm): vườn có 24 giờ để trả cây; lúc chia tiền vườn không được trả công các ô (cây, ngày) bị gạch và mất phí lấy cây cho khách; vườn +1 lần bỏ đơn',
   })
   @ApiResponse({
     status: 400,
@@ -488,7 +488,7 @@ export class OrdersController {
   @ApiResponse({
     status: 409,
     description:
-      'INVALID_STATE_TRANSITION (đơn không đang chăm) | EARLY_RETURN_ALREADY_REQUESTED (đã lấy sớm / đã chấm dứt) | RETURN_ABSENCE_PENDING | PROVIDER_FAULT_NOT_SUPPORTED (đơn đặt trước khi có luật giám sát 13/12) | PROVIDER_FAULT_NOT_REACHED (chuỗi kỳ bỏ lỡ liên tiếp chưa đủ 6 ngày)',
+      'INVALID_STATE_TRANSITION (đơn không đang chăm) | EARLY_RETURN_ALREADY_REQUESTED (đã lấy sớm / đã chấm dứt) | RETURN_ABSENCE_PENDING | PROVIDER_FAULT_NOT_SUPPORTED (đơn không có luật giám sát và không có phản ánh nào đang cho quyền lấy về) | PROVIDER_FAULT_NOT_REACHED (chuỗi kỳ bỏ lỡ liên tiếp chưa đủ 6 ngày và không có phản ánh nào đang cho quyền lấy về)',
   })
   requestProviderFaultTermination(
     @CurrentUser() user: CurrentUserData,
@@ -550,7 +550,11 @@ export class OrdersController {
       'Khách xác nhận đã nhận lại cây (RETURN_AWAITING_CONFIRM → COMPLETED), chia tiền + tạo lệnh chi cho vườn; settlement trả về chỉ gồm phần của khách',
   })
   @ApiResponse({ status: 404, description: 'ORDER_NOT_FOUND' })
-  @ApiResponse({ status: 409, description: 'INVALID_STATE_TRANSITION' })
+  @ApiResponse({
+    status: 409,
+    description:
+      'INVALID_STATE_TRANSITION | CARE_FEEDBACK_PENDING (còn dòng phản ánh báo cáo kỳ chờ vườn trả lời / chờ Admin phán — chưa chia tiền được)',
+  })
   @ApiResponse({ status: 500, description: 'ESCROW_BALANCE_INSUFFICIENT' })
   confirmReturn(
     @CurrentUser() user: CurrentUserData,

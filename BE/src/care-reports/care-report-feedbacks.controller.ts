@@ -26,10 +26,11 @@ import { ResolveCareReportFeedbackDto } from './dto/resolve-care-report-feedback
 const FEEDBACK_VIEW =
   '{ id, serviceOrderId, careReportId, periodIndex, note, createdAt, replyDueAt, repliedAt, replyNote, awaitingReply, silent, ' +
   'photos: [{ id, evidenceType, photoUrl, caption }], plants: [{ plantId, plantName, parts, inScope, appealed, ' +
-  'outcome (PENDING_REPLY | NO_DEDUCTION | FAULT | PENDING_ADMIN | NOT_FAULT — kết quả có hiệu lực theo giờ), faultAt, ' +
+  'outcome (PENDING_REPLY | NO_DEDUCTION | FAULT | PENDING_ADMIN | NOT_FAULT — kết quả có hiệu lực theo giờ), faultAt (null khi outcome ≠ FAULT), ' +
+  'exitRightUntil (dòng FAULT: F + 48 giờ, không quá hạn chăm; khác → null), ' +
   'periodFromDay, periodToDay, adminDueAt, resolvedAt, adminNote }] }';
 
-/** Khách phản ánh báo cáo kỳ, vườn trả lời, xem phản ánh của đơn (PR1 — chưa đổi tiền). */
+/** Khách phản ánh báo cáo kỳ, vườn trả lời, xem phản ánh của đơn (PR2: dòng lỗi vườn → ô không trả công + quyền lấy về 48 giờ). */
 @ApiTags('care-report-feedbacks')
 @ApiBearerAuth()
 @Controller()
@@ -160,7 +161,7 @@ export class AdminCareReportFeedbacksController {
   @ApiResponse({
     status: 409,
     description:
-      'CARE_FEEDBACK_AWAITING_REPLY | CARE_FEEDBACK_SILENCE_LOCKED | CARE_FEEDBACK_LINE_FINAL',
+      'CARE_FEEDBACK_AWAITING_REPLY | CARE_FEEDBACK_SILENCE_LOCKED | CARE_FEEDBACK_LINE_FINAL | CARE_FEEDBACK_ORDER_COMPLETED (đơn đã hoàn tất, tiền đã chia — dòng chờ Admin không phán được nữa)',
   })
   resolve(
     @CurrentUser() user: CurrentUserData,

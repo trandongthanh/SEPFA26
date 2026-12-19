@@ -17,7 +17,8 @@ import { OrderStateService } from './order-state.service';
 
 // Tiền đã có spec riêng (settle-order.spec.ts, early-return-view.spec.ts) — ở đây chỉ kiểm thứ tự + điều kiện.
 jest.mock('../payments/settle-order', () => ({
-  settleOrder: jest.fn(),
+  // Kết quả mặc định: lần chia không làm đơn thành "qua cửa".
+  settleOrder: jest.fn(() => Promise.resolve({ becameFaultExit: null })),
   disburseHoldMs: jest.fn(() => 5 * 60 * 1000),
 }));
 jest.mock('./addon-refund', () => ({ refundPaidAddon: jest.fn() }));

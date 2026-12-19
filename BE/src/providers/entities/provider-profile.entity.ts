@@ -74,6 +74,11 @@ export class ProviderProfile extends BaseEntity {
   @Column({ type: 'integer', name: 'cancelled_order_count', default: 0 })
   cancelledOrderCount!: number;
 
+  // Số đơn Admin phán ≥ 1 cây vườn có lỗi trong tranh chấp (PR2, +1 mỗi lần phán). Ghi chú nội bộ cho admin,
+  // ẩn với người thường giống cancelled_order_count.
+  @Column({ type: 'integer', name: 'fault_verdict_count', default: 0 })
+  faultVerdictCount!: number;
+
   // Số đơn vườn trả cây trễ hạn return_due_at (bộ quét cộng tối đa 1 lần/đơn). Ghi chú nội bộ cho admin,
   // ẩn với người thường giống cancelled_order_count.
   @Column({ type: 'integer', name: 'late_return_count', default: 0 })

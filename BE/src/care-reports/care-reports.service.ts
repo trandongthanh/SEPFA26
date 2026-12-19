@@ -330,7 +330,8 @@ export class CareReportsService {
       .getRepository(CareReportFeedback)
       .findOne({
         where: { careReportId: report.id },
-        relations: { plants: { plant: true } },
+        // serviceOrder: lấy hạn chăm cho `exitRightUntil` của từng cây.
+        relations: { plants: { plant: true }, serviceOrder: true },
       });
     return {
       ...toCareReportView(report, snapshots.get(report.serviceOrderId)),

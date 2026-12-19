@@ -235,6 +235,8 @@ describe('Admin chốt khách bỏ cây (e2e)', () => {
       platformFee: '24000',
       declaredDepositReturned: '300000',
       securityDepositReturned: '3400000',
+      // PR2: còn dòng phản ánh chờ → true (Admin chốt sẽ 409 CARE_FEEDBACK_PENDING).
+      pendingFeedback: false,
     });
 
     await adminPost(id, admin.auth, { note: NOTE }).expect(200);

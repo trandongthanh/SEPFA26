@@ -4,6 +4,8 @@ import { escrowBalance } from '../payments/escrow-balance';
 import {
   buildEarlyReturnPreview,
   buildEarlyReturnView,
+  buildExitPreviews,
+  buildProviderFaultPreview,
   buildSettlementPreview,
 } from './early-return-view';
 import { AddonProposal } from './entities/addon-proposal.entity';
@@ -116,6 +118,30 @@ describe('buildEarlyReturnPreview', () => {
       feeRefund: '16000',
       pickupFeeRefunded: '0',
       customerReceives: '282667',
+      customerTotalRefund: '282667',
+      reasons: [],
+      pendingFeedback: false,
+      ifFault: null,
+      feedbackExitUntil: null,
+      labor: {
+        usedDays: 10,
+        durationDays: 30,
+        plantCount: 1,
+        paidPlantDays: 10,
+        totalPlantDays: 30,
+        usedAmount: '133333',
+        autoRefund: '266667',
+        pickupFeeToCustomer: false,
+        plants: [
+          {
+            plantId: 'order-1',
+            paidDays: 10,
+            unpaidDays: 0,
+            usedAmount: '133333',
+            gaps: [],
+          },
+        ],
+      },
       declaredDepositReturned: '300000',
       // Bấm bây giờ → hạn vườn trả 14:00 11/12.
       returnDueAt: new Date('2026-12-11T07:00:00.000Z'),
@@ -230,20 +256,67 @@ describe('buildEarlyReturnPreview', () => {
   });
 });
 
+describe('buildEarlyReturnPreview — lệch đồng hồ, tính một lần cho 2 thẻ', () => {
+  it('máy chủ chậm hơn mốc bắt đầu chăm 3 ms (vừa nhận cây) → vẫn có thẻ, tính như bấm đúng lúc nhận: 1 ngày · 409.867', async () => {
+    const { manager } = setup({});
+    // Như EarlyReturnService.exit: T = max(now, careStartedAt) — trước đây countUsedDays ném RangeError, thẻ biến mất.
+    const preview = await buildEarlyReturnPreview(
+      manager,
+      order(),
+      new Date(CARE_START.getTime() - 3),
+    );
+    expect(preview).toMatchObject({
+      usedDays: 1,
+      usedAmount: '13333',
+      customerReceives: '409867',
+    });
+  });
+
+  it('buildExitPreviews: 1 lượt đọc cho cả 2 thẻ, cùng kết quả như gọi riêng từng hàm', async () => {
+    const { manager, find } = setup({});
+    const both = await buildExitPreviews(manager, order(), DAY_10);
+    const callsOnce = find.mock.calls.length;
+    find.mockClear();
+    const early = await buildEarlyReturnPreview(manager, order(), DAY_10);
+    const fault = await buildProviderFaultPreview(manager, order(), DAY_10);
+    // Gọi riêng = 2 lượt đọc → gọi chung đọc đúng một nửa.
+    expect(find.mock.calls.length).toBe(callsOnce * 2);
+    expect(both).toEqual({
+      earlyReturnPreview: early,
+      providerFaultPreview: fault,
+    });
+    // Cửa "vườn có lỗi" đóng (đơn không luật giám sát) → chỉ thẻ thường.
+    expect(both.earlyReturnPreview?.customerReceives).toBe('282667');
+    expect(both.providerFaultPreview).toBeNull();
+    // Đọc sổ lỗi → cả 2 thẻ null, không ném.
+    find.mockRejectedValueOnce(new Error('db'));
+    expect(await buildExitPreviews(manager, order(), DAY_10)).toEqual({
+      earlyReturnPreview: null,
+      providerFaultPreview: null,
+    });
+  });
+});
+
 describe('buildEarlyReturnView', () => {
   it('chưa bấm → null', async () => {
     const { manager, find } = setup({});
-    expect(await buildEarlyReturnView(manager, order())).toBeNull();
+    expect(await buildEarlyReturnView(manager, order(), DAY_10)).toBeNull();
     expect(find).not.toHaveBeenCalled();
   });
 
   it('đã bấm 14:00 10/12 → đúng khối contract, số tính tại lúc bấm', async () => {
     const { manager } = setup({});
     expect(
-      await buildEarlyReturnView(manager, order({ serviceEndAt: DAY_10 })),
+      await buildEarlyReturnView(
+        manager,
+        order({ serviceEndAt: DAY_10 }),
+        DAY_10,
+      ),
     ).toEqual({
       requestedAt: DAY_10,
+      faultExitAt: null,
       reason: 'CUSTOMER_EARLY',
+      reasons: [],
       usedDays: 10,
       missedDaysDeducted: 0,
       paidDays: 10,
@@ -253,6 +326,29 @@ describe('buildEarlyReturnView', () => {
       feeRefund: '16000',
       pickupFeeRefunded: '0',
       customerReceives: '282667',
+      customerTotalRefund: '282667',
+      pendingFeedback: false,
+      ifFault: null,
+      // Đơn không có cây nào vườn nhận (object test) → cả đơn là 1 cây.
+      labor: {
+        usedDays: 10,
+        durationDays: 30,
+        plantCount: 1,
+        paidPlantDays: 10,
+        totalPlantDays: 30,
+        usedAmount: '133333',
+        autoRefund: '266667',
+        pickupFeeToCustomer: false,
+        plants: [
+          {
+            plantId: 'order-1',
+            paidDays: 10,
+            unpaidDays: 0,
+            usedAmount: '133333',
+            gaps: [],
+          },
+        ],
+      },
     });
   });
 
@@ -265,6 +361,7 @@ describe('buildEarlyReturnView', () => {
       await buildEarlyReturnView(
         manager,
         order({ status: 'COMPLETED', serviceEndAt: DAY_10 }),
+        DAY_10,
       ),
     ).toMatchObject({
       refundAmount: '266667',
@@ -279,6 +376,7 @@ describe('buildEarlyReturnView', () => {
       await buildEarlyReturnView(
         manager,
         order({ serviceEndAt: DAY_10, careStartedAt: null }),
+        DAY_10,
       ),
     ).toBeNull();
   });
@@ -299,6 +397,7 @@ describe('buildSettlementPreview', () => {
       platformFee: '24000',
       declaredDepositReturned: '300000',
       securityDepositReturned: '3400000',
+      pendingFeedback: false,
     });
   });
 
@@ -310,6 +409,7 @@ describe('buildSettlementPreview', () => {
       platformFee: '72000',
       declaredDepositReturned: '300000',
       securityDepositReturned: '3400000',
+      pendingFeedback: false,
     });
   });
 

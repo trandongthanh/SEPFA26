@@ -382,3 +382,36 @@ export function customerReceivesExtra(
     input.compensation
   );
 }
+
+/**
+ * Hàm tính dòng "khách nhận tổng cộng" cho MỌI đề nghị / kết quả tranh chấp của một đơn (DisputesService
+ * `receivesCalculator` gọi): luôn qua `customerReceivesExtra` (chia thử hai lần bằng hàm chia tiền thật). Dữ liệu lệch
+ * tới mức hàm chia tiền ném RangeError → công thức thường, không làm hỏng màn tranh chấp.
+ */
+export function disputeReceivesCalculator(
+  settlement: CustomerReceivesExtraInput['settlement'],
+  labor: Pick<OrderLaborTerms, 'endedEarly' | 'refund' | 'pickupFeeToCustomer'>,
+): (refund: bigint, compensation: bigint, verdictFault?: boolean) => bigint {
+  // KHÔNG có lối tắt `customerReceives` cho đơn chăm đủ gói: đơn có cây bị từ chối lúc nhận thì 6% làm tròn MỘT lần
+  // trên (phần chênh + R) → lối tắt lệch 1 đồng (300.001 cho 2 cây, từ chối B, R 100.008: đúng 106.009, lối tắt
+  // 106.008). Đơn thường hai cách ra cùng số.
+  return (refund, compensation, verdictFault = false) => {
+    try {
+      return customerReceivesExtra({
+        settlement,
+        autoRefund: labor.refund,
+        refund,
+        compensation,
+        // Trước = cờ của lịch ô (qua cửa); sau = thêm 60.000 khi Admin phán ≥ 1 cây lỗi ở đơn dừng sớm.
+        pickupFeeToCustomerBefore: labor.pickupFeeToCustomer,
+        pickupFeeToCustomerAfter:
+          labor.pickupFeeToCustomer || (labor.endedEarly && verdictFault),
+      });
+    } catch (error) {
+      if (error instanceof RangeError) {
+        return customerReceives(refund, compensation);
+      }
+      throw error;
+    }
+  };
+}

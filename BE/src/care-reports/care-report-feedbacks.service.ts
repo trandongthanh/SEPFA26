@@ -11,16 +11,18 @@ import {
   DataSource,
   EntityManager,
   In,
-  Not,
   QueryFailedError,
   Repository,
   SelectQueryBuilder,
 } from 'typeorm';
 import { CustomerProfile } from '../customers/entities/customer-profile.entity';
 import { NotificationsService } from '../notifications/notifications.service';
+import { loadCaredPlantIds } from '../orders/cared-plants';
 import { Plant } from '../orders/entities/plant.entity';
 import { ServiceOrder } from '../orders/entities/service-order.entity';
+import { markFaultExit, notifyBecameFaultExit } from '../orders/fault-exit';
 import { formatVnHourDay } from '../orders/return-deadlines';
+import { loadLaborFacts } from '../payments/settle-order';
 import { hasMonitoringRules } from '../providers/care-plan';
 import { ProviderProfile } from '../providers/entities/provider-profile.entity';
 import { toFeedbackView } from './care-report-feedback.view';
@@ -38,6 +40,8 @@ import {
   checkFeedbackReply,
   classifyOnReply,
   FEEDBACK_ADMIN_REMIND_BEFORE_MS,
+  FEEDBACK_EXIT_REMIND_BEFORE_MS,
+  FEEDBACK_EXIT_RIGHT_MS,
   FEEDBACK_PART_LABELS,
   FEEDBACK_REPLY_REMIND_BEFORE_MS,
   isAwaitingReply,
@@ -58,7 +62,12 @@ const FEEDBACK_SWEEP_BATCH = 50;
 // Vườn trả lời / Admin phán được khi đơn đang chăm hoặc vườn đã mở phiên trả (đơn rời IN_CARE lúc BẮT ĐẦU trả).
 const REPLY_STATUSES = ['IN_CARE', 'RETURN_IN_PROGRESS'] as const;
 
-const READ_RELATIONS = { plants: { plant: true }, photos: true } as const;
+// serviceOrder: view cần hạn chăm để chặn `exitRightUntil` (không trả entity đơn ra ngoài).
+const READ_RELATIONS = {
+  plants: { plant: true },
+  photos: true,
+  serviceOrder: true,
+} as const;
 
 type Notify = () => Promise<void>;
 
@@ -82,7 +91,8 @@ export async function hasFeedbackAwaitingReply(
 }
 
 /**
- * Khách phản ánh báo cáo kỳ → vườn giải trình / kháng → Admin phán (PR1, chốt 18/12/2026). CHƯA đổi tiền.
+ * Khách phản ánh báo cáo kỳ → vườn giải trình / kháng → Admin phán (PR1, chốt 18/12/2026). PR2: dòng thành lỗi vườn
+ * → ô không trả công + quyền lấy cây về 48 giờ (`onFaultRecorded`); tiền tính ở payments/settle-order.ts.
  * Luật ở feedback.rules.ts (hàm thuần). Thứ tự khoá mọi nơi: ĐƠN → PHẢN ÁNH (khách gửi, vườn trả lời, Admin phán,
  * bộ quét) → hai thao tác chạm cùng đơn luôn nối đuôi nhau. Thông báo: SYSTEM_ANNOUNCEMENT + metadata.event,
  * gửi SAU khi transaction xong.
@@ -164,13 +174,10 @@ export class CareReportFeedbacksService {
           throw new ConflictException(error);
         }
 
-        const cared = await manager.find(Plant, {
-          where: { serviceOrderId: order.id, handoverDecision: Not('REJECT') },
-          select: { id: true },
-        });
+        // Cùng định nghĩa "cây đang chăm" với lịch ô (orders/cared-plants.ts) — lệch nhau thì hàm gốc ném lỗi.
         const plantError = checkFeedbackPlants(
           dto.plants,
-          cared.map((plant) => plant.id),
+          await loadCaredPlantIds(manager, order.id),
         );
         if (plantError) {
           throw new BadRequestException(plantError);
@@ -265,6 +272,8 @@ export class CareReportFeedbacksService {
       found.createdAt,
     );
 
+    const notices: Notify[] = [];
+    let appealedAny = false;
     await this.dataSource.transaction(async (manager) => {
       const locked = await manager.findOne(ServiceOrder, {
         where: { id: order.id },
@@ -279,6 +288,7 @@ export class CareReportFeedbacksService {
       }
       const now = new Date();
       this.assertReplyState(locked, feedback, now);
+      let faultAny = false;
       await this.assertPhotosNotReused(manager, order.id, urls, keyOf);
 
       const rows = await manager.find(CareReportFeedbackPlant, {
@@ -298,6 +308,8 @@ export class CareReportFeedbacksService {
           appealed,
           now,
         );
+        faultAny ||= result.outcome === 'FAULT';
+        appealedAny ||= result.outcome === 'PENDING_ADMIN';
         await manager.update(
           CareReportFeedbackPlant,
           { id: row.id },
@@ -328,6 +340,11 @@ export class CareReportFeedbacksService {
         { id: feedbackId },
         { repliedAt: now, replyNote: dto.note },
       );
+      // Vườn nhận lỗi (không kháng) → mốc lỗi F = now: tính lại cửa "lấy cây về vì vườn có lỗi".
+      if (faultAny) {
+        const notify = await this.onFaultRecorded(manager, locked, now);
+        if (notify) notices.push(notify);
+      }
     });
 
     const feedback = await this.load(feedbackId);
@@ -339,6 +356,20 @@ export class CareReportFeedbacksService {
       refId: order.id,
       metadata: this.metadata('CARE_FEEDBACK_REPLIED', order, feedback),
     });
+    // Vườn kháng → báo Admin NGAY (không chờ còn 24 giờ): hạn 72 giờ giờ đã dính tiền (trần ô gạch khi phán trễ).
+    if (appealedAny) {
+      await this.notifications?.notifyAdminsSafe({
+        type: 'SYSTEM_ANNOUNCEMENT',
+        title: `Vườn kháng phản ánh — đơn ${order.orderCode}`,
+        body: `Vườn kháng phản ánh báo cáo kỳ ${feedback.periodIndex} của đơn ${order.orderCode}. Vui lòng phán trong 72 giờ; phán trễ thì vườn không chịu các ngày quá hạn.`,
+        refEntity: 'ORDER',
+        refId: order.id,
+        metadata: this.metadata('CARE_FEEDBACK_APPEALED', order, feedback),
+      });
+    }
+    for (const notify of notices) {
+      await notify();
+    }
     return toFeedbackView(feedback, new Date());
   }
 
@@ -369,9 +400,13 @@ export class CareReportFeedbacksService {
                   WHERE p.feedback_id = f.id AND p.outcome = 'PENDING_ADMIN')`,
       );
     } else if (query.status === 'SILENT') {
-      qb.andWhere('f.repliedAt IS NULL').andWhere('f.replyDueAt < :now', {
-        now,
-      });
+      // Bỏ phản ánh mà mọi dòng đã được Admin phán (không còn việc để làm).
+      qb.andWhere('f.repliedAt IS NULL')
+        .andWhere('f.replyDueAt < :now', { now })
+        .andWhere(
+          `EXISTS (SELECT 1 FROM care_report_feedback_plants p
+                    WHERE p.feedback_id = f.id AND p.resolved_at IS NULL)`,
+        );
     }
     const [rows, total] = await qb
       .select('f.id')
@@ -385,7 +420,7 @@ export class CareReportFeedbacksService {
       ids.length > 0
         ? await this.feedbackRepo.find({
             where: { id: In(ids) },
-            relations: { ...READ_RELATIONS, serviceOrder: true },
+            relations: READ_RELATIONS,
           })
         : [];
     const byId = new Map(feedbacks.map((feedback) => [feedback.id, feedback]));
@@ -438,6 +473,15 @@ export class CareReportFeedbacksService {
         where: { feedbackId },
       });
       const rowOf = new Map(rows.map((row) => [row.plantId, row]));
+      // Đơn đã hoàn tất = tiền đã chia → dòng còn chờ Admin không phán được nữa (phán bây giờ lệch với tiền đã chia).
+      if (
+        locked.status === 'COMPLETED' &&
+        dto.plants.some(
+          (input) => rowOf.get(input.plantId)?.outcome === 'PENDING_ADMIN',
+        )
+      ) {
+        throw new ConflictException('CARE_FEEDBACK_ORDER_COMPLETED');
+      }
       const actions = dto.plants.map((input) => {
         const row = rowOf.get(input.plantId);
         if (!row) {
@@ -456,9 +500,18 @@ export class CareReportFeedbacksService {
         return { row, action };
       });
 
-      if (isSilent(feedback, now) && feedback.silentRecordedAt === null) {
-        const notify = await this.applySilence(manager, locked, feedback, now);
-        notices.push(notify);
+      // Phản ánh im lặng bộ quét chưa ghi: đóng băng mốc im lặng TRƯỚC, ghi phán quyết, rồi MỚI tính cửa — tính cửa
+      // giữa chừng (lúc mọi dòng tạm là FAULT) sẽ báo khách "được lấy cây về vì vườn có lỗi" cho cả dòng Admin vừa
+      // lật thành không lỗi; khách tin, bấm, bị tính lấy về thường (đơn mẫu mất 95.333).
+      const silencing =
+        isSilent(feedback, now) && feedback.silentRecordedAt === null;
+      const silencedPlantIds = silencing
+        ? rows
+            .filter((row) => row.outcome === 'PENDING_REPLY')
+            .map((row) => row.plantId)
+        : [];
+      if (silencing) {
+        await this.freezeSilence(manager, feedback, now);
       }
       for (const { row, action } of actions) {
         await manager.update(
@@ -472,6 +525,24 @@ export class CareReportFeedbacksService {
             adminNote: dto.note,
           },
         );
+      }
+      // Báo "vườn im lặng" chỉ khi còn cây im lặng mà Admin không lật trong lần phán này.
+      const clearedNow = new Set(
+        actions
+          .filter(({ action }) => action.outcome !== 'FAULT')
+          .map(({ row }) => row.plantId),
+      );
+      if (silencedPlantIds.some((plantId) => !clearedNow.has(plantId))) {
+        notices.push(this.silenceNotice(locked, feedback));
+      }
+      // Admin phán lỗi dòng kháng (F = now) / còn dòng im lặng là lỗi → tính lại cửa trên DB ĐÃ có phán quyết;
+      // `onFaultRecorded` chỉ báo khi còn dòng lỗi dùng được quyền lấy về.
+      if (
+        silencing ||
+        actions.some(({ action }) => action.setFaultAt !== null)
+      ) {
+        const notify = await this.onFaultRecorded(manager, locked, now);
+        if (notify) notices.push(notify);
       }
     });
 
@@ -660,7 +731,216 @@ export class CareReportFeedbacksService {
         : Promise.resolve();
   }
 
+  /**
+   * Ứng viên nhắc khách "quyền lấy cây về vì vườn có lỗi sắp hết": hạn quyền của TỪNG dòng FAULT là
+   * rightEnd = min(F + 48 giờ, hạn chăm) (cửa vì phản ánh đóng ở hạn chăm); nhắc khi rightEnd − 12 giờ ≤ now < rightEnd,
+   * chưa nhắc; đơn đang chăm, chưa bấm lấy về, chưa có lần vắng. Mỗi đơn 1 ứng viên.
+   * Vd hạn chăm 08:00 31/12, F = 10:00 30/12 → rightEnd 08:00 31/12 → nhắc từ 20:00 30/12 (không phải F + 36 giờ —
+   * mốc đó rơi sau hạn chăm nên trước đây khách không bao giờ được nhắc).
+   */
+  async exitReminderCandidates(
+    now: Date,
+  ): Promise<{ id: string; orderId: string }[]> {
+    const rightEnd = `LEAST(p.fault_at + make_interval(secs => :rightSecs), o.care_due_at)`;
+    const rows = await this.dataSource
+      .getRepository(CareReportFeedbackPlant)
+      .createQueryBuilder('p')
+      .innerJoin(CareReportFeedback, 'f', 'f.id = p.feedback_id')
+      .innerJoin(ServiceOrder, 'o', 'o.id = f.service_order_id')
+      .select('f.service_order_id', 'orderId')
+      .addSelect(`MIN(${rightEnd})`, 'firstRightEnd')
+      .where(`p.outcome = 'FAULT'`)
+      .andWhere('p.exit_reminded_at IS NULL')
+      .andWhere('p.fault_at IS NOT NULL')
+      .andWhere(`${rightEnd} > :now`)
+      .andWhere(`${rightEnd} - make_interval(secs => :remindSecs) <= :now`)
+      .andWhere(`o.status = 'IN_CARE'`)
+      .andWhere('o.service_end_at IS NULL')
+      .andWhere('o.customer_absent_count = 0')
+      .andWhere('o.care_due_at > :now')
+      .setParameters({
+        now,
+        rightSecs: FEEDBACK_EXIT_RIGHT_MS / 1000,
+        remindSecs: FEEDBACK_EXIT_REMIND_BEFORE_MS / 1000,
+      })
+      .groupBy('f.service_order_id')
+      .orderBy(`MIN(${rightEnd})`, 'ASC')
+      .limit(FEEDBACK_SWEEP_BATCH)
+      .getRawMany<{ orderId: string }>();
+    return rows.map((row) => ({ id: row.orderId, orderId: row.orderId }));
+  }
+
+  /**
+   * Nhắc khách 1 lần mỗi lượt cho một đơn: khoá ĐƠN, kiểm lại điều kiện, ghi exit_reminded_at cho mọi dòng sắp hết.
+   * Hạn in trong thông báo = hạn SỚM NHẤT của chính các dòng sắp hết (không phải hạn muộn nhất của cả đơn): quyền
+   * 48 giờ tính riêng từng dòng — dòng quá hạn thì cây đó chỉ còn gạch kỳ của nó dù cửa còn mở nhờ cây khác.
+   * Vd cây A lỗi kỳ 1 lúc 09:00 04/12 (hết 09:00 06/12), cây B lỗi kỳ 2 lúc 20:00 05/12 (hết 20:00 07/12): nhắc lúc
+   * 21:00 05/12 ghi "cây A (kỳ 1) … tới 09:00 06/12", không ghi 20:00 07/12.
+   * Bên khác đã làm (khách vừa bấm, vườn báo vắng, hết quyền) → false.
+   */
+  async remindFeedbackExit(
+    manager: EntityManager,
+    orderId: string,
+    now: Date,
+  ): Promise<false | Notify> {
+    const order = await manager.findOne(ServiceOrder, {
+      where: { id: orderId },
+      lock: { mode: 'pessimistic_write' },
+    });
+    if (
+      !order ||
+      order.status !== 'IN_CARE' ||
+      order.serviceEndAt !== null ||
+      order.customerAbsentCount > 0 ||
+      !order.careDueAt ||
+      now.getTime() >= order.careDueAt.getTime()
+    ) {
+      return false;
+    }
+    const dueMs = order.careDueAt.getTime();
+    const feedbacks = await manager.find(CareReportFeedback, {
+      where: { serviceOrderId: order.id },
+      lock: { mode: 'pessimistic_write' },
+      order: { id: 'ASC' },
+    });
+    const periodOf = new Map(
+      feedbacks.map((feedback) => [feedback.id, feedback.periodIndex]),
+    );
+    const rows =
+      feedbacks.length > 0
+        ? await manager.find(CareReportFeedbackPlant, {
+            where: {
+              feedbackId: In(feedbacks.map((feedback) => feedback.id)),
+              outcome: 'FAULT',
+            },
+          })
+        : [];
+    const untilOf = (row: CareReportFeedbackPlant) =>
+      Math.min(row.faultAt!.getTime() + FEEDBACK_EXIT_RIGHT_MS, dueMs);
+    const due = rows.filter((row) => {
+      if (row.exitRemindedAt !== null || row.faultAt === null) return false;
+      const until = untilOf(row);
+      return (
+        now.getTime() >= until - FEEDBACK_EXIT_REMIND_BEFORE_MS &&
+        now.getTime() < until
+      );
+    });
+    if (due.length === 0) {
+      return false;
+    }
+    await manager.update(
+      CareReportFeedbackPlant,
+      { id: In(due.map((row) => row.id)) },
+      { exitRemindedAt: now },
+    );
+    const exitRightUntil = new Date(Math.min(...due.map(untilOf)));
+    const plants = await manager.find(Plant, {
+      where: { id: In(due.map((row) => row.plantId)) },
+      select: { id: true, name: true },
+    });
+    const nameOf = new Map(plants.map((plant) => [plant.id, plant.name]));
+    const items = due
+      .map((row) => ({
+        plantId: row.plantId,
+        plantName: nameOf.get(row.plantId) ?? null,
+        periodIndex: periodOf.get(row.feedbackId) ?? null,
+        exitRightUntil: new Date(untilOf(row)),
+      }))
+      .sort(
+        (a, b) =>
+          a.exitRightUntil.getTime() - b.exitRightUntil.getTime() ||
+          a.plantId.localeCompare(b.plantId),
+      );
+    const label = items
+      .map(
+        (item) =>
+          `cây ${item.plantName ?? 'không tên'}${item.periodIndex !== null ? ` (kỳ ${item.periodIndex})` : ''}`,
+      )
+      .join(', ');
+    return () =>
+      this.notifications
+        ? this.notifications.notifyOrderCustomerSafe(order, {
+            type: 'SYSTEM_ANNOUNCEMENT',
+            title: `Sắp hết quyền lấy cây về vì vườn có lỗi — đơn ${order.orderCode}`,
+            body: `Quyền lấy cây về vì lỗi vườn ở ${label} còn tới ${formatVnHourDay(exitRightUntil)}: lấy cây về trước mốc này thì nhận lại phí lấy cây và vườn không được trả công cây đó từ kỳ bị phản ánh; xem số tiền ở màn lấy cây về.`,
+            refEntity: 'ORDER',
+            refId: order.id,
+            metadata: {
+              event: 'CARE_FEEDBACK_EXIT_REMINDER',
+              orderId: order.id,
+              orderCode: order.orderCode,
+              exitRightUntil: exitRightUntil.toISOString(),
+              plants: items.map((item) => ({
+                plantId: item.plantId,
+                periodIndex: item.periodIndex,
+                exitRightUntil: item.exitRightUntil.toISOString(),
+              })),
+            },
+          })
+        : Promise.resolve();
+  }
+
   // ======================== nội bộ ========================
+
+  /**
+   * Sau khi một dòng thành lỗi vườn (vườn trả lời không kháng / im lặng / Admin phán lỗi), cùng transaction đã khoá
+   * đơn: tính lại cửa "lấy cây về vì vườn có lỗi" (dòng còn chờ coi như không lỗi).
+   *  - Khách ĐÃ bấm lấy về và lần đó giờ thoả quyền 48 giờ (kể cả bấm trước F) → `markFaultExit` (fault_exit_at,
+   *    vườn +1 bỏ đơn đúng 1 lần) → báo 2 bên EARLY_RETURN_BECAME_FAULT_EXIT (chỉ lần đầu).
+   *  - Chưa bấm, cửa vì phản ánh dùng được (đang chăm, trước hạn chăm, chưa có lần vắng) → báo khách
+   *    CARE_FEEDBACK_EXIT_RIGHT kèm hạn (không ghi số tiền).
+   * Trả hàm gửi thông báo (gọi SAU commit) hoặc null.
+   */
+  private async onFaultRecorded(
+    manager: EntityManager,
+    order: ServiceOrder,
+    now: Date,
+  ): Promise<Notify | null> {
+    if (!order.careStartedAt) {
+      return null;
+    }
+    if (order.serviceEndAt !== null) {
+      const facts = await loadLaborFacts(manager, order, now, {
+        pendingAs: 'NOT_FAULT',
+      });
+      if (!facts.faultExit || !facts.faultExitMoment) {
+        return null;
+      }
+      if (!(await markFaultExit(manager, order, facts.faultExitMoment))) {
+        return null;
+      }
+      const info = {
+        faultExitAt: facts.faultExitMoment,
+        reasons: facts.reasons,
+      };
+      return () => notifyBecameFaultExit(this.notifications, order, info);
+    }
+    if (order.status !== 'IN_CARE' || order.customerAbsentCount > 0) {
+      return null;
+    }
+    const { feedbackExitUntil } = await loadLaborFacts(manager, order, now, {
+      pendingAs: 'NOT_FAULT',
+    });
+    if (!feedbackExitUntil) {
+      return null;
+    }
+    return () =>
+      this.notifications
+        ? this.notifications.notifyOrderCustomerSafe(order, {
+            type: 'SYSTEM_ANNOUNCEMENT',
+            title: `Bạn được lấy cây về vì vườn có lỗi — đơn ${order.orderCode}`,
+            body: `Bạn được lấy cây về tới ${formatVnHourDay(feedbackExitUntil)} và nhận lại phí lấy cây; xem số tiền ở màn lấy cây về.`,
+            refEntity: 'ORDER',
+            refId: order.id,
+            metadata: {
+              event: 'CARE_FEEDBACK_EXIT_RIGHT',
+              orderId: order.id,
+              orderCode: order.orderCode,
+              exitRightUntil: feedbackExitUntil.toISOString(),
+            },
+          })
+        : Promise.resolve();
+  }
 
   private async candidates(
     build: (
@@ -699,7 +979,7 @@ export class CareReportFeedbacksService {
 
   /**
    * Ghi "vườn im lặng": silent_recorded_at = now; dòng còn PENDING_REPLY → FAULT, mốc lỗi = hạn trả lời
-   * (kể cả cây có bộ phận trong cờ). Trả hàm gửi thông báo cho hai bên.
+   * (kể cả cây có bộ phận trong cờ). Trả hàm gửi thông báo cho hai bên (bộ quét gọi).
    */
   private async applySilence(
     manager: EntityManager,
@@ -707,6 +987,22 @@ export class CareReportFeedbacksService {
     feedback: CareReportFeedback,
     now: Date,
   ): Promise<Notify> {
+    await this.freezeSilence(manager, feedback, now);
+    // Mốc lỗi F = hạn trả lời: tính lại cửa "lấy cây về vì vườn có lỗi" (đơn đã bấm → có thể thành qua cửa).
+    const exitNotify = await this.onFaultRecorded(manager, order, now);
+    const silenceNotify = this.silenceNotice(order, feedback);
+    return async () => {
+      await silenceNotify();
+      await exitNotify?.();
+    };
+  }
+
+  /** Chỉ phần ghi DB của "vườn im lặng" (không tính cửa, không báo) — Admin phán ngay sau đó dùng riêng. */
+  private async freezeSilence(
+    manager: EntityManager,
+    feedback: CareReportFeedback,
+    now: Date,
+  ): Promise<void> {
     await manager.update(
       CareReportFeedback,
       { id: feedback.id },
@@ -725,6 +1021,12 @@ export class CareReportFeedbacksService {
       .andWhere(`outcome = 'PENDING_REPLY'`)
       .andWhere('fault_at IS NULL')
       .execute();
+  }
+
+  private silenceNotice(
+    order: ServiceOrder,
+    feedback: CareReportFeedback,
+  ): Notify {
     const metadata = this.metadata('CARE_FEEDBACK_SILENT', order, feedback);
     return () =>
       this.notifications

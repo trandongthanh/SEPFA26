@@ -57,7 +57,9 @@ import { HandoverObjectionPhoto } from './entities/handover-objection-photo.enti
 import { Plant } from './entities/plant.entity';
 import { PlantAssessment } from './entities/plant-assessment.entity';
 import { ServiceAgreement } from './entities/service-agreement.entity';
+
 import { ServiceOrder } from './entities/service-order.entity';
+import { notifyBecameFaultExit } from './fault-exit';
 import {
   finalReportPending,
   notifyMissedReports,
@@ -1256,7 +1258,7 @@ export class HandoverService {
       throw new InternalServerErrorException('HANDOVER_NOT_FOUND');
     }
 
-    const result = await this.dataSource.transaction(async (manager) => {
+    const outcome = await this.dataSource.transaction(async (manager) => {
       const locked = await this.orderState.transition(
         manager,
         order.id,
@@ -1268,7 +1270,7 @@ export class HandoverService {
         handover.id,
         'CONFIRMED',
       );
-      await settleOrder(
+      const { becameFaultExit } = await settleOrder(
         manager,
         locked,
         completedAt,
@@ -1277,8 +1279,20 @@ export class HandoverService {
       // Route của KHÁCH → chỉ trả phần khách được thấy (cùng hình dạng `settlement` trong chi tiết đơn);
       // phí 12%, phí nền tảng, số vườn nhận không trả ở đây.
       const settlement = await loadCustomerSettlement(manager, locked.id);
-      return { status: locked.status, completedAt, settlement };
+      return {
+        response: { status: locked.status, completedAt, settlement },
+        becameFaultExit,
+      };
     });
+    // Lúc chia vừa ghi lần lấy về thành "qua cửa" (dòng im lặng bộ quét chưa kịp ghi) → báo hai bên.
+    if (outcome.becameFaultExit) {
+      await notifyBecameFaultExit(
+        this.notifications,
+        order,
+        outcome.becameFaultExit,
+      );
+    }
+    const result = outcome.response;
 
     await this.notifications?.notifyOrderProviderSafe(order, {
       type: 'ORDER_COMPLETED',

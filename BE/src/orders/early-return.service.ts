@@ -14,10 +14,13 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { hasMonitoringRules } from '../providers/care-plan';
 import { ProviderProfile } from '../providers/entities/provider-profile.entity';
 import { CareReport } from '../care-reports/entities/care-report.entity';
+import { loadLaborFacts } from '../payments/settle-order';
 import type { ReportPeriodView } from '../care-reports/report-windows';
 import { expireAddon } from './addon-expiry';
 import { refundPaidAddon } from './addon-refund';
 import { buildEarlyReturnView } from './early-return-view';
+import { markFaultExit } from './fault-exit';
+import type { ExitReason } from './labor-facts';
 import { providerFaultStatus } from './provider-fault';
 import { notifyMissedReports, recordClosedMisses } from './report-misses';
 import {
@@ -64,112 +67,57 @@ export class EarlyReturnService {
   ) {}
 
   /**
-   * POST /orders/:orderId/early-return — khách bấm "lấy cây về sớm" (không rút lại được).
-   * Một transaction, khoá ĐƠN rồi mới khoá các ĐỀ XUẤT add-on (cùng thứ tự webhook tiền add-on):
-   *  1. Đơn của khách (không phải → 404 ORDER_NOT_FOUND); status IN_CARE (khác → 409 INVALID_STATE_TRANSITION).
-   *  2. serviceEndAt đã có → 409 EARLY_RETURN_ALREADY_REQUESTED; now ≥ careDueAt → 409 CARE_ALREADY_DUE;
-   *     đã có lần báo vắng → 409 RETURN_ABSENCE_PENDING (khách phải chọn lại giờ giao).
-   *  3. Add-on PAID (chưa DONE): mỗi cái đúng 1 quyết định; thiếu / trùng / addonId lạ → 400 ADDON_DECISION_REQUIRED.
-   *  4. Add-on PENDING / ACCEPTED → EXPIRED lý do EARLY_RETURN.
-   *  5. CANCEL → hoàn ngay (giá + 6%); KEEP → giữ PAID (vườn làm nốt; chưa xong lúc return/start thì tự hoàn).
-   *  6. Ghi serviceEndAt = max(now, careStartedAt), returnDueAt = now + 24 giờ, returnRemindedAt = null.
-   * `now` lấy SAU khi khoá đơn (chờ khoá lâu cũng không dùng mốc cũ); max(...) chống lệch đồng hồ vài ms giữa
-   * máy chủ và DB làm serviceEndAt < careStartedAt (earlyReturnRefundForOrder sẽ ném RangeError lúc chia tiền).
-   * Đơn mẫu: bấm 14:00 10/12 → hạn vườn trả 14:00 11/12; add-on "Thay giá thể" 100.000 chọn Huỷ → hoàn 106.000.
+   * POST /orders/:orderId/early-return — khách bấm "lấy cây về" (nút thường, không rút lại được).
+   * Cửa "vườn có lỗi" đang mở → TỰ tính theo cửa (reason PROVIDER_FAULT, chốt 19/12); cửa đóng → lấy về thường.
+   * Sau hạn chăm vẫn bấm được nếu cửa mở vì bỏ báo cáo; còn lại tới hạn chăm → 409 CARE_ALREADY_DUE.
+   * Chi tiết các bước ở `exit`. Đơn mẫu: bấm 14:00 10/12 → hạn vườn trả 14:00 11/12; add-on "Thay giá thể"
+   * 100.000 chọn Huỷ → hoàn 106.000.
    */
-  async request(
+  request(accountId: string, orderId: string, dto: RequestEarlyReturnDto) {
+    return this.exit(accountId, orderId, dto, 'ANY');
+  }
+
+  /**
+   * POST /orders/:orderId/provider-fault-termination — khách đòi điều khoản "lấy cây về vì vườn có lỗi"
+   * (giữ đường dẫn cho app cũ). Cửa mở (bỏ báo cáo liên tiếp ≥ 6 ngày, hoặc phản ánh thành lỗi vườn còn trong
+   * 48 giờ) → như nút thường; cửa đóng → 409 PROVIDER_FAULT_NOT_REACHED (đơn không có luật giám sát →
+   * 409 PROVIDER_FAULT_NOT_SUPPORTED), không ghi gì.
+   * Đơn mẫu bấm 09:00 08/12, bỏ kỳ 1 + 2: khách 455.734 · vườn 23.466 · nền tảng 4.800.
+   */
+  requestProviderFault(
     accountId: string,
     orderId: string,
     dto: RequestEarlyReturnDto,
   ) {
-    const order = await this.getOrderAsCustomer(accountId, orderId);
-    const decisions = dto.addonDecisions ?? [];
-
-    const result = await this.dataSource.transaction(async (manager) => {
-      const locked = await this.orderState.lock(manager, order.id);
-      if (!locked) {
-        throw new NotFoundException('ORDER_NOT_FOUND');
-      }
-      const now = new Date();
-      if (
-        locked.status !== 'IN_CARE' ||
-        !locked.careStartedAt ||
-        !locked.careDueAt
-      ) {
-        throw new ConflictException('INVALID_STATE_TRANSITION');
-      }
-      if (locked.serviceEndAt) {
-        throw new ConflictException('EARLY_RETURN_ALREADY_REQUESTED');
-      }
-      if (now.getTime() >= locked.careDueAt.getTime()) {
-        throw new ConflictException('CARE_ALREADY_DUE');
-      }
-      if (locked.customerAbsentCount > 0) {
-        throw new ConflictException('RETURN_ABSENCE_PENDING');
-      }
-
-      return this.endCareEarly(
-        manager,
-        locked,
-        locked.careStartedAt,
-        accountId,
-        decisions,
-        now,
-        {
-          faultMissedDays: null,
-          addonRefundReason: 'Khách huỷ khi lấy cây về sớm',
-          addonLedgerReason: 'khi lấy cây về sớm',
-        },
-      );
-    });
-
-    await this.notifications?.notifyOrderProviderSafe(order, {
-      type: 'SYSTEM_ANNOUNCEMENT',
-      title: `Khách lấy cây về sớm — đơn ${order.orderCode}`,
-      body: `Khách đã yêu cầu lấy cây về sớm cho đơn ${order.orderCode}. Vui lòng liên hệ khách và chốt biên bản trả cây trước hạn 24 giờ.`,
-      refEntity: 'ORDER',
-      refId: order.id,
-      metadata: {
-        event: 'EARLY_RETURN_REQUESTED',
-        orderId: order.id,
-        orderCode: order.orderCode,
-        returnDueAt: result.returnDueAt.toISOString(),
-      },
-    });
-
-    return {
-      orderId: order.id,
-      serviceEndAt: result.serviceEndAt,
-      returnDueAt: result.returnDueAt,
-      earlyReturn: await buildEarlyReturnView(this.dataSource.manager, {
-        ...order,
-        serviceEndAt: result.serviceEndAt,
-      }),
-      refundedAddons: result.refundedAddons,
-    };
+    return this.exit(accountId, orderId, dto, 'FAULT_ONLY');
   }
 
   /**
-   * POST /orders/:orderId/provider-fault-termination — khách chấm dứt do vườn vi phạm (bỏ báo cáo kỳ liên tiếp
-   * ≥ 6 ngày, anh chốt 17/12). Một transaction, khoá ĐƠN, `now` lấy sau khoá:
-   *  1. Đơn của khách (404 ORDER_NOT_FOUND); IN_CARE (409 INVALID_STATE_TRANSITION); chưa lấy sớm
-   *     (409 EARLY_RETURN_ALREADY_REQUESTED); chưa có lần vắng (409 RETURN_ABSENCE_PENDING). KHÔNG chặn hạn chăm:
-   *     đã quá hạn mà vườn chưa bắt đầu trả cây vẫn bấm được (bỏ kỳ cuối gói). Đơn không có luật giám sát
-   *     (đặt trước 13/12) → 409 PROVIDER_FAULT_NOT_SUPPORTED.
-   *  2. Kỳ đã nộp (chỉ care_reports) → `providerFaultStatus`: chưa đủ → 409 PROVIDER_FAULT_NOT_REACHED (chưa ghi gì).
-   *  3. Ghi bù kỳ bỏ lỡ bộ quét chưa kịp ghi; add-on như lấy sớm; ghi serviceEndAt, returnDueAt = now + 24 giờ,
-   *     faultMissedDays = tổng ngày mọi kỳ bỏ lỡ; vườn +1 lần bỏ đơn (cancelled_order_count).
-   * Tiền chia lúc đơn kết thúc (early-return.ts `earlyReturnTerms`). Đơn mẫu bấm 09:00 08/12, trừ 6 ngày:
-   * khách 455.734 · vườn 23.466 · nền tảng 4.800.
+   * Một đường bấm lấy về cho cả 2 nút. Một transaction, khoá ĐƠN (thứ tự ĐƠN → ĐỀ XUẤT add-on, như webhook tiền
+   * add-on), `now` lấy SAU khi khoá:
+   *  1. Đơn của khách (404 ORDER_NOT_FOUND) · IN_CARE + có careStartedAt (409 INVALID_STATE_TRANSITION) ·
+   *     chưa bấm (409 EARLY_RETURN_ALREADY_REQUESTED) · chưa có lần vắng (409 RETURN_ABSENCE_PENDING).
+   *  2. Ghi bù kỳ bỏ lỡ bộ quét chưa kịp ghi (cả hai nút) → số trả về khớp lúc chia thật.
+   *  3. Cửa tại T = max(now, careStartedAt): `loadLaborFacts` (dòng phản ánh còn chờ coi như không lỗi).
+   *  4. Cửa đóng: FAULT_ONLY → 409 PROVIDER_FAULT_NOT_SUPPORTED / NOT_REACHED; ANY → now ≥ hạn chăm thì
+   *     409 CARE_ALREADY_DUE, còn lại lấy về thường. Lỗi → cả transaction huỷ (kể cả kỳ bỏ lỡ vừa ghi bù).
+   *  5. Add-on: PAID mỗi cái đúng 1 quyết định (400 ADDON_DECISION_REQUIRED); CANCEL hoàn ngay (giá + 6%);
+   *     PENDING / ACCEPTED → EXPIRED. Ghi serviceEndAt, returnDueAt = now + 24 giờ.
+   *  6. Cửa mở: faultMissedDays = tổng ngày các kỳ bỏ lỡ nếu có lý do MISSED_REPORTS (ngược lại null);
+   *     `markFaultExit` → fault_exit_at = T, vườn +1 bỏ đơn đúng 1 lần.
+   * Sau commit: báo kỳ bỏ lỡ vừa ghi; qua cửa → PROVIDER_FAULT_TERMINATED (2 bên, metadata.reasons);
+   * lấy về thường → EARLY_RETURN_REQUESTED (vườn).
    */
-  async requestProviderFault(
+  private async exit(
     accountId: string,
     orderId: string,
     dto: RequestEarlyReturnDto,
+    mode: 'ANY' | 'FAULT_ONLY',
   ) {
     const order = await this.getOrderAsCustomer(accountId, orderId);
     const decisions = dto.addonDecisions ?? [];
     let missedReports: ReportPeriodView[] = [];
+    let requestNow = new Date();
 
     const result = await this.dataSource.transaction(async (manager) => {
       const locked = await this.orderState.lock(manager, order.id);
@@ -177,6 +125,7 @@ export class EarlyReturnService {
         throw new NotFoundException('ORDER_NOT_FOUND');
       }
       const now = new Date();
+      requestNow = now;
       const careStartedAt = locked.careStartedAt;
       if (locked.status !== 'IN_CARE' || !careStartedAt) {
         throw new ConflictException('INVALID_STATE_TRANSITION');
@@ -187,32 +136,51 @@ export class EarlyReturnService {
       if (locked.customerAbsentCount > 0) {
         throw new ConflictException('RETURN_ABSENCE_PENDING');
       }
-      if (!hasMonitoringRules(locked.packageSnapshot)) {
-        throw new ConflictException('PROVIDER_FAULT_NOT_SUPPORTED');
-      }
-      const submitted = await manager.find(CareReport, {
-        where: { serviceOrderId: locked.id },
-        select: { periodIndex: true },
-      });
-      const status = providerFaultStatus({
-        durationDays: locked.durationDaysSnapshot,
-        reportFrequencyDays: locked.reportFrequencySnapshot,
-        careStartedAt,
-        now,
-        submittedPeriods: submitted.map((report) => report.periodIndex),
-      });
-      if (!status.eligible) {
-        throw new ConflictException('PROVIDER_FAULT_NOT_REACHED');
-      }
 
       // Bộ quét mỗi phút có thể chưa kịp ghi kỳ vừa đóng → ghi bù trong cùng transaction (đơn đã khoá).
       missedReports = await recordClosedMisses(manager, locked, now);
-      await manager.increment(
-        ProviderProfile,
-        { id: locked.providerId },
-        'cancelledOrderCount',
-        1,
+      const serviceEndAt = new Date(
+        Math.max(now.getTime(), careStartedAt.getTime()),
       );
+      const facts = await loadLaborFacts(manager, locked, now, {
+        assumeServiceEndAt: serviceEndAt,
+        pendingAs: 'NOT_FAULT',
+      });
+      const monitored = hasMonitoringRules(locked.packageSnapshot);
+      if (!facts.faultExit) {
+        if (mode === 'FAULT_ONLY') {
+          throw new ConflictException(
+            monitored
+              ? 'PROVIDER_FAULT_NOT_REACHED'
+              : 'PROVIDER_FAULT_NOT_SUPPORTED',
+          );
+        }
+        if (!locked.careDueAt || now.getTime() >= locked.careDueAt.getTime()) {
+          throw new ConflictException('CARE_ALREADY_DUE');
+        }
+      }
+      const missedByDoor = facts.reasons.includes('MISSED_REPORTS');
+      const faultMissedDays = missedByDoor
+        ? facts.orderGaps.reduce(
+            (sum, gap) => sum + (gap.toDay ?? gap.fromDay) - gap.fromDay + 1,
+            0,
+          )
+        : null;
+      let missedRunDays = 0;
+      if (monitored) {
+        const submitted = await manager.find(CareReport, {
+          where: { serviceOrderId: locked.id },
+          select: { periodIndex: true },
+        });
+        missedRunDays = providerFaultStatus({
+          durationDays: locked.durationDaysSnapshot,
+          reportFrequencyDays: locked.reportFrequencySnapshot,
+          careStartedAt,
+          now,
+          submittedPeriods: submitted.map((report) => report.periodIndex),
+        }).missedRunDays;
+      }
+
       const ended = await this.endCareEarly(
         manager,
         locked,
@@ -220,60 +188,132 @@ export class EarlyReturnService {
         accountId,
         decisions,
         now,
-        {
-          faultMissedDays: status.missedDaysTotal,
-          addonRefundReason: 'Khách huỷ khi chấm dứt do vườn vi phạm',
-          addonLedgerReason: 'khi chấm dứt do vườn vi phạm',
-        },
+        facts.faultExit
+          ? {
+              faultMissedDays,
+              addonRefundReason: 'Khách huỷ khi lấy cây về vì vườn có lỗi',
+              addonLedgerReason: 'khi lấy cây về vì vườn có lỗi',
+            }
+          : {
+              faultMissedDays: null,
+              addonRefundReason: 'Khách huỷ khi lấy cây về sớm',
+              addonLedgerReason: 'khi lấy cây về sớm',
+            },
       );
-      return { ...ended, status };
+      let faultExitAt: Date | null = null;
+      if (facts.faultExit) {
+        locked.serviceEndAt = ended.serviceEndAt;
+        await markFaultExit(manager, locked, ended.serviceEndAt);
+        faultExitAt = ended.serviceEndAt;
+      }
+      return {
+        ...ended,
+        faultExit: facts.faultExit,
+        reasons: facts.reasons,
+        faultMissedDays,
+        faultExitAt,
+        missedRunDays,
+        feedbackPeriods: [
+          ...new Set(
+            facts.plantGaps
+              .filter((gap) => gap.withinRight)
+              .map((gap) => gap.periodIndex),
+          ),
+        ].sort((x, y) => x - y),
+      };
     });
 
+    await notifyMissedReports(this.notifications, order, missedReports);
+    if (result.faultExit) {
+      await this.notifyFaultExit(order, result);
+    } else {
+      await this.notifications?.notifyOrderProviderSafe(order, {
+        type: 'SYSTEM_ANNOUNCEMENT',
+        title: `Khách lấy cây về sớm — đơn ${order.orderCode}`,
+        body: `Khách đã yêu cầu lấy cây về sớm cho đơn ${order.orderCode}. Vui lòng liên hệ khách và chốt biên bản trả cây trước hạn 24 giờ.`,
+        refEntity: 'ORDER',
+        refId: order.id,
+        metadata: {
+          event: 'EARLY_RETURN_REQUESTED',
+          orderId: order.id,
+          orderCode: order.orderCode,
+          returnDueAt: result.returnDueAt.toISOString(),
+        },
+      });
+    }
+
+    return {
+      orderId: order.id,
+      serviceEndAt: result.serviceEndAt,
+      returnDueAt: result.returnDueAt,
+      // Dựng từ đơn ĐÃ GHI → khớp khối `earlyReturn` của GET /orders/:orderId.
+      earlyReturn: await buildEarlyReturnView(
+        this.dataSource.manager,
+        {
+          ...order,
+          serviceEndAt: result.serviceEndAt,
+          returnDueAt: result.returnDueAt,
+          faultMissedDays: result.faultMissedDays,
+          faultExitAt: result.faultExitAt,
+        },
+        requestNow,
+      ),
+      refundedAddons: result.refundedAddons,
+    };
+  }
+
+  // Báo 2 bên lần lấy về qua cửa "vườn có lỗi" — câu chữ theo lý do (bỏ báo cáo N ngày liền / phản ánh kỳ k).
+  private async notifyFaultExit(
+    order: ServiceOrder,
+    result: {
+      reasons: ExitReason[];
+      missedRunDays: number;
+      faultMissedDays: number | null;
+      feedbackPeriods: number[];
+      returnDueAt: Date;
+    },
+  ) {
+    const why: string[] = [];
+    if (result.reasons.includes('MISSED_REPORTS')) {
+      why.push(`nhà vườn bỏ báo cáo ${result.missedRunDays} ngày liên tiếp`);
+    }
+    if (result.reasons.includes('CARE_FEEDBACK_FAULT')) {
+      why.push(
+        `phản ánh báo cáo kỳ ${result.feedbackPeriods.join(', ')} thành lỗi vườn`,
+      );
+    }
+    const reasonText = why.join(' và ');
     const metadata = {
       event: 'PROVIDER_FAULT_TERMINATED',
       orderId: order.id,
       orderCode: order.orderCode,
-      missedRunDays: result.status.missedRunDays,
-      missedDaysDeducted: result.status.missedDaysTotal,
+      reasons: result.reasons,
+      missedRunDays: result.missedRunDays,
+      missedDaysDeducted: result.faultMissedDays ?? 0,
       returnDueAt: result.returnDueAt.toISOString(),
     };
-    await notifyMissedReports(this.notifications, order, missedReports);
     await this.notifications?.notifyOrderPartiesSafe(order, {
       customer: {
         type: 'SYSTEM_ANNOUNCEMENT',
-        title: `Đã chấm dứt đơn ${order.orderCode} do vườn vi phạm`,
-        body: `Nhà vườn bỏ báo cáo ${result.status.missedRunDays} ngày liên tiếp nên đơn ${order.orderCode} được chấm dứt. Vườn phải giao trả cây trong 24 giờ; khi đơn kết thúc bạn được hoàn tiền công các ngày chưa chăm và các ngày vườn bỏ báo cáo, kèm phí lấy cây.`,
+        title: `Đã lấy cây về đơn ${order.orderCode} vì vườn có lỗi`,
+        body: `Do ${reasonText}, lần lấy cây về của đơn ${order.orderCode} được tính là do vườn có lỗi. Vườn phải giao trả cây trong 24 giờ; khi đơn kết thúc bạn được hoàn tiền công các ngày chưa chăm và các ngày không được trả công, kèm phí lấy cây.`,
         refEntity: 'ORDER',
         refId: order.id,
         metadata,
       },
       provider: {
         type: 'SYSTEM_ANNOUNCEMENT',
-        title: `Khách chấm dứt đơn ${order.orderCode} do vườn bỏ báo cáo`,
-        body: `Vườn bỏ báo cáo ${result.status.missedRunDays} ngày liên tiếp nên khách đã chấm dứt đơn ${order.orderCode}. Vui lòng giao trả cây và chốt biên bản trước hạn 24 giờ. Vườn không được trả công ${result.status.missedDaysTotal} ngày bỏ báo cáo, mất phí lấy cây và bị ghi 1 lần bỏ đơn.`,
+        title: `Khách lấy cây về đơn ${order.orderCode} vì vườn có lỗi`,
+        body: `Do ${reasonText}, khách đã lấy cây về đơn ${order.orderCode}. Vui lòng giao trả cây và chốt biên bản trước hạn 24 giờ. Vườn không được trả công các ngày bị gạch, mất phí lấy cây và bị ghi 1 lần bỏ đơn.`,
         refEntity: 'ORDER',
         refId: order.id,
         metadata,
       },
     });
-
-    return {
-      orderId: order.id,
-      serviceEndAt: result.serviceEndAt,
-      returnDueAt: result.returnDueAt,
-      // Dựng từ đơn ĐÃ GHI (có faultMissedDays) → khớp khối `earlyReturn` của GET /orders/:orderId.
-      earlyReturn: await buildEarlyReturnView(this.dataSource.manager, {
-        ...order,
-        serviceEndAt: result.serviceEndAt,
-        returnDueAt: result.returnDueAt,
-        faultMissedDays: result.status.missedDaysTotal,
-      }),
-      refundedAddons: result.refundedAddons,
-    };
   }
 
   /**
-   * Phần chung của "lấy cây về sớm" và "chấm dứt do vườn vi phạm" — trong transaction, đơn ĐÃ KHOÁ và đã kiểm:
+   * Phần chung của "lấy cây về thường" và "lấy cây về vì vườn có lỗi" — trong transaction, đơn ĐÃ KHOÁ và đã kiểm:
    * add-on (PAID mỗi cái đúng 1 quyết định Giữ/Huỷ; PENDING/ACCEPTED → EXPIRED lý do EARLY_RETURN), rồi ghi
    * serviceEndAt = max(now, careStartedAt), returnDueAt = now + 24 giờ, faultMissedDays.
    */
