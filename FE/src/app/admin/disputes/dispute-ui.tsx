@@ -6,7 +6,7 @@ import {
   ExclamationCircleOutlined,
   InteractionOutlined,
 } from '@ant-design/icons';
-import type { DisputeOutcome, DisputeStatus, DisputeVerdict } from '@/lib/admin.api';
+import type { DisputeOutcome, DisputeStatus, DisputeVerdict, LaborView } from '@/lib/admin.api';
 import { getApiErrorCode } from '@/lib/api';
 
 export const formatVnd = (value: string | number | null | undefined) =>
@@ -28,9 +28,9 @@ const toBig = (value: string | number | null | undefined): bigint => {
 
 export interface VerdictPreview {
   faultyCount: number;
-  // Tiền công hoàn cho mỗi cây lỗi: đơn chăm đủ gói = công chốt ÷ số cây đang chăm, đơn lấy sớm = phần công đã dùng của 1 cây.
-  refundPerPlant: string;
-  // true khi mọi cây đang chăm đều lỗi → R = trọn tiền công (đơn lấy sớm: trọn phần đã dùng), không mất phần lẻ.
+  // Công từng cây lỗi (labor.plants[].usedAmount) — hiện "Tên cây: số" trong bảng xác nhận.
+  faultyPlants: { plantId: string; usedAmount: string }[];
+  // true khi mọi cây còn ngày trả công đều lỗi → R = trọn labor.usedAmount, không mất phần lẻ.
   refundIsFullUsed: boolean;
   refund: string;
   refundFee: string;
@@ -38,45 +38,39 @@ export interface VerdictPreview {
   customerReceives: string;
 }
 
-// Dữ liệu đơn khách lấy cây về sớm cần cho việc xem trước (từ order.earlyReturn).
-export interface VerdictPreviewEarlyReturn {
-  usedAmount: string;
-  refundPerPlant: string;
-}
-
 /**
- * Xem trước số tiền khi admin phân xử — chép đúng BE dispute-rules.ts + early-return.ts (orderLaborTerms):
- * computeVerdictAmounts (R = Σ công đã dùng của từng cây vườn có lỗi, C = Σ mức đền cây VALUE_LOST)
- * và customerReceives (R + HALF_UP(6% × R) + C). Tính bằng bigint như BE để khớp từng đồng.
- *   Đơn chăm đủ gói          → công mỗi cây = floor(công chốt ÷ số cây đang chăm) (BR-173, không phải giá gói).
- *   Đơn khách lấy cây về sớm → công mỗi cây = refundPerPlant (phần công ĐÃ DÙNG của cây đó).
- *   Mọi cây đang chăm đều lỗi → R = trọn công chốt (đơn lấy sớm: trọn usedAmount), không để phần lẻ ở lại vườn.
+ * Xem trước số tiền khi admin phân xử — chép đúng BE dispute-rules.ts computeVerdictAmounts (BE 0d061a8):
+ *   R = Σ công của RIÊNG từng cây vườn có lỗi = order.labor.plants[].usedAmount (lịch ô cây × ngày),
+ *   C = Σ mức đền cây VALUE_LOST, khách nhận = R + HALF_UP(6% × R) + C. Tính bằng bigint như BE để khớp từng đồng.
+ *   Mọi cây còn ngày trả công (paidDays > 0) đều lỗi → R = trọn labor.usedAmount, không để phần lẻ ở lại vườn.
  *   Dòng 6% ở đơn lấy sớm BE làm tròn trên (phần chưa dùng + R) nên có thể lệch 1 đồng.
  * Chưa trừ phần BE cắt tiền đền theo số dư tiền bảo đảm (FE không biết số dư) — giao diện ghi chú điều đó.
  */
 export function computeVerdictPreview(
-  finalTotal: string | number | null | undefined,
-  caredPlantCount: number,
-  plants: { verdict: DisputeVerdict | undefined; compensationCap: string | null }[],
-  earlyReturn?: VerdictPreviewEarlyReturn | null,
+  labor: Pick<LaborView, 'usedAmount' | 'plants'> | null | undefined,
+  plants: { plantId: string; verdict: DisputeVerdict | undefined; compensationCap: string | null }[],
 ): VerdictPreview {
-  const cared = caredPlantCount > 0 ? caredPlantCount : 1;
-  const laborTotal = earlyReturn ? toBig(earlyReturn.usedAmount) : toBig(finalTotal);
-  const perPlant = earlyReturn ? toBig(earlyReturn.refundPerPlant) : toBig(finalTotal) / BigInt(cared);
+  const usedOf = new Map((labor?.plants ?? []).map((p) => [p.plantId, p]));
   let compensation = B0;
-  let faultyCount = 0;
+  let refund = B0;
+  const faultyPlants: VerdictPreview['faultyPlants'] = [];
   for (const plant of plants) {
     if (!plant.verdict || plant.verdict === 'NOT_AT_FAULT') continue;
-    faultyCount += 1;
+    const used = usedOf.get(plant.plantId)?.usedAmount ?? '0';
+    faultyPlants.push({ plantId: plant.plantId, usedAmount: used });
+    refund += toBig(used);
     if (plant.verdict === 'VALUE_LOST') compensation += toBig(plant.compensationCap);
   }
-  let refund = BigInt(faultyCount) * perPlant;
-  const refundIsFullUsed = faultyCount > 0 && faultyCount >= cared;
-  if (refundIsFullUsed) refund = laborTotal;
+  const faultyIds = new Set(faultyPlants.map((p) => p.plantId));
+  const refundIsFullUsed =
+    !!labor &&
+    faultyPlants.length > 0 &&
+    labor.plants.every((p) => p.paidDays === 0 || faultyIds.has(p.plantId));
+  if (refundIsFullUsed && labor) refund = toBig(labor.usedAmount);
   const refundFee = (refund * B6 * B2 + B100) / B200; // HALF_UP, giống halfUpPercent của BE
   return {
-    faultyCount,
-    refundPerPlant: perPlant.toString(),
+    faultyCount: faultyPlants.length,
+    faultyPlants,
     refundIsFullUsed,
     refund: refund.toString(),
     refundFee: refundFee.toString(),

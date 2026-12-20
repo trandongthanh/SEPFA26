@@ -38,8 +38,8 @@ interface OrderWithSchedule {
 type AddonLockOrder = {
   status?: string;
   serviceEndAt?: string | null;
-  // Khác null = khách chấm dứt do vườn bỏ báo cáo kỳ (BE f7549c2).
-  faultMissedDays?: number | null;
+  // Khác null = khách lấy về vì vườn có lỗi (bỏ báo cáo / phản ánh — BE 0d061a8).
+  faultExitAt?: string | null;
   customerAbsentCount?: number;
   careDueAt?: string | null;
   durationDaysSnapshot?: number | null;
@@ -58,8 +58,8 @@ const ADDON_RESPOND_MS = 48 * 3600_000;
 export function addonBlockedReason(order: AddonLockOrder | null | undefined): string | null {
   if (!order) return null;
   if (order.serviceEndAt)
-    return order.faultMissedDays != null
-      ? 'Khách đã chấm dứt đơn, không đề xuất thêm dịch vụ được nữa.'
+    return order.faultExitAt
+      ? 'Khách đã lấy cây về vì vườn có lỗi, không đề xuất thêm dịch vụ được nữa.'
       : 'Khách đã bấm lấy cây về sớm, không đề xuất thêm dịch vụ được nữa.';
   if ((order.customerAbsentCount ?? 0) > 0) return 'Vườn đã báo khách vắng, không đề xuất thêm dịch vụ được nữa.';
   if (order.status === 'IN_CARE' && order.careDueAt && new Date(order.careDueAt).getTime() - Date.now() < ADDON_RESPOND_MS) {

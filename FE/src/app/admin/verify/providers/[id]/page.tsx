@@ -433,6 +433,10 @@ export default function AdminProviderDetailPage() {
                         <dd className={`font-medium ${(provider.missedReportCount ?? 0) > 0 ? 'text-[#C0262D]' : 'text-[#1E1B2E]'}`}>
                           {provider.missedReportCount ?? 0} kỳ
                         </dd>
+                        <dt className="text-[#6E6A8A]">Bị phán lỗi</dt>
+                        <dd className={`font-medium ${(provider.faultVerdictCount ?? 0) > 0 ? 'text-[#C0262D]' : 'text-[#1E1B2E]'}`}>
+                          {provider.faultVerdictCount ?? 0} đơn
+                        </dd>
                         <dt className="text-[#6E6A8A]">Ghi chú lần trước</dt>
                         <dd className="font-medium text-[#1E1B2E] break-words">
                           {provider.verificationNote || <span className="italic font-normal text-[#A098C2]">Chưa có</span>}

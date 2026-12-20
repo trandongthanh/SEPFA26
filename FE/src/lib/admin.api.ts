@@ -46,6 +46,8 @@ export interface AdminProviderItem {
   lateReturnCount?: number;
   // Số kỳ báo cáo vườn bỏ lỡ (PR #108; GET /admin/providers và /admin/providers/:id). Chỉ admin thấy.
   missedReportCount?: number;
+  // Số đơn Admin phán ≥ 1 cây vườn có lỗi trong tranh chấp (BE 0d061a8). Chỉ admin thấy.
+  faultVerdictCount?: number;
   // Chỉ có ở GET /admin/providers (danh sách).
   canVerify?: boolean;
   account: AdminAccountInfo | null;
@@ -539,12 +541,43 @@ export interface DisputeHandoverView {
   }[];
 }
 
+// Khối `labor` — lịch ô (cây, ngày) của đơn (BE early-return-view LaborView).
+export interface LaborGap {
+  fromDay: number;
+  toDay: number;
+  // MISSED_REPORT = vườn bỏ báo cáo kỳ (mọi cây) · CARE_FEEDBACK_FAULT = phản ánh thành lỗi vườn (đúng cây).
+  reason: 'MISSED_REPORT' | 'CARE_FEEDBACK_FAULT';
+  periodIndex: number;
+  feedbackId: string | null;
+}
+
+export interface LaborPlant {
+  plantId: string;
+  paidDays: number;
+  unpaidDays: number;
+  usedAmount: string;
+  gaps: LaborGap[];
+}
+
+export interface LaborView {
+  usedDays: number;
+  durationDays: number;
+  plantCount: number;
+  paidPlantDays: number;
+  totalPlantDays: number;
+  usedAmount: string;
+  autoRefund: string;
+  pickupFeeToCustomer: boolean;
+  plants: LaborPlant[];
+}
+
 // Khối "khách lấy cây về sớm" BE trả trong chi tiết tranh chấp (disputes.service getDetail).
 export interface DisputeEarlyReturn {
   serviceEndAt: string;
   usedDays: number;
   durationDays: number;
   usedAmount: string;
+  // Số trung bình BE chỉ giữ cho app cũ — KHÔNG dùng để hoàn (hoàn theo labor.plants[].usedAmount).
   refundPerPlant: string;
   // Chấm dứt do vườn bỏ báo cáo kỳ (BE f7549c2): ngày bị trừ (lấy sớm thường 0) và ngày được trả công.
   missedDays?: number;
@@ -593,10 +626,14 @@ export interface AdminDisputeDetail {
     pickupFee: string | null;
     careStartedAt: string | null;
     careDueAt: string | null;
-    // null = đơn thường (mỗi cây lỗi hoàn trọn basePrice). Có giá trị = khách lấy cây về sớm: mỗi cây lỗi
-    // chỉ hoàn refundPerPlant (phần công ĐÃ DÙNG); mọi cây đang chăm đều lỗi → hoàn trọn usedAmount.
-    // Phần công chưa dùng hệ thống tự hoàn riêng lúc chia tiền, không nằm trong tranh chấp.
+    // null = đơn không dừng sớm. Có giá trị = khách lấy cây về sớm (số ngày, tiền công vườn được tính).
+    // Tiền hoàn mỗi cây lỗi đọc ở `labor`, không ở đây. Phần công chưa dùng hệ thống tự hoàn riêng lúc chia tiền.
     earlyReturn?: DisputeEarlyReturn | null;
+    // Còn dòng phản ánh báo cáo kỳ chờ vườn / chờ Admin → labor, earlyReturn, caps tính như dòng đó là lỗi;
+    // phân xử lúc này bị 409 CARE_FEEDBACK_PENDING.
+    pendingFeedback?: boolean;
+    // Lịch ô (cây, ngày) của đơn (BE 0d061a8): mỗi cây lỗi hoàn labor.plants[].usedAmount của chính cây đó.
+    labor?: LaborView | null;
   };
   customer: { id: string; fullName: string | null; lostDisputeCount: number };
   provider: { id: string; displayName: string | null };
@@ -714,6 +751,8 @@ export interface AbandonReviewDetail {
     platformFee: string;
     declaredDepositReturned: string;
     securityDepositReturned: string;
+    // Còn phản ánh báo cáo kỳ chờ phán → chốt bỏ cây bị 409 CARE_FEEDBACK_PENDING; số trên tính như "không lỗi".
+    pendingFeedback: boolean;
   } | null;
   canAbandon: boolean;
 }

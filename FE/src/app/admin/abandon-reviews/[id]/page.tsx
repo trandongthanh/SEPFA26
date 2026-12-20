@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
+import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { ArrowLeftOutlined, PhoneOutlined, ReloadOutlined, WarningOutlined } from '@ant-design/icons';
 import { Alert, App, Button, Image, Input, Modal, Spin, Tag } from 'antd';
@@ -257,6 +258,9 @@ export default function AdminAbandonReviewDetailPage() {
     // Vườn giữ cây 14 ngày tính từ lúc chốt → ước tính để hiện trước khi bấm.
     const holdUntilPreview = dayjs().add(14, 'day').format('DD/MM/YYYY');
     const s = r.settlementPreview;
+    // BE: chốt bỏ cây chia tiền qua settleOrder → còn phản ánh chờ phán thì 409 CARE_FEEDBACK_PENDING.
+    const pendingFeedback = !!s?.pendingFeedback;
+    const canSubmit = r.canAbandon && !pendingFeedback;
 
     const moneyRow = (label: string, value: string) => (
       <div className="flex justify-between gap-3 text-xs">
@@ -274,7 +278,7 @@ export default function AdminAbandonReviewDetailPage() {
             {o.isEarlyReturn && <EarlyReturnTag />}
             {isAbandoned ? (
               <Tag color="default" className="!rounded-md !m-0">Đã chốt bỏ cây</Tag>
-            ) : r.canAbandon ? (
+            ) : canSubmit ? (
               <Tag color="success" className="!rounded-md !m-0">Đủ điều kiện chốt</Tag>
             ) : (
               <Tag color="warning" className="!rounded-md !m-0">Chưa đủ điều kiện chốt</Tag>
@@ -413,6 +417,14 @@ export default function AdminAbandonReviewDetailPage() {
                       description="Chỉ chốt được khi khách vắng 2 lần, hoặc vắng 1 lần mà quá 48 giờ chưa chọn giờ giao lại, và đơn vẫn đang chăm."
                     />
                   )}
+                  {pendingFeedback && (
+                    <div className="flex items-center justify-between gap-2 flex-wrap rounded-lg bg-[#FFFAEB] px-2.5 py-2">
+                      <span className="text-[11px] font-semibold text-[#B54708] whitespace-nowrap">Còn phản ánh chờ phán</span>
+                      <Link href={`/admin/care-feedbacks/${o.id}?code=${encodeURIComponent(o.orderCode)}`} className="text-[11px] font-bold text-[#6027D2] whitespace-nowrap">
+                        Phán trước →
+                      </Link>
+                    </div>
+                  )}
                   <div className="flex flex-col gap-1.5">
                     <label htmlFor="abandon-note" className="text-xs font-semibold text-[#1E1B2E]">
                       Ghi chú chốt <span className="text-[#C0262D]">*</span>
@@ -423,7 +435,7 @@ export default function AdminAbandonReviewDetailPage() {
                       value={note}
                       onChange={(e) => setNote(e.target.value)}
                       maxLength={ABANDON_NOTE_MAX}
-                      disabled={!r.canAbandon}
+                      disabled={!canSubmit}
                       placeholder="Vd: Đã gọi khách 3 lần ngày 04/12 không nghe máy, nhắn Zalo không phản hồi."
                       className="!rounded-xl"
                     />
@@ -436,7 +448,7 @@ export default function AdminAbandonReviewDetailPage() {
                     danger
                     type="primary"
                     size="large"
-                    disabled={!r.canAbandon || !noteValid}
+                    disabled={!canSubmit || !noteValid}
                     onClick={() => setConfirmOpen(true)}
                     className="!rounded-xl !font-bold"
                   >
