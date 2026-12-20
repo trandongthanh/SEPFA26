@@ -22,6 +22,7 @@ import { HandoverCancelPhoto } from './entities/handover-cancel-photo.entity';
 import { Handover } from './entities/handover.entity';
 import { ServiceOrder } from './entities/service-order.entity';
 import { OrderStateService } from './order-state.service';
+import { type BecameFaultExit, notifyBecameFaultExit } from './fault-exit';
 import { notifyMissedReports, recordClosedMisses } from './report-misses';
 import { PLANT_HOLD_MS, canAbandon } from './return-deadlines';
 import { buildReturnSchedule } from './return-schedule-view';
@@ -222,6 +223,9 @@ export class OrderAbandonService {
   async abandon(adminAccountId: string, orderId: string, dto: AbandonOrderDto) {
     let missedReports: ReportPeriodView[] = [];
     let missedOrder: ServiceOrder | null = null;
+    // Lúc chia vừa ghi lần lấy về thành "qua cửa" → báo hai bên sau commit.
+    let faultExitNotice: { order: ServiceOrder; info: BecameFaultExit } | null =
+      null;
     const result = await this.dataSource.transaction(async (manager) => {
       const locked = await this.orderState.lock(manager, orderId);
       if (!locked) {
@@ -274,7 +278,15 @@ export class OrderAbandonService {
         locked,
         'COMPLETED',
       );
-      await settleOrder(manager, completed, now, disburseHoldMs(this.config));
+      const { becameFaultExit } = await settleOrder(
+        manager,
+        completed,
+        now,
+        disburseHoldMs(this.config),
+      );
+      faultExitNotice = becameFaultExit
+        ? { order: completed, info: becameFaultExit }
+        : null;
       return {
         orderId: completed.id,
         orderCode: completed.orderCode,
@@ -288,6 +300,17 @@ export class OrderAbandonService {
 
     if (missedOrder) {
       await notifyMissedReports(this.notifications, missedOrder, missedReports);
+    }
+    const notice = faultExitNotice as {
+      order: ServiceOrder;
+      info: BecameFaultExit;
+    } | null;
+    if (notice) {
+      await notifyBecameFaultExit(
+        this.notifications,
+        notice.order,
+        notice.info,
+      );
     }
     const metadata = {
       event: 'ORDER_ABANDONED',

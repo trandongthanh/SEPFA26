@@ -35,6 +35,11 @@ import { Plant } from './plant.entity';
   'CHK_service_orders_fault_missed_days',
   `"fault_missed_days" IS NULL OR ("fault_missed_days" >= 0 AND "service_end_at" IS NOT NULL)`,
 )
+// Tên cố định khớp sql/2026-12-20-care-feedback-money.sql.
+@Check(
+  'CHK_service_orders_fault_exit_at',
+  `"fault_exit_at" IS NULL OR "service_end_at" IS NOT NULL`,
+)
 // Bộ quét hạn chạy mỗi phút lọc theo trạng thái (+ giờ hẹn với hạn "vườn không tới") — không quét cả bảng.
 @Index('IDX_service_orders_status_pickup', ['status', 'scheduledPickupAt'])
 // Bộ quét hạn trả cây (nhắc 6 giờ, ghi trễ) lọc đơn IN_CARE / RETURN_IN_PROGRESS theo return_due_at.
@@ -200,11 +205,17 @@ export class ServiceOrder extends BaseEntity {
   @Column({ type: 'timestamptz', name: 'service_end_at', nullable: true })
   serviceEndAt!: Date | null;
 
-  // Khách chấm dứt do vườn vi phạm (bỏ báo cáo kỳ liên tiếp ≥ 6 ngày, sql/2026-12-17-provider-fault-termination.sql):
-  // tổng số ngày các kỳ bỏ lỡ, chụp lúc khách bấm — lúc chia tiền trừ khỏi số ngày trả công vườn + phí lấy cây về
-  // khách (early-return.ts `earlyReturnTerms`). Null = lấy sớm thường / đơn thường.
+  // DẤU "lúc khách bấm lấy về, cửa mở vì bỏ báo cáo liên tiếp ≥ 6 ngày" (sql/2026-12-17-provider-fault-termination.sql):
+  // con số = tổng ngày các kỳ bỏ lỡ lúc bấm, chỉ để hiện và đối chiếu. Từ PR2 tiền KHÔNG đọc con số này (tiền đọc
+  // care_report_misses theo lịch ô, payments/settle-order.ts `loadLaborFacts`). Null = cửa không mở vì bỏ báo cáo.
   @Column({ type: 'int', name: 'fault_missed_days', nullable: true })
   faultMissedDays!: number | null;
+
+  // Lúc lần lấy về được tính là qua cửa "vườn có lỗi" (PR2): = service_end_at khi bấm lúc cửa mở, hoặc = mốc lỗi F
+  // khi khách bấm trước, vườn thành lỗi sau. Ghi đúng 1 lần (orders/fault-exit.ts `markFaultExit`), cùng lúc vườn
+  // +1 bỏ đơn. Null = lấy về thường / chăm đủ gói.
+  @Column({ type: 'timestamptz', name: 'fault_exit_at', nullable: true })
+  faultExitAt!: Date | null;
 
   // Hạn vườn chốt biên bản trả: lúc bấm + 24 giờ, hoặc giờ giao lại khách chọn + 30 phút.
   // Null khi đồng hồ dừng (vườn vừa báo khách vắng, khách chưa chọn giờ) hoặc đơn thường.

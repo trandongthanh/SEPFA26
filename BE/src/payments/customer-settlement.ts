@@ -1,4 +1,5 @@
 import { EntityManager } from 'typeorm';
+import { Dispute } from '../orders/entities/dispute.entity';
 import type { ServiceOrder } from '../orders/entities/service-order.entity';
 import { Disbursement } from './entities/disbursement.entity';
 import { type EscrowBook, EscrowLedger } from './entities/escrow-ledger.entity';
@@ -153,7 +154,8 @@ export async function loadCustomerSettlement(
 /**
  * Phần của VƯỜN sau khi đơn đã chia tiền — cũng chỉ ĐỌC số đã lưu (hoá đơn + lệnh chi PAYOUT).
  * Dùng chung cho chi tiết đơn (vườn xem đơn COMPLETED) và response vườn bấm đồng ý đề nghị tranh chấp.
- * Đơn mẫu: vườn bị trừ 48.000, nhận 412.000. Sau thoả thuận hoàn công 100.000: bị trừ 36.000, nhận 324.000.
+ * Đơn mẫu: vườn bị trừ 48.000, nhận 412.000. Sau thoả thuận hoàn công 100.000: serviceAmount 300.000, bị trừ 36.000,
+ * nhận 324.000.
  * Khách lấy cây về sớm ngày 10/30: serviceAmount 133.333 (chỉ phần công đã dùng — phần chưa dùng 266.667 đã
  * hoàn khách), bị trừ 16.000, nhận 177.333.
  */
@@ -161,6 +163,8 @@ export async function loadProviderSettlement(
   manager: EntityManager,
   order: ServiceOrder,
   customerPart: CustomerSettlement,
+  // MỘT `now` của yêu cầu (nơi gọi truyền) — đơn đã chia nên lịch ô đứng yên, không tự lấy giờ.
+  now: Date,
 ): Promise<ProviderSettlement> {
   // Tuần tự (không Promise.all): `manager` có thể là transaction — một kết nối chỉ chạy một câu một lúc.
   const components = await manager.find(PaymentComponent, {
@@ -183,23 +187,34 @@ export async function loadProviderSettlement(
     'SECURITY',
     'OVERPAY_RETURN',
   );
-  // Cùng hàm gốc ngày-cây với settleOrder → phần tự hoàn khớp số đã chia.
-  const { labor } = await loadOrderLabor(manager, order, new Date());
+  // Cùng hàm gốc lịch ô với settleOrder → phần tự hoàn khớp số đã chia.
+  const { labor } = await loadOrderLabor(manager, order, now);
+  // Tiền công đã hoàn qua tranh chấp (thoả thuận / Admin phán) — đã trừ khỏi lệnh chi PAYOUT lúc chia tiền,
+  // nên giá dịch vụ của vườn cũng phải trừ (trước đây quên → đơn mẫu hoàn 200.000 vẫn hiện 400.000).
+  const disputeRow = await manager
+    .createQueryBuilder(Dispute, 'dispute')
+    .select('COALESCE(SUM(dispute.refund_amount), 0)', 'sum')
+    .where('dispute.service_order_id = :orderId', { orderId: order.id })
+    .andWhere("dispute.status = 'RESOLVED'")
+    .getRawOne<{ sum: string }>();
+  const disputeRefund = BigInt(disputeRow?.sum ?? '0');
   return {
     ...customerPart,
     // Giá dịch vụ đã làm = giá gói chốt + các add-on đã làm; phí 12% cộng từ từng dòng hoá đơn.
     // Trừ phần công tự hoàn (lấy sớm: phần chưa dùng, đã hoàn khách lúc chia tiền) — cùng hàm gốc với
-    // settleOrder nên khớp số đã chia; đơn thường phần này = 0.
+    // settleOrder nên khớp số đã chia; đơn thường phần này = 0. Trừ tiếp tiền công hoàn qua tranh chấp.
     serviceAmount: (
       BigInt(order.finalTotal ?? order.provisionalTotal) -
-      labor.refund +
+      labor.refund -
+      disputeRefund +
       doneAddonAmount
     ).toString(),
     providerFee: components
       .reduce((sum, component) => sum + BigInt(component.providerFee), 0n)
       .toString(),
     providerReceives: payout?.amount ?? '0',
-    // Khách chấm dứt do vườn vi phạm: phí lấy cây về khách (dòng PICKUP_FEE REFUNDED) → vườn không nhận khoản này.
+    // Lấy về qua cửa "vườn có lỗi" / Admin phán cây lỗi ở đơn dừng sớm: phí lấy cây về khách (dòng PICKUP_FEE
+    // REFUNDED) → vườn không nhận khoản này.
     // Màn vườn cộng: serviceAmount − providerFee + pickupFee − pickupFeeForfeited = providerReceives.
     pickupFeeForfeited:
       components.find(

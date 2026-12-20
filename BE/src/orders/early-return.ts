@@ -111,13 +111,17 @@ export function computeEarlyReturnRefund({
  * công thức theo ngày của cả đơn (`computeEarlyReturnRefund`).
  */
 
-/** Một khoảng ngày chăm cây KHÔNG được trả công (hai đầu đều tính; ngày 1 = 24 giờ đầu). */
-export interface PlantLaborDeduction {
-  plantId: string;
+/** Một khoảng ngày KHÔNG được trả công (hai đầu đều tính; ngày 1 = 24 giờ đầu kể từ careStartedAt). */
+export interface DayRange {
   // ≥ 1.
   fromDay: number;
-  // null = tới hết (mất công từ fromDay tới ngày cuối đã chăm).
+  // null = tới hết ngày đã chăm.
   toDay: number | null;
+}
+
+/** Khoảng ngày không trả công của RIÊNG một cây (phản ánh báo cáo kỳ thành lỗi vườn). */
+export interface PlantDayRange extends DayRange {
+  plantId: string;
 }
 
 export interface OrderLaborInput {
@@ -125,25 +129,25 @@ export interface OrderLaborInput {
   finalTotal: bigint;
   durationDays: number;
   careStartedAt: Date | null;
-  // Lúc khách bấm lấy sớm / chấm dứt; null = chăm đủ gói → ngày đã chăm = durationDays.
+  // Lúc khách bấm lấy cây về; null = chăm đủ gói → ngày đã chăm = durationDays.
   serviceEndAt: Date | null;
-  // Chấm dứt do vườn vi phạm (bỏ báo cáo kỳ): tổng ngày các kỳ bỏ lỡ, trừ cho MỌI cây. null = không phải ca đó.
-  faultMissedDays: number | null;
   // Cây vườn nhận chăm (bỏ cây bị từ chối lúc nhận), ≥ 1, không trùng.
   plantIds: readonly string[];
-  // Khoản trừ công riêng của từng cây (PR0 luôn []).
-  deductions: readonly PlantLaborDeduction[];
-  // Khách lấy về trong quyền (PR0 luôn false) → phí lấy cây về khách.
-  exitWithinRight: boolean;
+  // Ô ✗ cho MỌI cây: các kỳ vườn bỏ báo cáo (care_report_misses).
+  orderGaps: readonly DayRange[];
+  // Ô ✗ cho ĐÚNG cây: dòng phản ánh đang là lỗi vườn (gạch ngắn s..e hoặc gạch dài s..U).
+  plantGaps: readonly PlantDayRange[];
+  // Lấy cây về qua cửa "vườn có lỗi" (labor-facts.ts) → phí lấy cây về khách.
+  faultExit: boolean;
 }
 
 export interface PlantLaborTerms {
   plantId: string;
-  // Số ngày trong HỢP các khoảng trừ của cây, cắt trong 1..usedDays.
-  ownUnpaidDays: number;
-  // max(0, usedDays − missedDays − ownUnpaidDays).
+  // Số ô ✗ của cây = số ngày trong HỢP (orderGaps ∪ plantGaps của cây), cắt trong 1..usedDays.
+  unpaidDays: number;
+  // Số ô ✓ = usedDays − unpaidDays.
   paidDays: number;
-  // Công đã dùng của RIÊNG cây = floor(finalTotal × paidDays / (durationDays × plantCount)).
+  // Công của RIÊNG cây = floor(finalTotal × paidDays / (durationDays × plantCount)).
   used: bigint;
 }
 
@@ -152,26 +156,23 @@ export interface OrderLaborTerms {
   endedEarly: boolean;
   // Số ngày đã chăm (`countUsedDays`; chăm đủ gói = durationDays).
   usedDays: number;
-  // Số ngày bỏ lỡ báo cáo bị trừ cho mọi cây (không phải chấm dứt do vườn vi phạm = 0).
+  // Số ngày bị gạch cho MỌI cây = số ngày trong hợp các orderGaps (cắt 1..usedDays). Màn hình: missedDaysDeducted.
   missedDays: number;
   durationDays: number;
   plantCount: number;
-  // Σ paidDays, trong 0 … durationDays × plantCount.
+  // Σ paidDays (số ô ✓), trong 0 … durationDays × plantCount.
   paidPlantDays: number;
   plants: PlantLaborTerms[];
   // Công đã dùng của cả đơn = floor(finalTotal × paidPlantDays / (durationDays × plantCount)).
   used: bigint;
   // Phần tự hoàn khách (chưa gồm 6%) = finalTotal − used.
   refund: bigint;
-  // Phí lấy cây chuyển cho khách (chấm dứt do vườn vi phạm, hoặc lấy về trong quyền).
+  // Phí lấy cây chuyển cho khách = dừng sớm VÀ lấy về qua cửa "vườn có lỗi".
   pickupFeeToCustomer: boolean;
 }
 
-// Số ngày trong HỢP các khoảng [from, to] (đã cắt trong 1..usedDays) — hai khoảng chồng nhau không cộng hai lần.
-function unionDayCount(
-  ranges: readonly PlantLaborDeduction[],
-  usedDays: number,
-): number {
+// Số ngày trong HỢP các khoảng [from, to] (đã cắt trong 1..usedDays) — một ô bị gạch nhiều lần vẫn là 1 ô.
+function unionDayCount(ranges: readonly DayRange[], usedDays: number): number {
   const clipped = ranges
     .map((range) => ({
       from: Math.max(1, range.fromDay),
@@ -191,18 +192,28 @@ function unionDayCount(
   return total;
 }
 
+function isValidRange(range: DayRange): boolean {
+  return (
+    isPositiveInteger(range.fromDay) &&
+    (range.toDay === null ||
+      (Number.isInteger(range.toDay) && range.toDay >= range.fromDay))
+  );
+}
+
 /**
- * HÀM GỐC tiền công theo ngày-cây — cho MỌI đơn (kể cả chăm đủ gói), toán thuần.
+ * HÀM GỐC tiền công theo LỊCH Ô (cây, ngày) — cho MỌI đơn (kể cả chăm đủ gói), toán thuần.
+ * Mỗi ô (cây, ngày ≤ U) được trả công trừ khi bị gạch: kỳ bỏ báo cáo gạch mọi cây, phản ánh thành lỗi vườn gạch
+ * đúng cây; ô bị gạch nhiều lần vẫn là 1 ô. Tiền công = floor(công chốt × số ô ✓ ÷ (D × n)) — một phép chia.
  * Đơn mẫu 2 cây, công chốt 400.000, gói 30 ngày, nhận 08:00 01/12:
- *   lấy sớm 09:00 08/12, không trừ          → 8 + 8 = 16 ngày-cây · đã dùng 106.666 · tự hoàn 293.334
- *   chăm đủ gói, cây A trừ ngày 4–6         → 27 + 30 = 57       · đã dùng 380.000 · tự hoàn 20.000
- *   lấy về 09:00 08/12, A trừ từ ngày 4     → 3 + 8 = 11         · đã dùng 73.333
- *   cả 2 cây trừ từ ngày 1                  → 0                  · đã dùng 0 · tự hoàn 400.000
- * Ném RangeError khi dữ liệu hỏng: tiền âm, số ngày gói ≤ 0, không có cây / cây trùng, khoản trừ của cây lạ hoặc
- * khoảng ngày sai, đơn dừng sớm thiếu careStartedAt, faultMissedDays âm / không nguyên.
+ *   lấy về 09:00 08/12, không gạch          → 8 + 8 = 16 ô · đã dùng 106.666 · tự hoàn 293.334
+ *   chăm đủ gói, cây A gạch ngày 4–6         → 27 + 30 = 57 · đã dùng 380.000 · tự hoàn 20.000
+ *   lấy về 09:00 08/12, A gạch từ ngày 4     → 3 + 8 = 11   · đã dùng 73.333
+ *   lấy về 09:00 14/12, bỏ kỳ 3 + 4 (7–12) + A gạch 4–9 → A 5 + B 8 = 13 (ngày 7–9 của A chỉ tính 1 lần)
+ * Ném RangeError khi dữ liệu hỏng: tiền âm, số ngày gói ≤ 0, không có cây / cây trùng, khoảng gạch của cây lạ hoặc
+ * khoảng ngày sai (fromDay < 1, toDay < fromDay, không nguyên), đơn dừng sớm thiếu careStartedAt.
  */
 export function orderLaborTerms(input: OrderLaborInput): OrderLaborTerms {
-  const { finalTotal, durationDays, plantIds, deductions } = input;
+  const { finalTotal, durationDays, plantIds, orderGaps, plantGaps } = input;
   if (finalTotal < 0n) {
     throw new RangeError('orderLaborTerms chỉ nhận tiền không âm');
   }
@@ -213,50 +224,43 @@ export function orderLaborTerms(input: OrderLaborInput): OrderLaborTerms {
   if (plantIds.length === 0 || plantSet.size !== plantIds.length) {
     throw new RangeError('orderLaborTerms cần ≥ 1 cây đang chăm, không trùng');
   }
-  for (const deduction of deductions) {
-    if (
-      !plantSet.has(deduction.plantId) ||
-      !isPositiveInteger(deduction.fromDay) ||
-      (deduction.toDay !== null &&
-        (!Number.isInteger(deduction.toDay) ||
-          deduction.toDay < deduction.fromDay))
-    ) {
-      throw new RangeError('orderLaborTerms nhận khoản trừ không hợp lệ');
+  if (!orderGaps.every(isValidRange)) {
+    throw new RangeError(
+      'orderLaborTerms nhận khoảng gạch của đơn không hợp lệ',
+    );
+  }
+  for (const gap of plantGaps) {
+    if (!plantSet.has(gap.plantId) || !isValidRange(gap)) {
+      throw new RangeError(
+        'orderLaborTerms nhận khoảng gạch của cây không hợp lệ',
+      );
     }
   }
   const endedEarly = input.serviceEndAt !== null;
   let usedDays = durationDays;
-  let missedDays = 0;
-  let fault: number | null = null;
   if (input.serviceEndAt !== null) {
     if (!input.careStartedAt) {
       throw new RangeError('Đơn trả sớm phải có careStartedAt');
-    }
-    // Như hàm cũ: chỉ đơn dừng sớm mới đọc faultMissedDays (chấm dứt do vườn vi phạm luôn có serviceEndAt).
-    fault = input.faultMissedDays;
-    if (fault !== null && (!Number.isInteger(fault) || fault < 0)) {
-      throw new RangeError('faultMissedDays phải là số nguyên không âm');
     }
     usedDays = countUsedDays(
       input.careStartedAt,
       input.serviceEndAt,
       durationDays,
     );
-    missedDays = fault ?? 0;
   }
   const plantCount = plantIds.length;
   const denominator = BigInt(durationDays) * BigInt(plantCount);
   let paidPlantDays = 0;
   const plants = plantIds.map((plantId): PlantLaborTerms => {
-    const ownUnpaidDays = unionDayCount(
-      deductions.filter((deduction) => deduction.plantId === plantId),
+    const unpaidDays = unionDayCount(
+      [...orderGaps, ...plantGaps.filter((gap) => gap.plantId === plantId)],
       usedDays,
     );
-    const paidDays = Math.max(0, usedDays - missedDays - ownUnpaidDays);
+    const paidDays = usedDays - unpaidDays;
     paidPlantDays += paidDays;
     return {
       plantId,
-      ownUnpaidDays,
+      unpaidDays,
       paidDays,
       used: (finalTotal * BigInt(paidDays)) / denominator,
     };
@@ -265,26 +269,29 @@ export function orderLaborTerms(input: OrderLaborInput): OrderLaborTerms {
   return {
     endedEarly,
     usedDays,
-    missedDays,
+    missedDays: unionDayCount(orderGaps, usedDays),
     durationDays,
     plantCount,
     paidPlantDays,
     plants,
     used,
     refund: finalTotal - used,
-    pickupFeeToCustomer:
-      endedEarly && (fault !== null || input.exitWithinRight),
+    pickupFeeToCustomer: endedEarly && input.faultExit,
   };
 }
 
-// Phần đọc DB nạp vào hàm gốc (một chỗ đọc duy nhất: `loadLaborFacts` ở payments/settle-order.ts).
+// Phần đọc DB nạp vào hàm gốc (một chỗ đọc duy nhất: `loadLaborFacts` ở payments/settle-order.ts → labor-facts.ts).
 export interface OrderLaborFacts {
   plantIds: readonly string[];
-  deductions: readonly PlantLaborDeduction[];
-  exitWithinRight: boolean;
+  orderGaps: readonly DayRange[];
+  plantGaps: readonly PlantDayRange[];
+  faultExit: boolean;
 }
 
-/** Đầu vào hàm gốc từ một đơn + phần đọc DB — cùng cách lấy công chốt / số ngày với lúc chia tiền. */
+/**
+ * Đầu vào hàm gốc từ một đơn + phần đọc DB — cùng cách lấy công chốt / số ngày với lúc chia tiền.
+ * KHÔNG đọc `faultMissedDays` (từ PR2 cột này chỉ là dấu "lúc bấm cửa mở vì bỏ báo cáo", tiền đọc care_report_misses).
+ */
 export function orderLaborInputFor(
   order: EarlyReturnOrder,
   facts: OrderLaborFacts,
@@ -294,14 +301,14 @@ export function orderLaborInputFor(
     durationDays: order.durationDaysSnapshot,
     careStartedAt: order.careStartedAt,
     serviceEndAt: order.serviceEndAt,
-    faultMissedDays: order.faultMissedDays ?? null,
     plantIds: facts.plantIds,
-    deductions: facts.deductions,
-    exitWithinRight: facts.exitWithinRight,
+    orderGaps: facts.orderGaps,
+    plantGaps: facts.plantGaps,
+    faultExit: facts.faultExit,
   };
 }
 
-// Mã cây giả cho các hàm bọc cũ không biết danh sách cây: không có khoản trừ thì số cây không đổi tiền cả đơn.
+// Mã cây giả cho các hàm bọc cũ không biết danh sách cây: không có khoảng gạch riêng thì số cây không đổi tiền cả đơn.
 const WHOLE_ORDER = ['WHOLE_ORDER'] as const;
 
 // Phần của đơn mà công thức cần — kiểu cấu trúc để không phụ thuộc entity ServiceOrder.
@@ -312,9 +319,29 @@ export interface EarlyReturnOrder {
   durationDaysSnapshot: number;
   finalTotal: string | null;
   provisionalTotal: string;
-  // Khác null = khách chấm dứt do vườn vi phạm (bỏ báo cáo kỳ): tổng số ngày các kỳ bỏ lỡ, chụp lúc khách bấm.
-  // Không có / null = lấy sớm thường (đơn cũ, object test không có cột này).
+  // CHỈ hàm bọc cũ `earlyReturnTerms` đọc (spec cũ): tổng số ngày bỏ lỡ tính từ ngày 1. Tiền thật không đọc trường
+  // này (PR2: tiền đọc care_report_misses qua `loadLaborFacts`; cột chỉ còn là dấu "cửa mở vì bỏ báo cáo").
   faultMissedDays?: number | null;
+}
+
+/**
+ * Đổi "N ngày bỏ lỡ" kiểu cũ (PR #124) sang lịch ô: một khoảng gạch ngày 1..N cho mọi cây + lấy về qua cửa.
+ * Hợp các kỳ bỏ lỡ của một đơn không có phản ánh đúng bằng N ngày, nên số cũ không đổi. null → không gạch, không
+ * qua cửa. Âm / không nguyên → RangeError (dữ liệu hỏng).
+ */
+export function legacyMissedDaysFacts(
+  missedDays: number | null,
+): Pick<OrderLaborFacts, 'orderGaps' | 'faultExit'> {
+  if (missedDays === null) {
+    return { orderGaps: [], faultExit: false };
+  }
+  if (!Number.isInteger(missedDays) || missedDays < 0) {
+    throw new RangeError('faultMissedDays phải là số nguyên không âm');
+  }
+  return {
+    orderGaps: missedDays === 0 ? [] : [{ fromDay: 1, toDay: missedDays }],
+    faultExit: true,
+  };
 }
 
 export interface EarlyReturnTerms {
@@ -334,9 +361,10 @@ export interface EarlyReturnTerms {
 }
 
 /**
- * HÀM BỌC MỎNG của `orderLaborTerms` theo cả đơn (không biết danh sách cây, không có khoản trừ riêng) — giữ chữ ký
- * cũ cho spec cũ. Tiền thật (chia tiền, trần, Admin phân xử) dùng `orderLaborTerms` với cây thật qua
- * `loadOrderLabor` (payments/settle-order.ts). Đơn thường (`serviceEndAt` null) → null.
+ * HÀM BỌC MỎNG của `orderLaborTerms` theo cả đơn — CHỈ còn spec cũ gọi (đã rà PR2: không đường tiền thật nào gọi;
+ * chia tiền, trần, Admin phân xử, xem trước đều đi `loadOrderLabor` / `loadLaborFacts`). Giữ để spec cũ chạy
+ * nguyên số: `faultMissedDays` đổi thành khoảng gạch ngày 1..N + qua cửa (`legacyMissedDaysFacts`).
+ * Đơn thường (`serviceEndAt` null) → null.
  * Đơn mẫu 400.000 / 30 ngày, nhận 08:00 01/12:
  *   lấy sớm thường 09:00 08/12          → 8 ngày · trừ 0 · trả 8 · đã dùng 106.666 · R 293.334 · phí lấy cây về vườn
  *   do vườn vi phạm 09:00 08/12, trừ 6 → 8 ngày · trừ 6 · trả 2 · đã dùng 26.666  · R 373.334 · phí lấy cây về khách
@@ -350,8 +378,8 @@ export function earlyReturnTerms(
   const labor = orderLaborTerms(
     orderLaborInputFor(order, {
       plantIds: WHOLE_ORDER,
-      deductions: [],
-      exitWithinRight: false,
+      plantGaps: [],
+      ...legacyMissedDaysFacts(order.faultMissedDays ?? null),
     }),
   );
   return {
@@ -366,10 +394,9 @@ export function earlyReturnTerms(
 }
 
 /**
- * R của một đơn — `settleOrder` gọi hàm này rồi CỘNG vào `refund` trước khi chia tiền.
+ * R của một đơn theo hàm bọc cũ (chỉ spec cũ gọi — `settleOrder` lấy `labor.refund` của `loadSettlementSource`).
  * Đơn thường (`serviceEndAt` null) → 0n. Đơn trả sớm trong 24 giờ cuối của gói → 0n (đã dùng đủ gói).
- * Đơn có `serviceEndAt` mà thiếu `careStartedAt` là dữ liệu hỏng (chỉ bấm được khi IN_CARE) → ném
- * RangeError để transaction chia tiền huỷ, không âm thầm trả đủ cho vườn.
+ * Đơn có `serviceEndAt` mà thiếu `careStartedAt` là dữ liệu hỏng → RangeError.
  */
 export function earlyReturnRefundForOrder(order: EarlyReturnOrder): bigint {
   return earlyReturnTerms(order)?.refund ?? 0n;
@@ -388,10 +415,10 @@ export interface EarlyReturnPreviewInput {
   // Thời điểm giả định khách bấm (xem trước: now; đã bấm: serviceEndAt).
   at: Date;
   durationDays: number;
-  // Chấm dứt do vườn vi phạm: tổng số ngày các kỳ bỏ lỡ (khác null → trừ ngày + phí lấy cây về khách).
+  // Chỉ dùng khi KHÔNG truyền `labor` (spec cũ): N ngày bỏ lỡ kiểu cũ (`legacyMissedDaysFacts`).
   faultMissedDays?: number | null;
-  // Kết quả hàm gốc theo cây thật (`orderLaborTerms`, dừng lúc `at`). Có thì dùng thẳng — không có thì tính theo
-  // cả đơn như cũ (cùng số khi không có khoản trừ riêng của cây).
+  // Kết quả hàm gốc theo lịch ô thật (`orderLaborTerms`, dừng lúc `at`) — màn hình luôn truyền. Không có thì tính
+  // theo cả đơn, không có ô gạch riêng của cây.
   labor?: OrderLaborTerms;
 }
 
@@ -437,10 +464,9 @@ export function previewEarlyReturn(
       durationDays: input.durationDays,
       careStartedAt: input.careStartedAt,
       serviceEndAt: input.at,
-      faultMissedDays: input.faultMissedDays ?? null,
       plantIds: WHOLE_ORDER,
-      deductions: [],
-      exitWithinRight: false,
+      plantGaps: [],
+      ...legacyMissedDaysFacts(input.faultMissedDays ?? null),
     });
   if (!labor.endedEarly) {
     throw new RangeError('previewEarlyReturn cần thời điểm bấm');
@@ -448,7 +474,7 @@ export function previewEarlyReturn(
   const terms = {
     usedDays: labor.usedDays,
     missedDays: labor.missedDays,
-    // Số ngày được trả công của cả đơn (chưa tính khoản trừ riêng của cây).
+    // Số ngày được trả công của cả đơn (chưa tính ô gạch riêng của cây — số từng cây ở `labor.plants`).
     paidDays: Math.max(0, labor.usedDays - labor.missedDays),
     used: labor.used,
     refund: labor.refund,

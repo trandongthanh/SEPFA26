@@ -231,13 +231,19 @@ export class ProvidersService {
       cancelledOrderCount,
       lateReturnCount,
       missedReportCount,
+      faultVerdictCount,
       ...rest
     } = profile;
     const summary = account ? toAccountSummary(account, this.crypto) : null;
     return {
       ...rest,
       ...(forAdmin
-        ? { cancelledOrderCount, lateReturnCount, missedReportCount }
+        ? {
+            cancelledOrderCount,
+            lateReturnCount,
+            missedReportCount,
+            faultVerdictCount,
+          }
         : {}),
       account: summary,
       phone: summary?.phone ?? null,
