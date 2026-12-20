@@ -146,7 +146,9 @@ export interface OrderItem {
   handoverStatus?: string | null;
   // Chặng trả cây (cột của đơn, có trong danh sách): lấy sớm, hạn trả, khách vắng, khách bỏ cây.
   serviceEndAt?: string | null;
-  // Khác null = khách chấm dứt do vườn bỏ báo cáo kỳ: tổng ngày các kỳ bỏ lỡ bị trừ (BE f7549c2).
+  // Lúc lần lấy về được tính là qua cửa "vườn có lỗi" (bỏ báo cáo / phản ánh — BE 0d061a8); null = lấy về thường.
+  faultExitAt?: string | null;
+  // Từ BE 0d061a8 chỉ là dấu "lúc bấm cửa mở vì bỏ báo cáo" — không dùng để biết lấy về vì vườn có lỗi.
   faultMissedDays?: number | null;
   returnDueAt?: string | null;
   returnLateAt?: string | null;

@@ -169,10 +169,14 @@ export interface OrderItem {
   cancelledAt?: string | null;
   // ---- Chặng trả cây: lấy sớm / khách vắng / bỏ cây (BE PR #94) ----
   // Cột của đơn (có cả trong danh sách đơn).
+  // Lúc bắt đầu chăm (biên bản nhận cây xong) — tính ngày đang chăm cho bảng công.
+  careStartedAt?: string | null;
   serviceEndAt?: string | null;
   returnDueAt?: string | null;
-  // Khách chấm dứt do vườn vi phạm: tổng ngày các kỳ bỏ lỡ bị trừ (BE f7549c2); null = lấy sớm thường / đơn thường.
+  // Từ BE 0d061a8 chỉ là dấu "lúc bấm cửa mở vì bỏ báo cáo" — biết lấy về vì vườn có lỗi thì đọc faultExitAt.
   faultMissedDays?: number | null;
+  // Lúc lần lấy về được tính là qua cửa "vườn có lỗi" (bỏ báo cáo / phản ánh); null = lấy về thường / đơn thường.
+  faultExitAt?: string | null;
   customerAbsentCount?: number;
   absentReportedAt?: string | null;
   redeliveryAt?: string | null;
@@ -183,7 +187,7 @@ export interface OrderItem {
   plantsCollectedAt?: string | null;
   // Chỉ khách, chỉ khi bấm "lấy cây về sớm" được (BE buildEarlyReturnPreview) — null = ẩn nút.
   earlyReturnPreview?: EarlyReturnPreview | null;
-  // Chỉ khách, chỉ khi bấm "chấm dứt do vườn vi phạm" được (BE buildProviderFaultPreview) — null = ẩn nút.
+  // Chỉ khách, chỉ khi bấm "lấy cây về vì vườn có lỗi" được (BE buildProviderFaultPreview) — null = ẩn nút.
   providerFaultPreview?: ProviderFaultPreview | null;
   // Khách ĐÃ bấm lấy sớm (cả hai bên) — null với đơn thường.
   earlyReturn?: EarlyReturnView | null;
@@ -191,12 +195,49 @@ export interface OrderItem {
   returnSchedule?: ReturnSchedule | null;
   // Chỉ có sau khi Admin chốt "khách bỏ cây".
   abandonment?: Abandonment | null;
+  // Lịch ô (cây, ngày) của đơn từ lúc đang chăm (BE 0d061a8). Chưa bấm lấy về → tính như chăm đủ gói
+  // (usedDays = số ngày gói); dòng phản ánh còn chờ coi như không lỗi.
+  labor?: LaborView | null;
+}
+
+export interface LaborGap {
+  fromDay: number;
+  toDay: number;
+  // MISSED_REPORT = vườn bỏ báo cáo kỳ (gạch mọi cây) · CARE_FEEDBACK_FAULT = phản ánh thành lỗi vườn (đúng cây).
+  reason: 'MISSED_REPORT' | 'CARE_FEEDBACK_FAULT';
+  periodIndex: number;
+  feedbackId: string | null;
+}
+
+export interface LaborView {
+  usedDays: number;
+  durationDays: number;
+  plantCount: number;
+  paidPlantDays: number;
+  totalPlantDays: number;
+  // Tiền công vườn được trả.
+  usedAmount: string;
+  autoRefund: string;
+  pickupFeeToCustomer: boolean;
+  plants: { plantId: string; paidDays: number; unpaidDays: number; usedAmount: string; gaps: LaborGap[] }[];
+}
+
+// Số tiền "nếu dòng phản ánh đang chờ thành lỗi vườn".
+export interface IfFaultAmounts {
+  usedAmount: string;
+  refundAmount: string;
+  feeRefund: string;
+  pickupFeeRefunded: string;
+  customerReceives: string;
+  customerTotalRefund: string;
 }
 
 // Số tiền của việc lấy sớm (BE early-return-view.ts EarlyReturnAmountsView) — chuỗi số đồng.
 export interface EarlyReturnAmounts {
-  // CUSTOMER_EARLY = khách lấy cây về sớm; PROVIDER_FAULT = khách chấm dứt do vườn bỏ báo cáo kỳ (BE f7549c2).
+  // CUSTOMER_EARLY = lấy về thường; PROVIDER_FAULT = lấy về qua cửa "vườn có lỗi" (bỏ báo cáo / phản ánh).
   reason?: 'CUSTOMER_EARLY' | 'PROVIDER_FAULT';
+  // Lý do cửa mở (rỗng = lấy về thường): MISSED_REPORTS trước, rồi CARE_FEEDBACK_FAULT.
+  reasons?: ('MISSED_REPORTS' | 'CARE_FEEDBACK_FAULT')[];
   usedDays: number;
   // Số ngày các kỳ vườn bỏ lỡ bị trừ (lấy sớm thường: 0) và số ngày vườn được trả công = usedDays − missedDaysDeducted.
   missedDaysDeducted?: number;
@@ -212,17 +253,26 @@ export interface EarlyReturnAmounts {
   pickupFeeRefunded?: string;
   // = refundAmount + feeRefund + pickupFeeRefunded.
   customerReceives: string;
+  // Tổng khách nhận lại từ tiền đơn nếu đơn kết thúc với sự việc hiện tại.
+  customerTotalRefund?: string;
+  // Còn phản ánh chờ vườn / chờ Admin → số chính tính như "không lỗi", ifFault = nếu là lỗi vườn.
+  pendingFeedback?: boolean;
+  ifFault?: IfFaultAmounts | null;
+  labor?: LaborView | null;
 }
 
-// Khối providerFaultPreview (chỉ khách, chỉ khi vườn bỏ báo cáo kỳ liên tiếp ≥ 6 ngày).
+// Khối providerFaultPreview (chỉ khách, chỉ khi cửa "vườn có lỗi" mở: bỏ báo cáo kỳ liên tiếp ≥ 6 ngày,
+// hoặc phản ánh thành lỗi vườn còn trong 48 giờ).
 export interface ProviderFaultPreview extends EarlyReturnPreview {
-  // Số ngày của chuỗi kỳ bỏ lỡ liên tiếp hiện tại.
+  // Số ngày của chuỗi kỳ bỏ lỡ liên tiếp hiện tại (có thể 0 khi cửa mở vì phản ánh).
   missedRunDays: number;
 }
 
 export interface EarlyReturnPreview extends EarlyReturnAmounts {
   // Tiền bảo đảm khai giá trả lại khi đơn xong (không khai giá → "0").
   declaredDepositReturned: string;
+  // Hạn muộn nhất còn lấy về vì phản ánh (min(lúc thành lỗi + 48 giờ, hạn chăm)); không có → null.
+  feedbackExitUntil?: string | null;
   // Hạn vườn chốt biên bản trả NẾU bấm ngay bây giờ (bây giờ + 24 giờ).
   returnDueAt: string;
   // Add-on khách đã trả mà vườn chưa làm xong — bắt buộc chọn KEEP / CANCEL cho từng cái.
@@ -232,6 +282,7 @@ export interface EarlyReturnPreview extends EarlyReturnAmounts {
 export interface EarlyReturnView extends EarlyReturnAmounts {
   // Lúc khách bấm (= serviceEndAt).
   requestedAt: string;
+  faultExitAt?: string | null;
 }
 
 export type EarlyReturnAddonDecision = 'KEEP' | 'CANCEL';

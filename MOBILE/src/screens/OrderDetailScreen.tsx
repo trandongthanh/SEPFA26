@@ -67,6 +67,8 @@ import { HandoverRecordSheet } from '../components/order/HandoverRecordSheet';
 import { OrderCareCalendarCard } from '../components/order/OrderCareCalendarCard';
 import { ContractCarePlanAppendix } from '../components/order/ContractCarePlanAppendix';
 import { CommitmentCheckBox } from '../components/order/CommitmentCheckBox';
+import { FeedbackInReport, useCareFeedbacks } from '../components/order/CareFeedback';
+import { LaborCard } from '../components/order/LaborCard';
 
 interface OrderDetailScreenProps {
   navigation: any;
@@ -78,6 +80,9 @@ interface OrderDetailScreenProps {
 }
 
 const READ_END_SLACK = 24; // còn cách đáy hợp đồng chừng này (px) thì coi như đã lướt hết
+// Khớp BE OpenDisputeDto: reason @MaxLength(100), description @MaxLength(4000).
+const DISPUTE_REASON_MAX = 100;
+const DISPUTE_DESCRIPTION_MAX = 4000;
 
 const STATUS_MAP: Record<string, { label: string; color: string; bg: string }> = {
   DRAFT: { label: 'Đơn nháp', color: '#718096', bg: '#EDF2F7' },
@@ -171,6 +176,8 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
   const compactTabs = screenWidth < 360;
   const isTablet = screenWidth >= 600;
   const [previewImageUrl, setPreviewImageUrl] = useState<string | null>(null);
+  // Phản ánh báo cáo kỳ của đơn (BE 76b5603) — tải lại khi danh sách báo cáo / trạng thái đơn đổi.
+  const careFeedbacks = useCareFeedbacks(orderId, careReports);
 
   // Addons state (Dịch vụ thêm ngoài gói)
   const [addons, setAddons] = useState<AddonItem[]>([]);
@@ -278,6 +285,11 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
   const handleSubmitOpenDispute = async () => {
     if (selectedDisputePlantIds.length === 0) {
       Alert.alert('Chưa chọn cây', 'Vui lòng chọn ít nhất 1 cây lan bị khiếu nại.');
+      return;
+    }
+    // BE OpenDisputeDto: reason bắt buộc, tối đa 100 ký tự (ô đã chặn độ dài).
+    if (!disputeReasonText.trim()) {
+      Alert.alert('Thiếu thông tin', 'Vui lòng nhập lý do khiếu nại.');
       return;
     }
     if (!disputeDescription.trim()) {
@@ -1289,8 +1301,9 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
             <Text style={styles.infoValue}>{formatVnd(customerFeeFor(toNumber(order.provisionalTotal)))}</Text>
           </View>
           <View style={styles.infoRow}>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.infoLabel}>Phí vận chuyển lấy cây:</Text>
+            {/* Nhãn nằm trong khung con → bỏ maxWidth 48% của infoLabel (48% của khung con làm chữ xuống 3 dòng). */}
+            <View style={{ flex: 1.5 }}>
+              <Text style={[styles.infoLabel, { maxWidth: '100%' }]}>Phí vận chuyển lấy cây:</Text>
               {orderDistanceKm !== null ? (
                 <Text style={{ fontSize: 11, color: '#6027D2', marginTop: 2, fontWeight: '600' }}>
                   📍 Quãng đường định vị: ~{orderDistanceKm} km
@@ -1322,6 +1335,21 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
 
         {/* Quyết toán đơn — đọc nguyên settlement của BE */}
         <SettlementCard order={order} />
+
+        {/* Công chăm theo ngày — lịch ô cây × ngày (BE labor) */}
+        {order.labor && order.labor.plants.length > 0 && (
+          <LaborCard
+            labor={order.labor}
+            names={Object.fromEntries((order.plants ?? []).map((p) => [p.id, p.name]))}
+            reportFrequencyDays={order.reportFrequencySnapshot ?? 3}
+            ongoing={order.status === 'IN_CARE' && !order.serviceEndAt}
+            elapsedDays={
+              order.status === 'IN_CARE' && !order.serviceEndAt && order.careStartedAt
+                ? Math.max(1, Math.ceil((Date.now() - new Date(order.careStartedAt).getTime()) / 86_400_000))
+                : order.labor.usedDays
+            }
+          />
+        )}
           </>
         )}
 
@@ -1604,6 +1632,18 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
                         )}
                       </View>
                     ))}
+                    <FeedbackInReport
+                      report={rpt}
+                      latest={rpt.periodIndex === Math.max(...careReports.map((r) => r.periodIndex))}
+                      // periodCode null = đơn ngoài luật giám sát → BE không nhận phản ánh (CARE_FEEDBACK_NOT_SUPPORTED).
+                      canFeedback={order.status === 'IN_CARE' && !order.serviceEndAt && !!rpt.periodCode}
+                      feedbacks={careFeedbacks.list}
+                      onSent={() => {
+                        careFeedbacks.reload();
+                        fetchDetail(true);
+                      }}
+                      onPhoto={setPreviewImageUrl}
+                    />
                   </View>
                 );
               })
@@ -1833,7 +1873,7 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
                               ? 'Đơn hàng đã chuyển sang giai đoạn trả cây.'
                               : ad.expiredReason === 'EARLY_RETURN'
                               ? order.earlyReturn?.reason === 'PROVIDER_FAULT'
-                                ? 'Bạn đã chấm dứt đơn do vườn vi phạm nên đề xuất tự đóng.'
+                                ? 'Bạn đã lấy cây về vì vườn có lỗi nên đề xuất tự đóng.'
                                 : 'Bạn đã yêu cầu lấy cây về sớm nên đề xuất tự đóng.'
                               : ad.expiredReason === 'NOT_PAID'
                               ? 'Quá hạn thanh toán.'
@@ -3167,6 +3207,7 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
             <TextInput
               value={disputeReasonText}
               onChangeText={setDisputeReasonText}
+              maxLength={DISPUTE_REASON_MAX}
               placeholder="VD: Cây bị thối rễ, héo lá không cứu được..."
               style={{
                 backgroundColor: '#FFFFFF',
@@ -3189,6 +3230,7 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
               numberOfLines={4}
               value={disputeDescription}
               onChangeText={setDisputeDescription}
+              maxLength={DISPUTE_DESCRIPTION_MAX}
               placeholder="Mô tả cụ thể tình trạng lúc nhận cây, đối chiếu với ảnh ban đầu để làm căn cứ thương lượng..."
               style={{
                 backgroundColor: '#FFFFFF',

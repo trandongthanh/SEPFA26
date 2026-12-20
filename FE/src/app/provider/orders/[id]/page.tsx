@@ -53,6 +53,7 @@ import ReturnSchedulePanel, {
   returnStartBlockedReason,
 } from '../../components/ReturnSchedulePanel';
 import EarlyReturnInfo from '../../components/EarlyReturnInfo';
+import CareFeedbackPanel from '../../components/CareFeedbackPanel';
 import ContractDocument from '../../components/ContractDocument';
 import OrderCarePlan from '../../components/OrderCarePlan';
 import AbandonedOrderInfo from '../../components/AbandonedOrderInfo';
@@ -1104,6 +1105,9 @@ export default function ProviderOrderDetailPage() {
 
           {/* Khách lấy cây về sớm: số ngày đã chăm, tiền công vườn được tính (BE earlyReturn) */}
           <EarlyReturnInfo order={order} />
+
+          {/* Khách phản ánh báo cáo kỳ: vườn trả lời trong 48 giờ (BE care-report-feedbacks) */}
+          <CareFeedbackPanel orderId={order.id} refreshKey={order} />
 
           {/* Admin chốt khách bỏ cây: vườn giữ cây 14 ngày, bấm khi khách tới lấy (BE abandonment) */}
           <AbandonedOrderInfo order={order} onChanged={() => loadData(true)} />

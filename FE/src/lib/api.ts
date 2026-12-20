@@ -254,6 +254,17 @@ const FE_ERROR_CODE_MAP: Record<string, string> = {
   OFFER_NOT_FOUND: 'Không tìm thấy đề nghị này. Vui lòng tải lại trang.',
   OFFER_OWN: 'Không thể tự đồng ý đề nghị do chính mình gửi.',
   OFFER_NOT_PENDING: 'Đề nghị này đã bị thay bằng đề nghị mới hơn hoặc đã hết hạn thương lượng.',
+  // Phản ánh báo cáo kỳ (care-report-feedbacks.service) — chặn chia tiền khi còn dòng chờ vườn / chờ Admin.
+  CARE_FEEDBACK_PENDING: 'Còn phản ánh chờ phán nên chưa chia tiền được.',
+  CARE_FEEDBACK_NOT_FOUND: 'Không tìm thấy phản ánh này. Vui lòng tải lại trang.',
+  CARE_FEEDBACK_ORDER_NOT_IN_CARE: 'Đơn không còn trong kỳ chăm nên không thao tác phản ánh được nữa.',
+  CARE_FEEDBACK_ALREADY_REPLIED: 'Phản ánh này đã được trả lời.',
+  CARE_FEEDBACK_REPLY_CLOSED: 'Đã quá 48 giờ nên không trả lời phản ánh được nữa.',
+  CARE_FEEDBACK_PLANT_INVALID: 'Có cây không thuộc phản ánh này. Vui lòng tải lại trang.',
+  CARE_FEEDBACK_AWAITING_REPLY: 'Vườn còn trong hạn trả lời nên chưa phán được.',
+  CARE_FEEDBACK_SILENCE_LOCKED: 'Đơn đã hết kỳ chăm hoặc khách đã lấy cây về, không lật được nữa.',
+  CARE_FEEDBACK_LINE_FINAL: 'Cây này đã được phán rồi. Vui lòng tải lại trang.',
+  CARE_FEEDBACK_ORDER_COMPLETED: 'Đơn đã hoàn tất và đã chia tiền nên không phán được nữa.',
 };
 
 // Lỗi kiểm tra dữ liệu của BE (class-validator) trả câu tiếng Anh, vd "reason should not be empty".
@@ -569,6 +580,13 @@ export function getApiErrorCode(err: unknown): string | undefined {
   const raw = data?.rawCode ?? data?.message;
   const code = Array.isArray(raw) ? raw[0] : raw;
   return typeof code === 'string' ? code : undefined;
+}
+
+// Câu lỗi đã được interceptor đổi sang tiếng Việt (data.message); mảng (lỗi kiểm dữ liệu) → nối dòng.
+export function getApiErrorMessage(err: unknown): string | undefined {
+  const msg = (err as { response?: { data?: { message?: unknown } } })?.response?.data?.message;
+  if (Array.isArray(msg)) return msg.filter((m) => typeof m === 'string').join('\n') || undefined;
+  return typeof msg === 'string' && msg ? msg : undefined;
 }
 
 // Quy tắc mật khẩu của BE (ChangePasswordDto / ResetPasswordDto): 8–64 ký tự.

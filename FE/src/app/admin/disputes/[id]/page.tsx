@@ -25,6 +25,7 @@ import {
   toDisputeError,
 } from '../dispute-ui';
 import { AddonsSection, CareReportsSection } from '../order-evidence';
+import LaborGrid from '../LaborGrid';
 import { getApiErrorCode } from '@/lib/api';
 
 const NOTE_MAX = 4000;
@@ -580,7 +581,8 @@ export default function AdminDisputeDetailPage() {
               </dl>
               {d.order.earlyReturn &&
                 (() => {
-                  // Khung riêng dưới "Đơn hàng": mỗi ý một dòng (nhãn trái, số phải). missedDays > 0 = chấm dứt do vườn vi phạm.
+                  // Khung riêng dưới "Đơn hàng": mỗi ý một dòng (nhãn trái, số phải). missedDays > 0 = có ngày bỏ báo cáo bị trừ.
+                  // Tiền từng cây nằm trong bảng công bên dưới (không còn số "mỗi cây" trung bình).
                   const er = d.order.earlyReturn;
                   const fault = (er.missedDays ?? 0) > 0;
                   const Item = ({ label, value, danger }: { label: string; value: string; danger?: boolean }) => (
@@ -597,7 +599,7 @@ export default function AdminDisputeDetailPage() {
                     >
                       <div className="flex items-center justify-between gap-3 whitespace-nowrap">
                         <span className={`font-bold ${fault ? 'text-[#B42318]' : 'text-[#4E1BA8]'}`}>
-                          {fault ? 'Chấm dứt do vườn vi phạm' : 'Khách lấy cây về sớm'}
+                          {fault ? 'Lấy về vì vườn có lỗi' : 'Khách lấy cây về sớm'}
                         </span>
                         <span className="text-[11px] text-[#8B86A4]">{dayjs(er.serviceEndAt).format('HH:mm DD/MM/YYYY')}</span>
                       </div>
@@ -609,10 +611,17 @@ export default function AdminDisputeDetailPage() {
                         </>
                       )}
                       <Item label="Tiền công vườn được tính" value={formatVnd(er.usedAmount)} />
-                      <Item label="Mỗi cây lỗi hoàn tối đa" value={formatVnd(er.refundPerPlant)} />
                     </div>
                   );
                 })()}
+              {d.order.labor && (
+                <LaborGrid
+                  labor={d.order.labor}
+                  names={Object.fromEntries(d.orderPlants.map((p) => [p.plantId, p.name]))}
+                  pendingFeedback={d.order.pendingFeedback}
+                  orderId={d.order.id}
+                />
+              )}
             </Section>
 
             <Section title={`Cây trong đơn (${d.orderPlants.length})`}>
@@ -675,17 +684,10 @@ export default function AdminDisputeDetailPage() {
               ))}
             </ul>
             {(() => {
-              // Xem trước số tiền — đúng công thức BE (computeVerdictAmounts + customerReceives).
-              const er = d.order.earlyReturn;
-              // Cây vườn đã nhận chăm — giống loadLaborFacts của BE.
-              const caredCount = d.orderPlants.filter(
-                (op) => op.handoverDecision === 'ACCEPT' || op.handoverDecision === 'ACCEPT_HIGH_RISK'
-              ).length;
+              // Xem trước số tiền — đúng công thức BE (computeVerdictAmounts + customerReceives), công từng cây theo lịch ô.
               const preview = computeVerdictPreview(
-                d.order.finalTotal,
-                caredCount,
-                d.plants.map((p) => ({ verdict: verdicts[p.plantId], compensationCap: p.compensationCap })),
-                er ? { usedAmount: er.usedAmount, refundPerPlant: er.refundPerPlant } : null
+                d.order.labor,
+                d.plants.map((p) => ({ plantId: p.plantId, verdict: verdicts[p.plantId], compensationCap: p.compensationCap }))
               );
               const lostNames = d.plants
                 .filter((p) => verdicts[p.plantId] === 'VALUE_LOST')
@@ -712,8 +714,10 @@ export default function AdminDisputeDetailPage() {
                       Hoàn tiền công{' '}
                       <span className="text-[#6E6A8A]">
                         {preview.refundIsFullUsed
-                          ? `(mọi cây đều lỗi → hoàn trọn ${er ? 'phần công đã dùng' : 'tiền công'})`
-                          : `(${preview.faultyCount} cây lỗi × ${formatVnd(preview.refundPerPlant)}/cây)`}
+                          ? '(mọi cây đều lỗi → hoàn trọn tiền công vườn được tính)'
+                          : preview.faultyPlants.length > 0
+                            ? `(${preview.faultyPlants.map((fp) => `${plantName(fp.plantId) ?? 'Cây'} ${formatVnd(fp.usedAmount)}`).join(' + ')})`
+                            : ''}
                       </span>
                     </>,
                     preview.refund
@@ -738,6 +742,7 @@ export default function AdminDisputeDetailPage() {
                   {(() => {
                     // Lưu ý: mỗi ý một dòng ngắn, không dồn thành đoạn.
                     const notes: React.ReactNode[] = [];
+                    const er = d.order.earlyReturn;
                     if (er) {
                       notes.push(<>Phần công chưa dùng ({er.usedDays}/{er.durationDays} ngày) hệ thống tự hoàn riêng.</>);
                       notes.push(<>Dòng 6% có thể lệch 1 đồng so với số chốt cuối.</>);

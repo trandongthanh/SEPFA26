@@ -8,8 +8,9 @@ import dayjs from 'dayjs';
  * Khối "Khách lấy cây về sớm" trên chi tiết đơn của vườn — từ `earlyReturn` BE trả
  * (orders/early-return-view.ts buildEarlyReturnView; null với đơn thường).
  * usedAmount = tiền công phần đã chăm (vườn được tính), refundAmount = phần chưa chăm hoàn cho khách.
- * Khách chấm dứt do vườn bỏ báo cáo kỳ (BE f7549c2): reason = PROVIDER_FAULT — usedAmount chỉ tính paidDays
- * (đã trừ missedDaysDeducted ngày bỏ báo cáo), phí lấy cây pickupFeeRefunded hoàn về khách.
+ * Khách lấy về vì vườn có lỗi: reason = PROVIDER_FAULT, reasons = lý do cửa mở (BE 0d061a8) — MISSED_REPORTS (bỏ báo
+ * cáo kỳ liền nhau ≥ 6 ngày) và / hoặc CARE_FEEDBACK_FAULT (phản ánh báo cáo kỳ là lỗi vườn). usedAmount tính theo
+ * lịch ô cây × ngày (đã gạch ngày bỏ báo cáo + ngày của cây bị phản ánh lỗi), phí lấy cây pickupFeeRefunded hoàn khách.
  */
 
 export interface EarlyReturnView {
@@ -21,6 +22,7 @@ export interface EarlyReturnView {
   feeRefund: string;
   customerReceives: string;
   reason?: 'CUSTOMER_EARLY' | 'PROVIDER_FAULT' | string;
+  reasons?: ('MISSED_REPORTS' | 'CARE_FEEDBACK_FAULT')[];
   missedDaysDeducted?: number;
   paidDays?: number;
   pickupFeeRefunded?: string;
@@ -46,6 +48,12 @@ export default function EarlyReturnInfo({ order }: { order: OrderWithEarlyReturn
   const stillReturning = order?.status === 'IN_CARE' || order?.status === 'RETURN_IN_PROGRESS';
 
   if (er.reason === 'PROVIDER_FAULT') {
+    const reasons = er.reasons ?? [];
+    const missed = reasons.includes('MISSED_REPORTS') || (reasons.length === 0 && (er.missedDaysDeducted ?? 0) > 0);
+    const feedback = reasons.includes('CARE_FEEDBACK_FAULT');
+    const why = [missed && 'Vườn bỏ báo cáo kỳ liền nhau từ 6 ngày', feedback && 'Phản ánh báo cáo kỳ của khách là lỗi vườn'].filter(
+      (x): x is string => !!x
+    );
     const box = 'bg-white border border-[#FDE2DF] rounded-xl px-3.5 py-3 flex flex-col gap-1';
     return (
       <section className="rounded-2xl border border-[#FECDCA] bg-[#FEF6F5] p-5 flex flex-col gap-4">
@@ -54,17 +62,22 @@ export default function EarlyReturnInfo({ order }: { order: OrderWithEarlyReturn
             <WarningOutlined />
           </span>
           <div className="flex flex-col gap-1">
-            <h3 className="text-base font-extrabold text-[#B42318] m-0">Khách chấm dứt do vườn bỏ báo cáo kỳ</h3>
-            <p className="text-[13px] text-[#4B4764] leading-relaxed m-0">
-              Khách bấm lúc <b>{fmt(er.requestedAt)}</b> vì vườn bỏ báo cáo kỳ liền nhau từ 6 ngày trở lên.
+            <h3 className="text-base font-extrabold text-[#B42318] m-0">Khách lấy về vì vườn có lỗi</h3>
+            {/* Mỗi ý một dòng, không dồn thành đoạn. */}
+            <ul className="text-[13px] text-[#4B4764] leading-relaxed m-0 pl-4 list-disc">
+              {why.map((w) => (
+                <li key={w}>{w}</li>
+              ))}
+              <li>
+                Khách bấm lúc <b>{fmt(er.requestedAt)}</b>
+              </li>
               {stillReturning && dueAt && (
-                <>
-                  {' '}
-                  Vườn cần chốt biên bản trả cây trước <b>{fmt(dueAt)}</b> (24 giờ).
-                </>
-              )}{' '}
-              Đơn này tính 1 lần bỏ đơn của vườn.
-            </p>
+                <li>
+                  Chốt biên bản trả cây trước <b>{fmt(dueAt)}</b>
+                </li>
+              )}
+              <li>Tính 1 lần bỏ đơn của vườn</li>
+            </ul>
           </div>
         </div>
 
@@ -75,15 +88,17 @@ export default function EarlyReturnInfo({ order }: { order: OrderWithEarlyReturn
               {er.usedDays} / {er.durationDays} ngày
             </span>
           </div>
-          <div className={box}>
-            <span className="text-xs text-[#6E6A8A] whitespace-nowrap">Trừ ngày bỏ báo cáo</span>
-            <span className="text-lg font-extrabold text-[#B42318] whitespace-nowrap">−{er.missedDaysDeducted ?? 0} ngày</span>
-            <span className="text-[11px] text-[#6E6A8A] whitespace-nowrap">không trả công</span>
-          </div>
+          {(er.missedDaysDeducted ?? 0) > 0 && (
+            <div className={box}>
+              <span className="text-xs text-[#6E6A8A] whitespace-nowrap">Trừ ngày bỏ báo cáo</span>
+              <span className="text-lg font-extrabold text-[#B42318] whitespace-nowrap">−{er.missedDaysDeducted} ngày</span>
+              <span className="text-[11px] text-[#6E6A8A] whitespace-nowrap">không trả công, mọi cây</span>
+            </div>
+          )}
           <div className={box}>
             <span className="text-xs text-[#6E6A8A] whitespace-nowrap">Tiền công vườn được tính</span>
             <span className="text-lg font-extrabold text-[#1E1B2E] whitespace-nowrap">{vnd(er.usedAmount)}</span>
-            <span className="text-[11px] text-[#6E6A8A] whitespace-nowrap">{er.paidDays ?? 0} ngày được trả công</span>
+            {!feedback && <span className="text-[11px] text-[#6E6A8A] whitespace-nowrap">{er.paidDays ?? 0} ngày được trả công</span>}
           </div>
           <div className={box}>
             <span className="text-xs text-[#6E6A8A] whitespace-nowrap">Phí lấy cây hoàn khách</span>
@@ -103,16 +118,17 @@ export default function EarlyReturnInfo({ order }: { order: OrderWithEarlyReturn
         </span>
         <div className="flex flex-col gap-1">
           <h3 className="text-base font-extrabold text-[#4E1BA8] m-0">Khách lấy cây về sớm</h3>
-          <p className="text-[13px] text-[#4B4764] leading-relaxed m-0">
-            Khách bấm lúc <b>{fmt(er.requestedAt)}</b>.
+          <ul className="text-[13px] text-[#4B4764] leading-relaxed m-0 pl-4 list-disc">
+            <li>
+              Khách bấm lúc <b>{fmt(er.requestedAt)}</b>
+            </li>
             {stillReturning && dueAt && (
-              <>
-                {' '}
-                Vườn cần chốt biên bản trả cây trước <b>{fmt(dueAt)}</b> (24 giờ).
-              </>
-            )}{' '}
-            Báo cáo chăm sóc dừng ở kỳ đang chạy, không đề xuất thêm dịch vụ được nữa.
-          </p>
+              <li>
+                Chốt biên bản trả cây trước <b>{fmt(dueAt)}</b>
+              </li>
+            )}
+            <li>Báo cáo dừng ở kỳ đang chạy, không đề xuất thêm dịch vụ được nữa</li>
+          </ul>
         </div>
       </div>
 
@@ -135,10 +151,7 @@ export default function EarlyReturnInfo({ order }: { order: OrderWithEarlyReturn
         </div>
       </div>
 
-      <p className="text-xs text-[#6E6A8A] leading-relaxed m-0">
-        Số tiền vườn nhận thực tế (sau phí nền tảng, cộng phí lấy cây) hiện ở khối quyết toán khi đơn hoàn tất.
-        Dịch vụ thêm khách đã trả mà vườn chưa làm: khách đã chọn giữ hoặc huỷ lúc bấm lấy sớm.
-      </p>
+      <p className="text-xs text-[#6E6A8A] m-0">Số tiền vườn nhận thực tế hiện ở khối quyết toán khi đơn hoàn tất.</p>
     </section>
   );
 }

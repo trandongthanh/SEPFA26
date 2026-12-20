@@ -29,7 +29,7 @@ const statusView = (r: Report, fault = false): { label: string; color: string; b
         note:
           r.cancelReason === 'EARLY_RETURN'
             ? fault
-              ? 'Do bạn chấm dứt đơn'
+              ? 'Do bạn lấy cây về vì vườn có lỗi'
               : 'Do bạn lấy cây về sớm'
             : 'Đơn đã kết thúc trước hạn nộp',
       };

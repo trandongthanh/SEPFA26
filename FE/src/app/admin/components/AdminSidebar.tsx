@@ -14,6 +14,7 @@ import {
   TeamOutlined,
   UserDeleteOutlined,
   BarChartOutlined,
+  FlagOutlined,
 } from '@ant-design/icons';
 import { App, Avatar, Dropdown, Menu } from 'antd';
 import type { MenuProps } from 'antd';
@@ -21,6 +22,7 @@ import { useAuthStore } from '@/lib/auth.store';
 import { authApi } from '@/lib/api';
 import { useEffect, useState } from 'react';
 import { adminApi } from '@/lib/admin.api';
+import { careFeedbackApi } from '@/lib/care-feedback.api';
 import { KeyOutlined } from '@ant-design/icons';
 import ChangePasswordModal from '@/features/auth/components/ChangePasswordModal';
 
@@ -63,6 +65,20 @@ export default function AdminSidebar({ variant = 'fixed' }: { variant?: 'fixed' 
     };
   }, [user?.role, pathname]);
 
+  // Số phản ánh báo cáo kỳ chờ Admin phán (vườn kháng) cho chấm đỏ ở menu.
+  const [feedbackCount, setFeedbackCount] = useState(0);
+  useEffect(() => {
+    if (user?.role !== 'ADMIN') return;
+    let alive = true;
+    careFeedbackApi
+      .adminList({ status: 'PENDING_ADMIN', page: 1, limit: 1 })
+      .then((res) => alive && setFeedbackCount(res.total || 0))
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [user?.role, pathname]);
+
   // Xác định selectedKeys và openKeys dựa trên pathname
   const getSelectedKeys = (): string[] => {
     if (pathname.startsWith('/admin/verify/providers')) return ['/admin/verify/providers'];
@@ -72,6 +88,7 @@ export default function AdminSidebar({ variant = 'fixed' }: { variant?: 'fixed' 
     if (pathname.startsWith('/admin/orchid-price')) return ['/admin/orchid-price'];
     if (pathname.startsWith('/admin/disputes')) return ['/admin/disputes'];
     if (pathname.startsWith('/admin/abandon-reviews')) return ['/admin/abandon-reviews'];
+    if (pathname.startsWith('/admin/care-feedbacks')) return ['/admin/care-feedbacks'];
     if (pathname.startsWith('/admin/legal-documents')) return ['/admin/legal-documents'];
     return [pathname];
   };
@@ -125,6 +142,21 @@ export default function AdminSidebar({ variant = 'fixed' }: { variant?: 'fixed' 
         </span>
       ),
       onClick: () => router.push('/admin/abandon-reviews'),
+    },
+    {
+      key: '/admin/care-feedbacks',
+      icon: <FlagOutlined />,
+      label: (
+        <span className="flex items-center justify-between gap-2">
+          Phản ánh báo cáo
+          {feedbackCount > 0 && (
+            <span className="min-w-[20px] h-5 px-1.5 rounded-full bg-[#C0262D] text-white text-[11px] font-bold leading-5 text-center">
+              {feedbackCount}
+            </span>
+          )}
+        </span>
+      ),
+      onClick: () => router.push('/admin/care-feedbacks'),
     },
     {
       key: '/admin/disbursements',
