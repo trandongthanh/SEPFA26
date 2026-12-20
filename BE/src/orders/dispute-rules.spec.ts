@@ -11,6 +11,7 @@ import {
   computeVerdictAmounts,
   customerReceives,
   customerReceivesExtra,
+  disputeReceivesCalculator,
   earlyReturnVerdictBasis,
   negotiationDueAt,
 } from './dispute-rules';
@@ -19,6 +20,7 @@ import {
   type EarlyReturnOrder,
   type OrderLaborTerms,
   computeEarlyReturnRefund,
+  legacyMissedDaysFacts,
   orderLaborInputFor,
   orderLaborTerms,
 } from './early-return';
@@ -44,19 +46,19 @@ function laborOf(
     careStartedAt: CARE_START,
     serviceEndAt:
       days === null ? null : new Date(CARE_START.getTime() + days * DAY_MS),
-    faultMissedDays: null,
     plantIds: PLANT_IDS.slice(0, plantCount),
-    deductions: [],
-    exitWithinRight: false,
+    orderGaps: [],
+    plantGaps: [],
+    faultExit: false,
   });
 }
-// Như trên nhưng lấy số từ một đơn (dùng cho earlyReturnVerdictBasis).
+// Như trên nhưng lấy số từ một đơn (dùng cho earlyReturnVerdictBasis). N ngày bỏ lỡ kiểu cũ → khoảng gạch 1..N.
 const laborForOrder = (order: EarlyReturnOrder, plantCount: number) =>
   orderLaborTerms(
     orderLaborInputFor(order, {
       plantIds: PLANT_IDS.slice(0, plantCount),
-      deductions: [],
-      exitWithinRight: false,
+      plantGaps: [],
+      ...legacyMissedDaysFacts(order.faultMissedDays ?? null),
     }),
   );
 // Đơn mẫu chăm đủ gói: 2 cây, công chốt 400.000 → mỗi cây 200.000.
@@ -834,10 +836,10 @@ describe('dispute-rules — hoàn theo công của chính cây (hàm gốc ngày
       durationDays: 30,
       careStartedAt: CARE_START,
       serviceEndAt: null,
-      faultMissedDays: null,
       plantIds: ['A', 'B'],
-      deductions: [{ plantId: 'A', fromDay: 4, toDay: 6 }],
-      exitWithinRight: false,
+      orderGaps: [],
+      plantGaps: [{ plantId: 'A', fromDay: 4, toDay: 6 }],
+      faultExit: false,
     });
     expect(labor.refund).toBe(20_000n);
     expect(computeVerdictAmounts([faulty('A')], labor).refund).toBe(180_000n);
@@ -864,10 +866,10 @@ describe('dispute-rules — hoàn theo công của chính cây (hàm gốc ngày
       durationDays: 30,
       careStartedAt: CARE_START,
       serviceEndAt: new Date(CARE_START.getTime() + 8 * DAY_MS),
-      faultMissedDays: null,
       plantIds: ['A', 'B'],
-      deductions: [{ plantId: 'A', fromDay: 4, toDay: null }],
-      exitWithinRight: false,
+      orderGaps: [],
+      plantGaps: [{ plantId: 'A', fromDay: 4, toDay: null }],
+      faultExit: false,
     });
     expect(computeVerdictAmounts([faulty('A')], labor).refund).toBe(20_000n);
     expect(
@@ -882,10 +884,10 @@ describe('dispute-rules — hoàn theo công của chính cây (hàm gốc ngày
       durationDays: 30,
       careStartedAt: CARE_START,
       serviceEndAt: null,
-      faultMissedDays: null,
       plantIds: ['A', 'B', 'C'],
-      deductions: [{ plantId: 'A', fromDay: 1, toDay: null }],
-      exitWithinRight: false,
+      orderGaps: [],
+      plantGaps: [{ plantId: 'A', fromDay: 1, toDay: null }],
+      faultExit: false,
     });
     expect(
       computeVerdictAmounts([faulty('B'), faulty('C')], labor).refund,
@@ -925,5 +927,60 @@ describe('dispute-rules — hoàn theo công của chính cây (hàm gốc ngày
     it('phí lấy cây chỉ về khách SAU tranh chấp → dòng này cộng đúng 60.000', () => {
       expect(extra(false, true)).toBe(116_533n);
     });
+  });
+});
+
+describe('disputeReceivesCalculator — dòng "khách nhận tổng cộng" = chênh của bút toán REFUND thật', () => {
+  // Vườn chốt giá lẻ 300.001 cho 2 cây (BR-173), cây B bị từ chối lúc nhận → công chốt cây A 150.000, phần chênh
+  // 150.001; phí 6% đã thu 18.000; phí lấy cây 60.000; chăm đủ gói, không ô gạch (labor.refund = 0).
+  const settlement = {
+    packagePaid: 300_001n,
+    packageFeeCollected: 18_000n,
+    finalTotal: 150_000n,
+    addons: [],
+    pickupFee: 60_000n,
+  };
+  const fullTerm = {
+    endedEarly: false,
+    refund: 0n,
+    pickupFeeToCustomer: false,
+  };
+
+  it('có cây bị từ chối, thoả thuận hoàn 100.008 → 106.009 (6% làm tròn một lần trên 250.009), không phải 106.008', () => {
+    const receives = disputeReceivesCalculator(settlement, fullTerm);
+    const settle = (refund: bigint) =>
+      computeDisputeSettlement({ ...settlement, refund }).customerRefund;
+    // Bút toán thật: 265.010 có tranh chấp − 159.001 không tranh chấp.
+    expect(settle(100_008n) - settle(0n)).toBe(106_009n);
+    expect(receives(100_008n, 0n)).toBe(106_009n);
+    expect(receives(100_008n, 1_000_000n)).toBe(1_106_009n);
+  });
+
+  it('đơn thường (không từ chối cây, không tự hoàn) → giữ đúng số cũ R + 6% + C: 100.000 + 1.000.000 → 1.106.000', () => {
+    const receives = disputeReceivesCalculator(
+      {
+        packagePaid: 400_000n,
+        packageFeeCollected: 24_000n,
+        finalTotal: 400_000n,
+        addons: [],
+        pickupFee: 60_000n,
+      },
+      fullTerm,
+    );
+    for (const refund of [
+      0n,
+      1n,
+      100_000n,
+      100_008n,
+      200_000n,
+      399_999n,
+      400_000n,
+    ]) {
+      expect(receives(refund, 3_000_000n)).toBe(
+        customerReceives(refund, 3_000_000n),
+      );
+    }
+    // R vượt tiền công đang giữ (hàm chia tiền ném RangeError) → công thức thường, màn không hỏng.
+    expect(receives(400_001n, 0n)).toBe(customerReceives(400_001n, 0n));
   });
 });

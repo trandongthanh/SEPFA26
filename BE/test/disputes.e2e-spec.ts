@@ -828,7 +828,8 @@ describe('Tranh chấp lúc trả cây (e2e)', () => {
       settlement: {
         refundAmount: '212000',
         compensationAmount: '0',
-        serviceAmount: '400000',
+        // Giá dịch vụ của vườn đã trừ 200.000 hoàn qua tranh chấp: 200.000 − 24.000 + 60.000 = 236.000.
+        serviceAmount: '200000',
         providerFee: '24000',
         providerReceives: '236000',
         payout: { status: 'PENDING', paidAt: null },

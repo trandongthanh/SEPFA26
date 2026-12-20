@@ -3,9 +3,14 @@ import { ConfigService } from '@nestjs/config';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, type EntityManager, Repository } from 'typeorm';
+import { CareReportFeedbacksService } from '../care-reports/care-report-feedbacks.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { SecurityDeposit } from '../payments/entities/security-deposit.entity';
-import { disburseHoldMs, settleOrder } from '../payments/settle-order';
+import {
+  disburseHoldMs,
+  loadOrderLabor,
+  settleOrder,
+} from '../payments/settle-order';
 import { ProviderProfile } from '../providers/entities/provider-profile.entity';
 import {
   type CancelCode,
@@ -17,6 +22,7 @@ import { DisputesService } from './disputes.service';
 import { Dispute } from './entities/dispute.entity';
 import { Handover } from './entities/handover.entity';
 import { ServiceOrder } from './entities/service-order.entity';
+import { notifyBecameFaultExit } from './fault-exit';
 import { HandoverService } from './handover.service';
 import {
   OrderCancelService,
@@ -96,6 +102,7 @@ export class OrderDeadlinesService {
     private readonly orderCancel: OrderCancelService,
     private readonly config: ConfigService,
     @Optional() private readonly notifications?: NotificationsService,
+    @Optional() private readonly feedbacks?: CareReportFeedbacksService,
   ) {}
 
   /**
@@ -116,12 +123,25 @@ export class OrderDeadlinesService {
     lateReturns: number;
     abandonReviews: number;
     missedReports: number;
+    feedbackReplyReminders: number;
+    silentFeedbacks: number;
+    feedbackAdminReminders: number;
+    feedbackExitReminders: number;
   } | null> {
     if (this.running) {
       return null;
     }
     this.running = true;
     try {
+      // Ghi kỳ bỏ lỡ + phản ánh im lặng TRƯỚC khi tự xác nhận trả cây: đơn chia tiền trong lượt này đã có đủ sự việc,
+      // và lần lấy về thành "qua cửa" do im lặng được báo ở `recordSilentFeedbacks` (onFaultRecorded) chứ không
+      // phải lặng lẽ ghi lúc chia. Khoá tuần tự trong cùng lượt nên đổi thứ tự không đổi số nào.
+      const missedReports = await this.runStep('recordMissedReports', () =>
+        this.recordMissedReports(now),
+      );
+      const silentFeedbacks = await this.runStep('recordSilentFeedbacks', () =>
+        this.recordSilentFeedbacks(now),
+      );
       return {
         expiredDeposits: await this.runStep('expireUnpaidDeposits', () =>
           this.expireUnpaidDeposits(now),
@@ -157,8 +177,17 @@ export class OrderDeadlinesService {
         abandonReviews: await this.runStep('flagAbandonReviews', () =>
           this.flagAbandonReviews(now),
         ),
-        missedReports: await this.runStep('recordMissedReports', () =>
-          this.recordMissedReports(now),
+        missedReports,
+        feedbackReplyReminders: await this.runStep(
+          'remindFeedbackReplies',
+          () => this.remindFeedbackReplies(now),
+        ),
+        silentFeedbacks,
+        feedbackAdminReminders: await this.runStep('remindFeedbackAdmins', () =>
+          this.remindFeedbackAdmins(now),
+        ),
+        feedbackExitReminders: await this.runStep('remindFeedbackExits', () =>
+          this.remindFeedbackExits(now),
         ),
       };
     } finally {
@@ -261,6 +290,11 @@ export class OrderDeadlinesService {
         ) {
           return false;
         }
+        // Còn dòng phản ánh chờ vườn trả lời / chờ Admin → chưa chia được: bỏ qua lượt này (không ném lỗi, không
+        // log đỏ mỗi lượt quét); dòng được phán xong thì lượt sau tự hoàn tất.
+        if ((await loadOrderLabor(manager, order, now)).pending) {
+          return false;
+        }
         await this.orderState.apply(manager, order, 'COMPLETED');
         await this.handovers.finalizeReturn(
           manager,
@@ -268,8 +302,21 @@ export class OrderDeadlinesService {
           'AUTO_CONFIRMED',
         );
         // Không tranh chấp → không hoàn công, không đền; cả hai sổ chia hết về 0.
-        await settleOrder(manager, order, now, disburseHoldMs(this.config));
+        const { becameFaultExit } = await settleOrder(
+          manager,
+          order,
+          now,
+          disburseHoldMs(this.config),
+        );
         return async () => {
+          // Lúc chia vừa ghi lần lấy về thành "qua cửa" → báo hai bên (lượt quét im lặng sau sẽ không báo nữa).
+          if (becameFaultExit) {
+            await notifyBecameFaultExit(
+              this.notifications,
+              order,
+              becameFaultExit,
+            );
+          }
           await this.notifications?.notifyOrderPartiesSafe(order, {
             customer: {
               type: 'ORDER_COMPLETED',
@@ -913,6 +960,71 @@ export class OrderDeadlinesService {
       }
     }
     return reminded;
+  }
+
+  /**
+   * (PR1 phản ánh báo cáo kỳ) Còn 12 giờ tới hạn vườn trả lời phản ánh mà chưa trả lời → nhắc vườn 1 lần
+   * (care_report_feedbacks.provider_reminded_at). Vd khách gửi 09:00 06/12, hạn 09:00 08/12 → lượt quét đầu
+   * từ 21:00 07/12 nhắc. Trả số phản ánh đã nhắc.
+   */
+  async remindFeedbackReplies(now: Date = new Date()): Promise<number> {
+    const feedbacks = this.feedbacks;
+    if (!feedbacks) {
+      return 0;
+    }
+    return this.processEach(
+      'Nhắc vườn còn 12 giờ tới hạn trả lời phản ánh',
+      await feedbacks.replyReminderCandidates(now),
+      (manager, { id }) => feedbacks.remindReply(manager, id, now),
+    );
+  }
+
+  /**
+   * Quá hạn trả lời phản ánh mà vườn chưa trả lời → GHI LẠI kết quả im lặng (mọi cây thành lỗi vườn, mốc lỗi =
+   * hạn trả lời; kết quả đã đúng theo giờ từ trước nhờ hàm thuần) + báo khách và vườn. Chạy lại không ghi trùng.
+   */
+  async recordSilentFeedbacks(now: Date = new Date()): Promise<number> {
+    const feedbacks = this.feedbacks;
+    if (!feedbacks) {
+      return 0;
+    }
+    return this.processEach(
+      'Ghi vườn im lặng phản ánh',
+      await feedbacks.silenceCandidates(now),
+      (manager, { id }) => feedbacks.recordSilence(manager, id, now),
+    );
+  }
+
+  /** Còn 24 giờ tới hạn Admin phán cây vườn kháng → nhắc mọi Admin 1 lần (admin_reminded_at). */
+  async remindFeedbackAdmins(now: Date = new Date()): Promise<number> {
+    const feedbacks = this.feedbacks;
+    if (!feedbacks) {
+      return 0;
+    }
+    return this.processEach(
+      'Nhắc Admin còn 24 giờ tới hạn phán phản ánh',
+      await feedbacks.adminReminderCandidates(now),
+      (manager, { id }) => feedbacks.remindAdmin(manager, id, now),
+    );
+  }
+
+  /**
+   * (PR2) Quyền "lấy cây về vì vườn có lỗi" sắp hết: dòng phản ánh thành lỗi vườn lúc F, hạn quyền của dòng
+   * rightEnd = min(F + 48 giờ, hạn chăm), now ∈ [rightEnd − 12 giờ, rightEnd), chưa nhắc, đơn đang chăm chưa bấm lấy
+   * về, chưa vắng → nhắc khách 1 lần (care_report_feedback_plants.exit_reminded_at). Vd F = 09:00 08/12 → lượt quét
+   * đầu từ 21:00 09/12 nhắc; F = 10:00 30/12, hạn chăm 08:00 31/12 → nhắc từ 20:00 30/12.
+   */
+  async remindFeedbackExits(now: Date = new Date()): Promise<number> {
+    const feedbacks = this.feedbacks;
+    if (!feedbacks) {
+      return 0;
+    }
+    return this.processEach(
+      'Nhắc khách còn 12 giờ quyền lấy cây về vì vườn có lỗi',
+      await feedbacks.exitReminderCandidates(now),
+      (manager, { orderId }) =>
+        feedbacks.remindFeedbackExit(manager, orderId, now),
+    );
   }
 
   private async processEach(

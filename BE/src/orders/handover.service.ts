@@ -11,6 +11,7 @@ import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { createHash } from 'crypto';
 import { DataSource, EntityManager, In, Repository } from 'typeorm';
+import { hasFeedbackAwaitingReply } from '../care-reports/care-report-feedbacks.service';
 import { CareReport } from '../care-reports/entities/care-report.entity';
 import type { ReportPeriodView } from '../care-reports/report-windows';
 import { CustomerProfile } from '../customers/entities/customer-profile.entity';
@@ -56,7 +57,9 @@ import { HandoverObjectionPhoto } from './entities/handover-objection-photo.enti
 import { Plant } from './entities/plant.entity';
 import { PlantAssessment } from './entities/plant-assessment.entity';
 import { ServiceAgreement } from './entities/service-agreement.entity';
+
 import { ServiceOrder } from './entities/service-order.entity';
+import { notifyBecameFaultExit } from './fault-exit';
 import {
   finalReportPending,
   notifyMissedReports,
@@ -957,6 +960,7 @@ export class HandoverService {
   /**
    * POST /orders/:id/return/complete — vườn kiểm xong mọi cây đang chăm
    * (→ RETURN_AWAITING_CONFIRM), hẹn khách xác nhận trong 48h.
+   * Còn phản ánh báo cáo kỳ chờ vườn trả lời → 409 CARE_FEEDBACK_PENDING.
    */
   async completeReturn(accountId: string, orderId: string) {
     const order = await this.getOrderAsProvider(accountId, orderId);
@@ -988,6 +992,12 @@ export class HandoverService {
         'RETURN_IN_PROGRESS',
         'RETURN_AWAITING_CONFIRM',
       );
+      // Còn phản ánh báo cáo kỳ CHỜ VƯỜN TRẢ LỜI (tính theo giờ, đơn đã khoá) → vườn trả lời trước rồi mới chốt
+      // phiếu (rollback, đơn vẫn RETURN_IN_PROGRESS). Lâu nhất 48 giờ: quá hạn là im lặng, hết chặn.
+      // Dòng chờ Admin KHÔNG chặn chốt phiếu (giữ tiền, không giữ cây — PR2 chặn ở bước chia tiền).
+      if (await hasFeedbackAwaitingReply(manager, order.id, new Date())) {
+        throw new ConflictException('CARE_FEEDBACK_PENDING');
+      }
       const customerConfirmDueAt = new Date(
         Date.now() + RETURN_CONFIRM_WINDOW_MS,
       );
@@ -1248,7 +1258,7 @@ export class HandoverService {
       throw new InternalServerErrorException('HANDOVER_NOT_FOUND');
     }
 
-    const result = await this.dataSource.transaction(async (manager) => {
+    const outcome = await this.dataSource.transaction(async (manager) => {
       const locked = await this.orderState.transition(
         manager,
         order.id,
@@ -1260,7 +1270,7 @@ export class HandoverService {
         handover.id,
         'CONFIRMED',
       );
-      await settleOrder(
+      const { becameFaultExit } = await settleOrder(
         manager,
         locked,
         completedAt,
@@ -1269,8 +1279,20 @@ export class HandoverService {
       // Route của KHÁCH → chỉ trả phần khách được thấy (cùng hình dạng `settlement` trong chi tiết đơn);
       // phí 12%, phí nền tảng, số vườn nhận không trả ở đây.
       const settlement = await loadCustomerSettlement(manager, locked.id);
-      return { status: locked.status, completedAt, settlement };
+      return {
+        response: { status: locked.status, completedAt, settlement },
+        becameFaultExit,
+      };
     });
+    // Lúc chia vừa ghi lần lấy về thành "qua cửa" (dòng im lặng bộ quét chưa kịp ghi) → báo hai bên.
+    if (outcome.becameFaultExit) {
+      await notifyBecameFaultExit(
+        this.notifications,
+        order,
+        outcome.becameFaultExit,
+      );
+    }
+    const result = outcome.response;
 
     await this.notifications?.notifyOrderProviderSafe(order, {
       type: 'ORDER_COMPLETED',

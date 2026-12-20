@@ -279,16 +279,17 @@ describe('Nhận cây — phiếu chấm + cờ rủi ro (e2e)', () => {
     const done = await flow
       .post(`${h.id}/return/confirm`, h.customer.auth)
       .expect(200);
+    // PR2 [mọi đơn] (chốt 19/12): đơn có luật giám sát mà vườn không nộp kỳ nào trong 30 ngày → 10 kỳ bỏ lỡ gạch
+    // trọn 30 ô của cây A → công 0. Khách: 200.000 + 12.000 của cây giữ lại + 200.000 + 12.000 công không trả
+    // = 424.000; vườn chỉ còn phí lấy cây 60.000; nền tảng 0. (Trước PR2: 212.000 · 236.000 · 36.000.)
     expect(done.body.settlement).toMatchObject({
       customerTotal: '484000',
-      refundAmount: '212000',
+      refundAmount: '424000',
     });
-    // Giống cây vườn từ chối: nền tảng 36.000, vườn 200.000 − 24.000 + 60.000 = 236.000.
     expect(await flow.ledger(h.id, 'ORDER')).toEqual([
       { entry_type: 'DEPOSIT', amount: '484000' },
-      { entry_type: 'REFUND', amount: '-212000' },
-      { entry_type: 'PLATFORM_FEE', amount: '-36000' },
-      { entry_type: 'PAYOUT', amount: '-236000' },
+      { entry_type: 'REFUND', amount: '-424000' },
+      { entry_type: 'PAYOUT', amount: '-60000' },
     ]);
   });
 

@@ -64,7 +64,11 @@ export class AdminDisputesController {
       'DISPUTE_VERDICT_INCOMPLETE (thiếu, dư hoặc trùng cây so với các cây bị khiếu nại) | thiếu note, note > 4000 ký tự, verdict không hợp lệ',
   })
   @ApiResponse({ status: 404, description: 'DISPUTE_NOT_FOUND' })
-  @ApiResponse({ status: 409, description: 'DISPUTE_NOT_IN_REVIEW' })
+  @ApiResponse({
+    status: 409,
+    description:
+      'DISPUTE_NOT_IN_REVIEW | CARE_FEEDBACK_PENDING (còn dòng phản ánh báo cáo kỳ chờ vườn trả lời / chờ Admin phán — chưa chia tiền được)',
+  })
   @ApiResponse({ status: 500, description: 'ESCROW_BALANCE_INSUFFICIENT' })
   resolve(
     @CurrentUser() user: CurrentUserData,

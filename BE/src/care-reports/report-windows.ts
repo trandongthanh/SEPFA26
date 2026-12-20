@@ -94,6 +94,28 @@ export function reportWindows(
   return windows;
 }
 
+/**
+ * Khoảng ngày chăm của kỳ thứ `periodIndex`: từ sau ngày báo cáo kỳ trước tới ngày báo cáo kỳ này (hai đầu
+ * đều tính; kỳ 1 tính từ ngày 1). MỘT hàm chung cho "độ dài kỳ bỏ lỡ" (provider-fault.ts) và "kỳ bị khách
+ * phản ánh" (care_report_feedback_plants.period_from_day / period_to_day).
+ * Vd gói 30/3: kỳ 1 = 1–3, kỳ 2 = 4–6, kỳ 10 = 28–30. Gói 30/7: kỳ 5 = 29–30. Kỳ không có → null.
+ */
+export function periodDayRange(
+  durationDays: number,
+  reportFrequencyDays: number,
+  periodIndex: number,
+): { fromDay: number; toDay: number } | null {
+  const days = reportDays(durationDays, reportFrequencyDays);
+  if (!Number.isInteger(periodIndex) || periodIndex < 1) {
+    return null;
+  }
+  const toDay = days[periodIndex - 1];
+  if (toDay === undefined) {
+    return null;
+  }
+  return { fromDay: (days[periodIndex - 2] ?? 0) + 1, toDay };
+}
+
 export type ReportPeriodState =
   'SUBMITTED' | 'MISSED' | 'CANCELLED' | 'OPEN' | 'UPCOMING';
 // EARLY_RETURN: khách lấy cây về sớm — FE hiện "Chưa nộp – không tính do khách lấy sớm".

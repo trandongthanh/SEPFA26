@@ -1037,6 +1037,10 @@ describe('Huỷ đơn trước khi nhận cây + các hạn tự chạy (e2e)', 
         lateReturns: 0,
         abandonReviews: 0,
         missedReports: 0,
+        feedbackReplyReminders: 0,
+        silentFeedbacks: 0,
+        feedbackAdminReminders: 0,
+        feedbackExitReminders: 0,
       });
       expect(await deadlines.sweep()).toMatchObject({
         expiredOrders: 0,
