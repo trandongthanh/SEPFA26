@@ -14,7 +14,7 @@ export function describeDisbursement(type: string, order: OrderItem): { title: s
     case 'REFUND':
       if (disputed) return { title: 'Hoàn tiền dịch vụ', reason: 'Theo kết quả tranh chấp · đã gồm phí 6%' };
       if (order.earlyReturn?.reason === 'PROVIDER_FAULT')
-        return { title: 'Hoàn tiền dịch vụ', reason: 'Phần công không trả vườn và phí lấy cây (vườn vi phạm) · đã gồm phí 6%' };
+        return { title: 'Hoàn tiền dịch vụ', reason: 'Phần công không trả vườn và phí lấy cây (vườn có lỗi) · đã gồm phí 6%' };
       if (order.earlyReturn) return { title: 'Hoàn tiền dịch vụ', reason: 'Phần công chưa dùng khi bạn lấy cây về sớm · đã gồm phí 6%' };
       return { title: 'Hoàn tiền dịch vụ', reason: 'Cây vườn không nhận hoặc đơn bị huỷ · đã gồm phí 6%' };
     case 'COMPENSATION':

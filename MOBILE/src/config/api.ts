@@ -165,8 +165,18 @@ const ERROR_CODE_MAP: Record<string, string> = {
   // Lấy cây về sớm (POST /orders/:id/early-return)
   ADDON_DECISION_REQUIRED: 'Vui lòng chọn Giữ hoặc Huỷ cho từng dịch vụ thêm đã thanh toán. Danh sách có thể vừa thay đổi, hãy tải lại đơn.',
   EARLY_RETURN_ALREADY_REQUESTED: 'Bạn đã yêu cầu lấy cây về sớm cho đơn này rồi.',
-  PROVIDER_FAULT_NOT_REACHED: 'Vườn chưa bỏ báo cáo đủ 6 ngày liền nên chưa chấm dứt được.',
-  PROVIDER_FAULT_NOT_SUPPORTED: 'Đơn này đặt trước khi có luật giám sát nên không chấm dứt do vườn vi phạm được.',
+  PROVIDER_FAULT_NOT_REACHED: 'Chưa đủ điều kiện lấy cây về vì vườn có lỗi.',
+  PROVIDER_FAULT_NOT_SUPPORTED: 'Đơn này không lấy cây về vì vườn có lỗi được.',
+  // Phản ánh báo cáo kỳ (POST /care-reports/:id/feedback)
+  CARE_FEEDBACK_ORDER_NOT_IN_CARE: 'Đơn không còn trong kỳ chăm nên không phản ánh được nữa.',
+  CARE_FEEDBACK_NOT_SUPPORTED: 'Đơn này đặt trước khi có luật giám sát nên không phản ánh báo cáo được.',
+  CARE_FEEDBACK_NOT_LATEST_REPORT: 'Chỉ phản ánh được báo cáo mới nhất. Vui lòng tải lại đơn.',
+  CARE_FEEDBACK_WINDOW_CLOSED: 'Đã quá 48 giờ sau lúc vườn nộp báo cáo nên không phản ánh được nữa.',
+  CARE_FEEDBACK_ALREADY_EXISTS: 'Bạn đã phản ánh báo cáo này rồi.',
+  CARE_FEEDBACK_AWAITING_REPLY: 'Phản ánh trước còn chờ vườn trả lời nên chưa gửi thêm được.',
+  CARE_FEEDBACK_LIMIT_REACHED: 'Mỗi đơn phản ánh được tối đa 3 lần.',
+  CARE_FEEDBACK_PLANT_INVALID: 'Có cây không còn được chăm trong đơn này. Vui lòng tải lại đơn.',
+  CARE_FEEDBACK_PENDING: 'Còn phản ánh chờ phán nên chưa chia tiền được.',
   CARE_ALREADY_DUE: 'Gói chăm sóc đã tới hạn. Nhà vườn sẽ trả cây theo lịch bình thường.',
   RETURN_ABSENCE_PENDING: 'Nhà vườn đã báo không gặp được bạn khi trả cây. Hãy chọn giờ giao lại thay vì lấy sớm.',
   // Chọn giờ giao lại (POST /orders/:id/return/reschedule)
@@ -223,6 +233,13 @@ const ERROR_CODE_MAP: Record<string, string> = {
 // Lỗi kiểm tra dữ liệu của BE (class-validator) trả câu tiếng Anh, vd "reason should not be empty".
 const VALIDATION_EN_PATTERN =
   /\b(should not be empty|must be|must contain|must not|must match|should not exist|is not allowed|each value in)\b/i;
+
+// Câu lỗi interceptor đã đổi sang tiếng Việt (response.data.message); mảng → nối dòng.
+export function getApiErrorMessage(err: unknown): string | undefined {
+  const msg = (err as { response?: { data?: { message?: unknown } } })?.response?.data?.message;
+  if (Array.isArray(msg)) return msg.filter((m) => typeof m === 'string').join('\n') || undefined;
+  return typeof msg === 'string' && msg ? msg : undefined;
+}
 
 export function toFriendlyUserMessage(raw: unknown): string {
   if (!raw) return 'Hệ thống đang bận, vui lòng thử lại sau.';
