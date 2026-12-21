@@ -42,6 +42,7 @@ import ProviderSidebar from '../../components/ProviderSidebar';
 import HandoverCancelModal, { canCancelHandover } from '../../components/HandoverCancelModal';
 import HandoverAssessModal from '../../components/HandoverAssessModal';
 import OrderDeadline from '../../components/OrderDeadline';
+import NextActionCard from '../../components/NextActionCard';
 import CancelledOrderInfo from '../../components/CancelledOrderInfo';
 import ReturnCancelPanel from '../../components/ReturnCancelPanel';
 import { PlantHealthPicker, PlantHealthTag } from '../../components/PlantHealth';
@@ -1097,8 +1098,12 @@ export default function ProviderOrderDetailPage() {
             </div>
           </div>
 
-          {/* Hạn chót của bước hiện tại (trả lời đơn / ký HĐ / thanh toán / tới lấy cây) */}
-          <OrderDeadline order={order} className="!rounded-2xl !p-3" />
+          {/* "Việc của bạn": BE nextAction (ai làm gì, trước mấy giờ, quá hạn thì sao). BE cũ chưa trả → dải hạn chót cũ. */}
+          {order.nextAction ? (
+            <NextActionCard na={order.nextAction} />
+          ) : (
+            <OrderDeadline order={order} className="!rounded-2xl !p-3" />
+          )}
 
           {/* Chặng trả cây: hạn chốt biên bản 24 giờ, khách vắng, chờ Admin xét (BE returnSchedule) */}
           <ReturnSchedulePanel order={order} />
