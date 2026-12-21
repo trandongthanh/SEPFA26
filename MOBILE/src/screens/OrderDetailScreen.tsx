@@ -47,6 +47,7 @@ import {
   heroApplies,
   heroPrimaryAction,
 } from '../components/order/OrderStatusHero';
+import { NextActionBox } from '../components/order/NextActionBox';
 import { CancelledOrderCard } from '../components/order/CancelledOrderCard';
 import { EarlyReturnSection } from '../components/order/EarlyReturnSection';
 import { AbandonedOrderCard } from '../components/order/AbandonedOrderCard';
@@ -958,6 +959,9 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
               ) : null
             }
           />
+        ) : order.nextAction ? (
+          // "Việc của bạn" (BE nextAction) thay dải trạng thái: ai làm gì, trước mấy giờ, quá hạn thì sao.
+          <NextActionBox na={order.nextAction} statusLabel={statusInfo.label} />
         ) : (
           <View style={[styles.statusBanner, { backgroundColor: statusInfo.bg }]}>
             <Ionicons name="information-circle-outline" size={20} color={statusInfo.color} />
