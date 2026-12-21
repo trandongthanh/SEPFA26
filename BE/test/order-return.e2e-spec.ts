@@ -170,6 +170,23 @@ describe('Order return IN_CARE → COMPLETED (e2e)', () => {
     expect(completed.body.status).toBe('RETURN_AWAITING_CONFIRM');
     expect(completed.body.customerConfirmDueAt).toEqual(expect.any(String));
 
+    // "Việc của bạn": khách xác nhận / tranh chấp trước hạn 48 giờ, vườn chờ — cùng một hạn.
+    const nextOf = async (auth: { Authorization: string }) =>
+      (await request(http).get(`${API}/orders/${id}`).set(auth).expect(200))
+        .body.nextAction;
+    expect(await nextOf(c.customer.auth)).toMatchObject({
+      actor: 'YOU',
+      code: 'CONFIRM_RETURN',
+      dueAt: completed.body.customerConfirmDueAt,
+      onTimeout:
+        'Quá hạn hệ thống tự xác nhận, bạn không mở tranh chấp được nữa.',
+    });
+    expect(await nextOf(c.provider.auth)).toMatchObject({
+      actor: 'OTHER_PARTY',
+      code: 'WAIT_RETURN_CONFIRM',
+      dueAt: completed.body.customerConfirmDueAt,
+    });
+
     // Vườn không xác nhận thay khách được.
     await post(`${id}/return/confirm`, c.provider.auth).expect(403);
 

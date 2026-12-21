@@ -14,7 +14,8 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { createHash } from 'crypto';
 import { Brackets, DataSource, In, Not, Repository } from 'typeorm';
 import { CareReport } from '../care-reports/entities/care-report.entity';
-import { snapshotCarePlan } from '../providers/care-plan';
+import { reportPeriodStates } from '../care-reports/report-windows';
+import { hasMonitoringRules, snapshotCarePlan } from '../providers/care-plan';
 import { hasBankInfo } from '../common/bank-info';
 import { parseIsoWithTz } from '../common/iso-datetime';
 import { likePattern, unaccentSql } from '../common/search';
@@ -101,6 +102,8 @@ import {
   buildLaborView,
 } from './early-return-view';
 import { buildAbandonment, buildReturnSchedule } from './return-schedule-view';
+import { allAcceptedPlantsFlagged } from './handover-assessment.rules';
+import { buildNextAction } from './order-next-action';
 import {
   computeShippingFee,
   maxPickupKm,
@@ -1077,6 +1080,52 @@ export class OrdersService {
       labor: await buildLaborView(this.dataSource.manager, order, now),
       returnSchedule: buildReturnSchedule(order, role, now),
       abandonment: buildAbandonment(order),
+      // "Việc của bạn" (chốt 21/12): 1 dòng ai đang phải làm gì, trước mấy giờ — chỉ đọc lại các hạn ở trên.
+      // Khách thấy HẠN nộp tiền bảo đảm của vườn, không thấy số tiền.
+      nextAction: buildNextAction(
+        {
+          order,
+          signedRoles: signatures.map((signature) => signature.signerRole),
+          inHandover: handover
+            ? {
+                status: handover.status,
+                customerConfirmDueAt: handover.customerConfirmDueAt,
+              }
+            : null,
+          securityDepositDueAt:
+            securityDeposit?.status === 'PENDING'
+              ? securityDeposit.dueAt
+              : null,
+          // Cùng luật declineIsProviderFault (order-cancel.service.ts), dùng cây đã nạp sẵn — không query thêm.
+          declineIsProviderFault:
+            hasMonitoringRules(order.packageSnapshot) &&
+            allAcceptedPlantsFlagged(order.plants),
+          outHandover: returnHandover
+            ? {
+                status: returnHandover.status,
+                customerConfirmDueAt: returnHandover.customerConfirmDueAt,
+              }
+            : null,
+          dispute,
+          addons: openAddons,
+          reportPeriods:
+            order.packageSnapshot &&
+            order.careStartedAt &&
+            order.reportFrequencySnapshot > 0
+              ? reportPeriodStates({
+                  durationDays: order.durationDaysSnapshot,
+                  reportFrequencyDays: order.reportFrequencySnapshot,
+                  careStartedAt: order.careStartedAt,
+                  serviceEndAt: order.serviceEndAt,
+                  orderStatus: order.status,
+                  submittedPeriods: submittedReports.map((r) => r.periodIndex),
+                  now,
+                })
+              : null,
+        },
+        role === 'CUSTOMER' ? 'CUSTOMER' : 'PROVIDER',
+        now,
+      ),
     };
   }
 

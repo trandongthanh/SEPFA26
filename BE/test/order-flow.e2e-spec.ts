@@ -233,6 +233,60 @@ describe('Order flow DRAFT → IN_CARE (e2e)', () => {
     expect(after.provisional_total).toBe(before.provisional_total);
   });
 
+  it('nextAction ("Việc của bạn") theo từng bước, cả hai vai', async () => {
+    const c = await setup();
+    const id = c.order.orderId;
+    const next = async (auth: { Authorization: string }) =>
+      (await request(http).get(`${API}/orders/${id}`).set(auth).expect(200))
+        .body.nextAction as Record<string, unknown> | null;
+
+    expect(await next(c.customer.auth)).toMatchObject({
+      actor: 'YOU',
+      code: 'SUBMIT_ORDER',
+      dueAt: null,
+    });
+
+    await submit(c);
+    expect(await next(c.provider.auth)).toMatchObject({
+      actor: 'YOU',
+      code: 'RESPOND_ORDER',
+      dueAt: expect.any(String),
+      onTimeout: 'Quá hạn đơn tự hết hạn.',
+    });
+    expect(await next(c.customer.auth)).toMatchObject({
+      actor: 'OTHER_PARTY',
+      code: 'WAIT_PROVIDER_RESPONSE',
+    });
+
+    await accept(c);
+    await post(`${id}/agreement/sign`, c.customer.auth).expect(200);
+    expect(await next(c.customer.auth)).toMatchObject({
+      actor: 'OTHER_PARTY',
+      code: 'WAIT_OTHER_SIGNATURE',
+      message: expect.stringMatching(/^Chờ nhà vườn ký hợp đồng trước /),
+    });
+    expect(await next(c.provider.auth)).toMatchObject({
+      actor: 'YOU',
+      code: 'SIGN_AGREEMENT',
+    });
+
+    await post(`${id}/agreement/sign`, c.provider.auth).expect(200);
+    const pay = await next(c.customer.auth);
+    expect(pay).toMatchObject({
+      actor: 'YOU',
+      code: 'PAY_ORDER',
+      message: expect.stringMatching(
+        /^Thanh toán đơn trước \d{2}:\d{2} \d{2}\/\d{2}\.$/,
+      ),
+      dueAt: expect.any(String),
+    });
+    expect(await next(c.provider.auth)).toMatchObject({
+      actor: 'OTHER_PARTY',
+      code: 'WAIT_PAYMENT',
+      dueAt: pay?.dueAt,
+    });
+  });
+
   it('giá gói đã khoá: Nhận đơn → AGREEMENT_PENDING, giá = giá gói × số cây, negotiations.proposed_total NULL', async () => {
     const c = await setup();
     await submit(c);
