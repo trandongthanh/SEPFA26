@@ -671,7 +671,10 @@ export class OrdersController {
       'DECLARED_FORFEIT, OVERPAY_RETURN), mọi trạng thái đơn; khách gọi không có khoá này. ' +
       'isOverdue (cả hai vai): đơn đã qua một trong 8 hạn mà hệ thống chưa kịp xử → hiện "Đã hết hạn – đang xử lý", khoá nút. ' +
       'careReportSchedule: { nextReportDueAt, isReportOverdue, submittedCount, expectedCount, totalPeriods, missedCount, finalReportRequired } | null — ' +
-      'đơn có gói chi tiết: missedCount = số kỳ bỏ lỡ, kỳ huỷ do lấy sớm không tính vào totalPeriods; finalReportRequired = vườn phải nộp báo cáo cuối trước khi trả cây; isReportOverdue = đã bỏ lỡ ≥ 1 kỳ (giữ tới hết đơn). Đơn cũ: missedCount null, finalReportRequired false.',
+      'đơn có gói chi tiết: missedCount = số kỳ bỏ lỡ, kỳ huỷ do lấy sớm không tính vào totalPeriods; finalReportRequired = vườn phải nộp báo cáo cuối trước khi trả cây; isReportOverdue = đã bỏ lỡ ≥ 1 kỳ (giữ tới hết đơn). Đơn cũ: missedCount null, finalReportRequired false. ' +
+      'nextAction (cả hai vai, "Việc của bạn"): { actor: YOU | OTHER_PARTY | ADMIN | SYSTEM, code, message (câu tiếng Việt, giờ VN HH:mm dd/MM), ' +
+      'dueAt | null (đếm ngược), onTimeout | null (quá hạn thì sao) } | null — đơn đã đóng (huỷ / hết hạn / từ chối / xong) → null, ' +
+      'trừ đơn xong do bỏ cây mà khách chưa lấy (COLLECT_PLANTS / HOLD_PLANTS). Danh sách mã: NEXT_ACTION_CODES trong src/orders/order-next-action.ts.',
   })
   getOrderDetail(
     @CurrentUser() user: CurrentUserData,
