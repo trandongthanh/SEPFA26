@@ -55,6 +55,20 @@ export interface OrderPlantItem {
   excludedBy?: 'CUSTOMER' | null;
 }
 
+/**
+ * "Việc của bạn" của GET /orders/:orderId (BE order-next-action.ts): 1 dòng ai đang phải làm gì, trước mấy giờ,
+ * quá hạn thì sao — BE tính theo vai người xem. Đơn đã đóng → null (trừ đơn bỏ cây khách chưa lấy).
+ * message / onTimeout là câu tiếng Việt BE viết sẵn (giờ VN "HH:mm dd/MM"); dueAt để đếm ngược.
+ */
+export type NextActionActor = 'YOU' | 'OTHER_PARTY' | 'ADMIN' | 'SYSTEM';
+export interface NextAction {
+  actor: NextActionActor;
+  code: string;
+  message: string;
+  dueAt: string | null;
+  onTimeout: string | null;
+}
+
 export interface CareReportSchedule {
   nextReportDueAt: string | null;
   isReportOverdue: boolean;
@@ -147,6 +161,8 @@ export interface OrderItem {
   /** Cờ chỉ đọc từ BE: đơn đã quá hạn xử lý, đang chờ bộ quét tự đóng (1 phút/lần). */
   isOverdue?: boolean;
   careReportSchedule?: CareReportSchedule | null;
+  /** "Việc của bạn" (BE 4d1b85a) — chỉ có ở chi tiết đơn. */
+  nextAction?: NextAction | null;
   /** Bản chụp gói chi tiết lúc tạo đơn (PR #108); đơn cũ / gói chưa khai = null. */
   packageSnapshot?: PackageCarePlan | null;
   declaredDepositTotal?: string;

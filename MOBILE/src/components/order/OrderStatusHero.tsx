@@ -5,6 +5,7 @@ import { OrderItem } from '../../services/orderService';
 import { formatDateTime, formatRemaining, formatVnd } from './orderMoney';
 import { SchedulePoint, SchedulePointText, pickupSchedule } from './PickupScheduleNotice';
 import { customerCancelKind } from './CustomerCancelSection';
+import { keepTime, nextActionDue } from './NextActionBox';
 
 /**
  * Thẻ trạng thái đầu màn chi tiết đơn cho chặng ký → thanh toán → lấy cây → bàn giao:
@@ -396,6 +397,14 @@ export const OrderStatusHero: React.FC<Props> = ({ order, payAmount, onOpenRecor
       );
       break;
     }
+  }
+
+  // "Việc của bạn" (BE nextAction): câu BE thay tiêu đề + dòng phụ tự viết, "còn …" thay hạn — cùng 1 nguồn với web.
+  const na = order.nextAction;
+  if (na) {
+    title = keepTime(na.message);
+    sub = na.onTimeout ?? '';
+    due = nextActionDue(na, now);
   }
 
   const t = TONES[tone];
