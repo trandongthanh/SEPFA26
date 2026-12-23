@@ -6,9 +6,9 @@ import {
   type PackageCarePlan,
 } from '../providers/care-plan';
 
-/** Hệ số bồi thường: 120% giá trị định giá cây. */
-export const COMPENSATION_RATE = 1.2;
-export const COMPENSATION_PERCENT = '120%';
+/** Hệ số bồi thường: tối đa 100% giá trị khai báo cây (không khai giá: tối đa 2 lần giá gói). */
+export const COMPENSATION_RATE = 1;
+export const COMPENSATION_PERCENT = '100%';
 
 /* ------------------------------------------------------------------ */
 /*  Interfaces                                                        */
@@ -28,7 +28,7 @@ export interface ContractPlant {
   speciesName: string | null;
   declaredValue: string | null;
   isValueDeclared: boolean;
-  /** 120% × declaredValue — null nếu chưa khai giá. */
+  /** 100% × declaredValue — null nếu chưa khai giá (áp dụng tối đa 2 lần giá gói theo luật đền). */
   compensationAmount: string | null;
   initialPhotos: string[];
 }
@@ -93,7 +93,7 @@ export class ContractTemplateService {
   /* ========================= ĐIỀU KHOẢN ========================== */
 
   /**
-   * 9 điều khoản hợp đồng chăm sóc cây — bao gồm bồi thường 120%.
+   * 9 điều khoản hợp đồng chăm sóc cây — bao gồm bồi thường 100%.
    * Được snapshot vào `termsSnapshot.clauses` khi provider ACCEPT đơn.
    */
   generateClauses(options: { withCarePlan?: boolean } = {}): string[] {
@@ -117,15 +117,15 @@ export class ContractTemplateService {
 
       'Điều 3 – Trách nhiệm trong quá trình vận chuyển: '
         + 'Trong quá trình vận chuyển cây (từ địa chỉ nhận về vườn và khi bàn giao trả cây), nếu xảy ra tình trạng cây bị thất lạc '
-        + `hoặc hư hỏng dẫn đến hậu quả nghiêm trọng, Bên B sẽ chịu bồi thường bằng ${COMPENSATION_PERCENT} giá trị định giá cây.`,
+        + `hoặc hư hỏng dẫn đến hậu quả nghiêm trọng, Bên B sẽ chịu bồi thường tối đa bằng ${COMPENSATION_PERCENT} giá trị khai báo của cây (cây không khai giá: tối đa 2 lần giá gói).`,
 
       'Điều 4 – Trách nhiệm trong quá trình chăm sóc: '
         + 'Trong suốt thời gian chăm sóc tại nhà vườn, nếu xảy ra bất kỳ tình trạng nào sau đây: '
         + '(a) Cây suy yếu hơn so với thời điểm tiếp nhận bàn giao; '
         + '(b) Cây chết; '
         + '(c) Cây bị thất lạc '
-        + `— Bên B sẽ chịu trách nhiệm bồi thường cho Bên A với mức bằng ${COMPENSATION_PERCENT} giá trị định giá cây `
-        + 'đã được hai bên thống nhất tại thời điểm ký hợp đồng.',
+        + `— Bên B sẽ chịu trách nhiệm bồi thường cho Bên A với mức tối đa bằng ${COMPENSATION_PERCENT} giá trị khai báo của cây `
+        + 'đã được hai bên thống nhất tại thời điểm ký hợp đồng (cây không khai giá: tối đa 2 lần giá gói).',
 
       'Điều 5 – Cam kết của Bên A: '
         + 'Bên A cam kết cây, chủng loại, số lượng, giá trị khai báo, ảnh ban đầu và tình trạng thực tế '
@@ -172,15 +172,12 @@ export class ContractTemplateService {
   /* ====================== TÍNH TIỀN BỒI THƯỜNG =================== */
 
   /**
-   * Tính số tiền bồi thường 120% cho từng cây.
-   * Nếu cây chưa khai giá trị → trả null (dùng giá gói mặc định).
+   * Tính số tiền bồi thường tối đa 100% giá trị khai báo cho từng cây.
+   * Nếu cây chưa khai giá trị → trả null (áp dụng tối đa 2 lần giá gói theo luật đền).
    */
   calculateCompensation(declaredValue: string | null): string | null {
     if (!declaredValue) return null;
-    const value = BigInt(declaredValue);
-    // 120% = value × 12 / 10 — tính bằng BigInt để tránh mất chính xác.
-    const compensation = (value * 12n) / 10n;
-    return compensation.toString();
+    return BigInt(declaredValue).toString();
   }
 
   /* =================== BUILD CONTRACT DATA ======================== */
@@ -420,7 +417,7 @@ export class ContractTemplateService {
         <th style="${TH_HEAD}">Tên cây</th>
         <th style="${TH_HEAD}">Loài</th>
         <th style="${TH_HEAD} text-align:right;">Giá trị khai báo</th>
-        <th style="${TH_HEAD} text-align:right;">Mức đền bù (${data.compensationPolicy.ratePercent})</th>
+        <th style="${TH_HEAD} text-align:right;">Mức đền tối đa (${data.compensationPolicy.ratePercent})</th>
       </tr>
     </thead>
     <tbody>
@@ -441,7 +438,7 @@ export class ContractTemplateService {
   <!-- CHÍNH SÁCH BỒI THƯỜNG -->
   <h2 style="${H2}">V. CHÍNH SÁCH BỒI THƯỜNG</h2>
   <div style="background:#fdf2f2;border-left:4px solid #e74c3c;border-radius:8px;padding:16px;margin-bottom:20px;">
-    <p style="margin:0 0 8px;font-weight:700;color:#c0392b;">⚠️ Mức bồi thường: ${data.compensationPolicy.ratePercent} giá trị định giá cây</p>
+    <p style="margin:0 0 8px;font-weight:700;color:#c0392b;">⚠️ Mức bồi thường: tối đa ${data.compensationPolicy.ratePercent} giá trị khai báo của cây (cây không khai giá: tối đa 2 lần giá gói)</p>
     <p style="margin:0 0 8px;font-weight:600;">Áp dụng khi xảy ra trong quá trình chăm sóc:</p>
     <ul style="margin:0 0 12px;padding-left:20px;">
       ${data.compensationPolicy.careConditions.map(c => `<li style="margin-bottom:4px;">${esc(c)}</li>`).join('')}

@@ -166,14 +166,14 @@ async function seedContractDemo() {
         name: 'Cây Mai Vàng Cổ Thụ 70 Năm',
         speciesName: 'Ochna integerrima',
         isValueDeclared: true,
-        declaredValue: '50000000', // 50.000.000 VNĐ -> 120% = 60.000.000 VNĐ
+        declaredValue: '50000000', // 50.000.000 VNĐ -> 100% = 50.000.000 VNĐ
       }),
       plantRepo.create({
         serviceOrderId: order.id,
         name: 'Cây Bonsai Tùng La Hán Dáng Trực',
         speciesName: 'Podocarpus macrophyllus',
         isValueDeclared: true,
-        declaredValue: '20000000', // 20.000.000 VNĐ -> 120% = 24.000.000 VNĐ
+        declaredValue: '20000000', // 20.000.000 VNĐ -> 100% = 20.000.000 VNĐ
       }),
     ]);
 
@@ -192,7 +192,7 @@ async function seedContractDemo() {
       }),
     ]);
 
-    // 7. Tạo Hợp đồng điện tử kèm Điều khoản & Chính sách bồi thường 120%
+    // 7. Tạo Hợp đồng điện tử kèm Điều khoản & Chính sách bồi thường 100%
     const agreementNo = generateAgreementNo();
     await agreementRepo.save(
       agreementRepo.create({

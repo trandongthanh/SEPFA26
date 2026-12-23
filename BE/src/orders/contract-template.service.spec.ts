@@ -1,5 +1,7 @@
 import type { PackageCarePlan } from '../providers/care-plan';
 import {
+  COMPENSATION_PERCENT,
+  COMPENSATION_RATE,
   ContractTemplateService,
   type ContractParty,
 } from './contract-template.service';
@@ -112,5 +114,66 @@ describe('ContractTemplateService — gói chi tiết', () => {
     const data = build({});
     expect(data.carePlan).toBeNull();
     expect(data.contractHtml).not.toContain('PHỤ LỤC');
+  });
+
+  it('mức bồi thường hợp đồng là 100% giá khai (không khai giá: tối đa 2 lần giá gói)', () => {
+    expect(COMPENSATION_RATE).toBe(1);
+    expect(COMPENSATION_PERCENT).toBe('100%');
+
+    const policy = service.generateCompensationPolicy();
+    expect(policy.rate).toBe(1);
+    expect(policy.ratePercent).toBe('100%');
+
+    expect(service.calculateCompensation('50000000')).toBe('50000000');
+    expect(service.calculateCompensation(null)).toBeNull();
+
+    for (const clauses of [
+      service.generateClauses(),
+      service.generateClauses({ withCarePlan: true }),
+    ]) {
+      for (const clause of [clauses[2], clauses[3]]) {
+        expect(clause).toContain('100%');
+        expect(clause).toContain('tối đa 2 lần giá gói');
+        expect(clause).not.toContain('120%');
+      }
+    }
+
+    const data = service.buildContractData({
+      agreement: {
+        agreementNo: 'HD-2',
+        status: 'PENDING',
+        termsSnapshot: {},
+        createdAt: new Date('2026-12-07T03:00:00Z'),
+      },
+      order: {
+        orderCode: 'LC-2',
+        basePriceSnapshot: '200000',
+        pickupFeeSnapshot: '60000',
+        plantCount: 1,
+        provisionalTotal: '200000',
+        durationDaysSnapshot: 30,
+        reportFrequencySnapshot: 7,
+        scheduledPickupAt: new Date('2026-12-08T03:00:00Z'),
+        pickupAddress: '1 Lê Lợi',
+      },
+      plants: [
+        {
+          name: 'Cây khai giá',
+          speciesName: null,
+          declaredValue: '3000000',
+          isValueDeclared: true,
+        },
+      ],
+      servicePackageName: 'Gói thường',
+      customerParty: party,
+      providerParty: party,
+      signatures: [],
+    });
+
+    expect(data.plants[0].compensationAmount).toBe('3000000');
+    expect(data.compensationPolicy.ratePercent).toBe('100%');
+    expect(data.contractHtml).toContain('100%');
+    expect(data.contractHtml).toContain('3.000.000');
+    expect(data.contractHtml).not.toContain('120%');
   });
 });

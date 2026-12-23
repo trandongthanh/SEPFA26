@@ -1225,7 +1225,7 @@ export class OrdersService {
 
   /**
    * GET /orders/:id/agreement/contract — hợp đồng điện tử đầy đủ.
-   * Trả về JSON gồm: thông tin hai bên, danh sách cây, mức bồi thường 120%,
+   * Trả về JSON gồm: thông tin hai bên, danh sách cây, mức bồi thường 100%,
    * 9 điều khoản, chính sách bồi thường, chữ ký điện tử, và HTML hợp đồng.
    */
   async getContractDetail(accountId: string, role: string, orderId: string) {
