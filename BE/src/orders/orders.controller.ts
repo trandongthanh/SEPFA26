@@ -567,7 +567,7 @@ export class OrdersController {
   @Get(':orderId/agreement/contract')
   @ApiOperation({
     summary:
-      'Xem hợp đồng điện tử đầy đủ (điều khoản, cây, bồi thường 120%, chữ ký)',
+      'Xem hợp đồng điện tử đầy đủ (điều khoản, cây, bồi thường 100%, chữ ký)',
   })
   getContract(
     @CurrentUser() user: CurrentUserData,
