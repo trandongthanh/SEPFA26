@@ -847,7 +847,7 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
     bg: '#EDF2F7',
   };
   // Admin chốt "khách bỏ cây": đơn COMPLETED nhưng khách chưa nhận lại cây → nói rõ trên dải trạng thái.
-  // Khách đã tới lấy cây (vườn bấm "Khách đã đến lấy cây") → không còn là "không nhận lại cây" nữa.
+  // Khách đã tới lấy cây (vườn bấm "Khách đã tới lấy cây") → không còn là "không nhận lại cây" nữa.
   if (order.abandonment) {
     statusInfo = order.abandonment.plantsCollectedAt
       ? { label: 'Hoàn thành · Bạn đã lấy lại cây', color: '#047857', bg: '#D1FAE5' }

@@ -7,7 +7,7 @@ import { formatDateTime } from './orderMoney';
 /**
  * Đơn Admin đã chốt "khách bỏ cây" — từ khối `abandonment` BE trả (return-schedule-view.ts buildAbandonment).
  * Đơn đã COMPLETED, tiền đã chia (khách KHÔNG mở khiếu nại được nữa). Nhà vườn giữ cây cho khách 14 ngày
- * (plantHoldUntil); vườn bấm "khách đã đến lấy cây" thì có plantsCollectedAt.
+ * (plantHoldUntil); vườn bấm "Khách đã tới lấy cây" thì có plantsCollectedAt.
  */
 
 const DAY_MS = 24 * 3600_000;
