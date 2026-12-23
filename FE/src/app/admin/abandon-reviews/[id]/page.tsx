@@ -146,7 +146,7 @@ function buildTimeline(r: AbandonReviewDetail) {
     items.push({ at: r.order.abandonedAt, title: 'Admin chốt khách bỏ cây', dot: '#C0262D' });
   }
   if (r.order.plantsCollectedAt) {
-    items.push({ at: r.order.plantsCollectedAt, title: 'Khách đã đến lấy cây', dot: '#059669' });
+    items.push({ at: r.order.plantsCollectedAt, title: 'Khách đã tới lấy cây', dot: '#059669' });
   }
   return items.sort((a, b) => dayjs(a.at).valueOf() - dayjs(b.at).valueOf());
 }
@@ -374,7 +374,7 @@ export default function AdminAbandonReviewDetailPage() {
                     {o.plantsCollectedAt ? (
                       <span className="text-[#059669] font-semibold">Đã lấy lúc {fmtDateTime(o.plantsCollectedAt)}</span>
                     ) : (
-                      <span className="text-[#B45309] font-semibold">Khách chưa đến lấy</span>
+                      <span className="text-[#B45309] font-semibold">Khách chưa tới lấy</span>
                     )}
                   </dd>
                 </dl>
