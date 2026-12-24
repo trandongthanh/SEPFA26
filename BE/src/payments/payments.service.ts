@@ -128,7 +128,7 @@ export class PaymentsService {
     if (!order) {
       throw new NotFoundException('ORDER_NOT_FOUND');
     }
-    const proposal = await this.addonRepo.findOne({
+    let proposal = await this.addonRepo.findOne({
       where: { id: addonId, serviceOrderId: order.id },
     });
     if (!proposal) {
@@ -139,7 +139,13 @@ export class PaymentsService {
     const now = new Date();
     const reason = overdueReason(proposal, now, order.status);
     if (reason) {
-      await expireAddon(this.dataSource.manager, proposal, reason, now);
+      // Tiền vừa về đúng lúc này thì nhận lại đề xuất đã PAID, không bị ghi đè thành hết hạn.
+      proposal = await expireAddon(
+        this.dataSource.manager,
+        proposal,
+        reason,
+        now,
+      );
     }
     if (proposal.status === 'EXPIRED') {
       throw new ConflictException('ADDON_EXPIRED');

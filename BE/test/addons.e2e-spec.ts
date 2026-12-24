@@ -890,6 +890,122 @@ describe('Add-on: đề xuất, trả tiền, báo xong, chia tiền (e2e)', () 
     });
   });
 
+  describe('hai bên ghi cùng một đề xuất sát hạn', () => {
+    /**
+     * Dựng đúng khe hở: một giao dịch đã đổi trạng thái nhưng CHƯA lưu xong, người mở màn add-on vẫn đọc thấy
+     * trạng thái cũ đã quá hạn. Chờ tới khi câu ghi "hết hạn" thật sự bị chặn ở khoá dòng rồi mới lưu —
+     * không dựa vào canh giờ nên lần nào chạy cũng ra cùng kết quả.
+     */
+    const whileCommitting = async <T>(
+      change: string,
+      addonId: string,
+      reader: () => Promise<T>,
+    ): Promise<T> => {
+      const runner = ctx.dataSource.createQueryRunner();
+      await runner.connect();
+      await runner.startTransaction();
+      try {
+        await runner.query(
+          `UPDATE addon_proposals SET ${change} WHERE id = $1`,
+          [addonId],
+        );
+        const pending = reader();
+        let blocked = false;
+        for (let i = 0; i < 1000 && !blocked; i++) {
+          const [row] = await sql(
+            `SELECT count(*)::int AS n FROM pg_stat_activity
+              WHERE datname = current_database() AND wait_event_type = 'Lock'`,
+          );
+          blocked = row.n > 0;
+          if (!blocked) {
+            await new Promise((resolve) => setTimeout(resolve, 10));
+          }
+        }
+        await runner.commitTransaction();
+        const result = await pending;
+        expect(blocked).toBe(true);
+        return result;
+      } finally {
+        if (runner.isTransactionActive) {
+          await runner.rollbackTransaction();
+        }
+        await runner.release();
+      }
+    };
+
+    const PAID_NOW = `status = 'PAID', paid_at = now()`;
+
+    const statusOf = async (addonId: string) =>
+      (
+        await sql(
+          `SELECT status, expired_reason, expired_at FROM addon_proposals WHERE id = $1`,
+          [addonId],
+        )
+      )[0];
+
+    // Khách đã đồng ý, hạn trả tiền 24 giờ vừa trôi qua.
+    const acceptedOverdue = async (c: Ctx) => {
+      const addon = await propose(c);
+      await respond(c, addon.id, 'ACCEPT').expect(200);
+      await sql(
+        `UPDATE addon_proposals SET payment_due_at = now() - interval '1 second' WHERE id = $1`,
+        [addon.id],
+      );
+      return addon;
+    };
+
+    it('mốc 24 giờ: tiền đang ghi PAID mà có người mở danh sách → vẫn PAID, vườn chưa làm xong thì chưa trả cây được', async () => {
+      const c = await toInCare();
+      const addon = await acceptedOverdue(c);
+      const [item] = await whileCommitting(PAID_NOW, addon.id, () =>
+        listAddons(c.order.orderId, c.customer.auth),
+      );
+      expect(item).toMatchObject({ status: 'PAID', expiredReason: null });
+      expect(await statusOf(addon.id)).toEqual({
+        status: 'PAID',
+        expired_reason: null,
+        expired_at: null,
+      });
+
+      await makeCareDue(c.order.orderId);
+      const start = await post(
+        `${c.order.orderId}/return/start`,
+        c.provider.auth,
+      ).expect(409);
+      expect(start.body.message).toBe('ADDON_OPEN');
+    });
+
+    it('mốc 24 giờ: tiền đang ghi PAID mà khách bấm lấy QR → 409 ADDON_INVALID_STATE, vẫn PAID', async () => {
+      const c = await toInCare();
+      const addon = await acceptedOverdue(c);
+      const res = await whileCommitting(PAID_NOW, addon.id, async () =>
+        post(
+          `${c.order.orderId}/addons/${addon.id}/payment/qr`,
+          c.customer.auth,
+        ),
+      );
+      expect(res.status).toBe(409);
+      expect(res.body.message).toBe('ADDON_INVALID_STATE');
+      expect((await statusOf(addon.id)).status).toBe('PAID');
+    });
+
+    it('mốc 48 giờ: khách đang ghi đồng ý mà vườn mở danh sách → vẫn ACCEPTED', async () => {
+      const c = await toInCare();
+      const addon = await propose(c);
+      await sql(
+        `UPDATE addon_proposals SET respond_due_at = now() - interval '1 second' WHERE id = $1`,
+        [addon.id],
+      );
+      const [item] = await whileCommitting(
+        `status = 'ACCEPTED', customer_fee = 6000, payment_due_at = now() + interval '24 hours'`,
+        addon.id,
+        () => listAddons(c.order.orderId, c.provider.auth),
+      );
+      expect(item).toMatchObject({ status: 'ACCEPTED', expiredReason: null });
+      expect((await statusOf(addon.id)).status).toBe('ACCEPTED');
+    });
+  });
+
   describe('vườn báo xong và trả cây', () => {
     it('chưa trả tiền mà báo xong → 409; đã trả → DONE kèm ảnh; báo lần 2 → 409', async () => {
       const c = await toInCare();

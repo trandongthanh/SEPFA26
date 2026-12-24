@@ -3,6 +3,7 @@ import { In, type EntityManager } from 'typeorm';
 import {
   closeAddonsForCancel,
   closeAddonsForRejectedPlants,
+  expireAddon,
   expireOverdueAddons,
   restartAddonRespondWindow,
 } from './addon-expiry';
@@ -15,8 +16,8 @@ import { AddonProposal } from './entities/addon-proposal.entity';
  */
 describe('addon-expiry', () => {
   let find: jest.Mock;
-  let save: jest.Mock;
   let update: jest.Mock;
+  let findOneByOrFail: jest.Mock;
   let manager: EntityManager;
   const now = new Date('2026-12-01T10:00:00.000Z');
 
@@ -38,9 +39,45 @@ describe('addon-expiry', () => {
 
   beforeEach(() => {
     find = jest.fn();
-    save = jest.fn((entity: AddonProposal) => Promise.resolve(entity));
-    update = jest.fn().mockResolvedValue({ affected: 0 });
-    manager = { find, save, update } as unknown as EntityManager;
+    update = jest.fn().mockResolvedValue({ affected: 1 });
+    findOneByOrFail = jest.fn();
+    manager = { find, update, findOneByOrFail } as unknown as EntityManager;
+  });
+
+  describe('expireAddon', () => {
+    it('câu UPDATE kèm trạng thái lúc đọc → chỉ ghi khi dòng chưa ai đổi', async () => {
+      const accepted = proposal('a', 'ACCEPTED');
+      const result = await expireAddon(manager, accepted, 'NOT_PAID', now);
+      expect(update).toHaveBeenCalledWith(
+        AddonProposal,
+        { id: 'a', status: 'ACCEPTED' },
+        { status: 'EXPIRED', expiredReason: 'NOT_PAID', expiredAt: now },
+      );
+      expect(result).toBe(accepted);
+      expect(result.status).toBe('EXPIRED');
+      expect(findOneByOrFail).not.toHaveBeenCalled();
+    });
+
+    it('0 dòng bị đổi (tiền vừa về) → trả đề xuất đọc lại từ DB', async () => {
+      const paid = proposal('a', 'PAID');
+      update.mockResolvedValue({ affected: 0 });
+      findOneByOrFail.mockResolvedValue(paid);
+      const result = await expireAddon(
+        manager,
+        proposal('a', 'ACCEPTED'),
+        'NOT_PAID',
+        now,
+      );
+      expect(findOneByOrFail).toHaveBeenCalledWith(AddonProposal, { id: 'a' });
+      expect(result).toBe(paid);
+    });
+
+    it('đề xuất đã PAID → 409, không ghi', async () => {
+      await expect(
+        expireAddon(manager, proposal('a', 'PAID'), 'NOT_PAID', now),
+      ).rejects.toThrow(ConflictException);
+      expect(update).not.toHaveBeenCalled();
+    });
   });
 
   describe('closeAddonsForCancel', () => {
@@ -66,13 +103,13 @@ describe('addon-expiry', () => {
           expiredAt: now,
         });
       }
-      expect(save).toHaveBeenCalledTimes(2);
+      expect(update).toHaveBeenCalledTimes(2);
     });
 
     it('không có đề xuất nào → không ghi gì', async () => {
       find.mockResolvedValue([]);
       await closeAddonsForCancel(manager, 'order-1', now);
-      expect(save).not.toHaveBeenCalled();
+      expect(update).not.toHaveBeenCalled();
     });
 
     it.each(['ACCEPTED', 'PAID'] as const)(
@@ -83,7 +120,7 @@ describe('addon-expiry', () => {
         await expect(
           closeAddonsForCancel(manager, 'order-1', now),
         ).rejects.toThrow(new ConflictException('ADDON_OPEN'));
-        expect(save).not.toHaveBeenCalled();
+        expect(update).not.toHaveBeenCalled();
         expect(pending.status).toBe('PENDING');
       },
     );
@@ -115,7 +152,7 @@ describe('addon-expiry', () => {
     it('không có cây nào bị từ chối → không truy vấn, không ghi', async () => {
       await closeAddonsForRejectedPlants(manager, 'order-1', [], now);
       expect(find).not.toHaveBeenCalled();
-      expect(save).not.toHaveBeenCalled();
+      expect(update).not.toHaveBeenCalled();
     });
 
     it('gặp ACCEPTED trên cây bị từ chối → 409 ADDON_OPEN', async () => {
@@ -125,7 +162,7 @@ describe('addon-expiry', () => {
       await expect(
         closeAddonsForRejectedPlants(manager, 'order-1', ['plant-x'], now),
       ).rejects.toThrow(new ConflictException('ADDON_OPEN'));
-      expect(save).not.toHaveBeenCalled();
+      expect(update).not.toHaveBeenCalled();
     });
   });
 
@@ -167,7 +204,7 @@ describe('addon-expiry', () => {
         'HANDOVER_IN_PROGRESS',
       );
       expect(pending.status).toBe('PENDING');
-      expect(save).not.toHaveBeenCalled();
+      expect(update).not.toHaveBeenCalled();
     });
 
     it('đơn IN_CARE: PENDING quá hạn → EXPIRED / NO_RESPONSE', async () => {

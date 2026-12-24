@@ -16,7 +16,13 @@ import type { OrderStatus } from './order-status';
  * Các hàm khoá dòng đề xuất đều gọi SAU khi nơi gọi đã khoá dòng đơn (thứ tự khoá: đơn → đề xuất).
  */
 
-// Ghi EXPIRED cho một đề xuất đang PENDING / ACCEPTED.
+/**
+ * Ghi EXPIRED cho một đề xuất đang PENDING / ACCEPTED, CHỈ khi dòng trong DB vẫn đúng trạng thái lúc đọc.
+ * Route xem danh sách và lấy QR đọc đề xuất mà không khoá dòng: đúng mốc hạn, webhook (hoặc khách bấm đồng ý)
+ * có thể vừa ghi PAID / ACCEPTED sau lúc đọc. Câu UPDATE phải chờ khoá, xong Postgres xét lại WHERE trên dòng mới
+ * nên không ghi đè; 0 dòng bị đổi → trả đề xuất đọc lại từ DB.
+ * Nơi gọi không khoá dòng mà còn dùng tiếp đề xuất thì phải dùng giá trị trả về.
+ */
 export async function expireAddon(
   manager: EntityManager,
   proposal: AddonProposal,
@@ -24,10 +30,20 @@ export async function expireAddon(
   now: Date,
 ): Promise<AddonProposal> {
   assertAddonTransition(proposal.status, 'EXPIRED');
-  proposal.status = 'EXPIRED';
-  proposal.expiredReason = reason;
-  proposal.expiredAt = now;
-  return manager.save(proposal);
+  const expired = {
+    status: 'EXPIRED' as const,
+    expiredReason: reason,
+    expiredAt: now,
+  };
+  const result = await manager.update(
+    AddonProposal,
+    { id: proposal.id, status: proposal.status },
+    expired,
+  );
+  if (!result.affected) {
+    return manager.findOneByOrFail(AddonProposal, { id: proposal.id });
+  }
+  return Object.assign(proposal, expired);
 }
 
 /**
