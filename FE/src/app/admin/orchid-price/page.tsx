@@ -32,7 +32,14 @@ export default function OrchidPricePage() {
     finally { setLoading(false); }
   }, [message]);
 
-  useEffect(() => { if (!authenticated || user?.role !== 'ADMIN') router.replace('/auth/login'); else void load(); }, [authenticated, user, router, load]);
+  // Chờ store đăng nhập nạp xong (giống các trang admin khác) rồi mới kiểm tra,
+  // không thì mở thẳng link sẽ bị đẩy về /auth/login rồi sang trang Duyệt nhà vườn.
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => { setMounted(true); }, []);
+  useEffect(() => {
+    if (!mounted) return;
+    if (!authenticated || user?.role !== 'ADMIN') router.replace('/auth/login'); else void load();
+  }, [mounted, authenticated, user, router, load]);
 
   useEffect(() => {
     if (!scanning) return;

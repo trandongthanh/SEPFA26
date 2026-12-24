@@ -50,7 +50,7 @@ export default function AbandonedOrderInfo({
     setSubmitting(true);
     try {
       await providerApi.markPlantsCollected(order.id);
-      message.success('Đã ghi nhận khách đến lấy cây.');
+      message.success('Đã ghi nhận khách đã tới lấy cây.');
       setConfirmOpen(false);
       onChanged();
     } catch (err: any) {
@@ -122,7 +122,7 @@ export default function AbandonedOrderInfo({
                 : '!rounded-xl !font-bold !bg-[#6027D2] hover:!bg-[#4E1BA8] !border-none'
             }
           >
-            Khách đã đến lấy cây
+            Khách đã tới lấy cây
           </Button>
         </>
       )}

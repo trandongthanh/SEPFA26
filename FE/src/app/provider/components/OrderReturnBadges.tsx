@@ -81,8 +81,8 @@ function hintOf(order: OrderReturnFields, now: number): { tone: HintTone; text: 
     return {
       tone: 'danger',
       text: expired
-        ? `Đã quá hạn giữ cây (${fmtDate(order.plantHoldUntil)}) · khách chưa đến lấy`
-        : `Giữ cây cho khách đến ${fmtDate(order.plantHoldUntil)} · khách chưa đến lấy`,
+        ? `Đã quá hạn giữ cây (${fmtDate(order.plantHoldUntil)}) · khách chưa tới lấy`
+        : `Giữ cây cho khách đến ${fmtDate(order.plantHoldUntil)} · khách chưa tới lấy`,
     };
   }
   if (!RETURN_ACTIVE.includes(order.status)) {

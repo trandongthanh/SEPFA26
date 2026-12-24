@@ -221,7 +221,7 @@ export const ReturnAbsenceSection: React.FC<Props> = ({ order, onChanged }) => {
         </View>
         {chooseBy && (
           <View style={[styles.factRow, styles.factDivider]}>
-            <Text style={styles.factLabel}>Chọn giờ giao lại trước</Text>
+            <Text style={styles.factLabel}>Hạn bấm chọn giờ</Text>
             <Text style={[styles.factValue, { color: '#B45309' }]}>{formatDateTime(chooseBy)}</Text>
           </View>
         )}
@@ -249,7 +249,8 @@ export const ReturnAbsenceSection: React.FC<Props> = ({ order, onChanged }) => {
             <ScrollView contentContainerStyle={{ gap: 14 }}>
               {slotWindow?.redeliveryEarliest && slotWindow?.redeliveryLatest && (
                 <Text style={styles.note}>
-                  Chọn từ {formatDateTime(slotWindow.redeliveryEarliest)} đến {formatDateTime(slotWindow.redeliveryLatest)}.
+                  Giờ vườn giao lại: từ {formatDateTime(slotWindow.redeliveryEarliest)} đến {formatDateTime(slotWindow.redeliveryLatest)}.
+                  {chooseBy ? ` Bấm "Xác nhận giờ" trước ${formatDateTime(chooseBy)}.` : ''}
                 </Text>
               )}
               <View style={{ gap: 8 }}>
