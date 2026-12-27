@@ -98,7 +98,7 @@ const privacySections: DocumentSection[] = [
     title: '4. Chia sẻ thông tin',
     icon: <ShareAltOutlined className="text-[#6027D2]" />,
     rawText:
-      'LanCare Hub chỉ chia sẻ thông tin cần thiết trong các trường hợp sau: Giữa Khách hàng và Nhà cung cấp: Chia sẻ thông tin liên lạc và địa chỉ (đối với dịch vụ tận nơi) khi một lịch hẹn được xác nhận. Với đối tác thanh toán VNPay: Chỉ chia sẻ mã giao dịch và số tiền để thực hiện việc thanh toán an toàn. Khi có yêu cầu hợp pháp từ cơ quan nhà nước có thẩm quyền.',
+      'LanCare Hub chỉ chia sẻ thông tin cần thiết trong các trường hợp sau: Giữa Khách hàng và Nhà cung cấp: Chia sẻ thông tin liên lạc và địa chỉ (đối với dịch vụ tận nơi) khi một lịch hẹn được xác nhận. Với ngân hàng và SePay (dịch vụ xác nhận chuyển khoản): Chỉ dùng nội dung chuyển khoản (mã đơn) và số tiền để đối soát thanh toán. Khi có yêu cầu hợp pháp từ cơ quan nhà nước có thẩm quyền.',
     content: (
       <>
         <p className="mb-2">LanCare Hub chỉ chia sẻ thông tin cần thiết trong các trường hợp sau:</p>
@@ -108,8 +108,8 @@ const privacySections: DocumentSection[] = [
             thông tin liên lạc và địa chỉ (đối với dịch vụ tận nơi) khi một lịch hẹn được xác nhận.
           </li>
           <li>
-            <strong className="text-[#1E1B2E]">Với đối tác thanh toán VNPay:</strong> Chỉ chia sẻ mã
-            giao dịch và số tiền để thực hiện việc thanh toán an toàn.
+            <strong className="text-[#1E1B2E]">Với ngân hàng và SePay (dịch vụ xác nhận chuyển khoản):</strong>{' '}
+            Chỉ dùng nội dung chuyển khoản (mã đơn) và số tiền để đối soát thanh toán.
           </li>
           <li>
             <strong className="text-[#1E1B2E]">Yêu cầu pháp lý:</strong> Khi có yêu cầu hợp pháp từ cơ

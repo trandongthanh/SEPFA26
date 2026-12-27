@@ -155,13 +155,14 @@ const termsSections: DocumentSection[] = [
   },
   {
     id: 'section-9',
-    title: '9. Thanh toán & Cổng VNPay',
+    title: '9. Thanh toán qua VietQR',
     icon: <CreditCardOutlined className="text-[#6027D2]" />,
     rawText:
-      'Mọi giao dịch trên LanCare Hub được xử lý bảo mật thông qua cổng thanh toán VNPay. Khách hàng thanh toán trước 100% giá trị hợp đồng dịch vụ. Số tiền này sẽ được LanCare Hub tạm giữ và chỉ giải ngân cho Nhà vườn sau khi dịch vụ hoàn tất thành công (trả cây).',
+      'Mọi khoản thanh toán trên LanCare Hub được thực hiện bằng chuyển khoản ngân hàng qua mã VietQR và được hệ thống tự xác nhận khi ngân hàng báo tiền về (qua SePay). Khách hàng thanh toán trước 100% giá trị hợp đồng dịch vụ. Số tiền này sẽ được LanCare Hub tạm giữ và chỉ giải ngân cho Nhà vườn sau khi dịch vụ hoàn tất thành công (trả cây).',
     content: (
       <p>
-        Mọi giao dịch trên LanCare Hub được xử lý bảo mật thông qua cổng thanh toán VNPay. Khách hàng
+        Mọi khoản thanh toán trên LanCare Hub được thực hiện bằng chuyển khoản ngân hàng qua mã
+        VietQR và được hệ thống tự xác nhận khi ngân hàng báo tiền về (qua SePay). Khách hàng
         thanh toán trước 100% giá trị hợp đồng dịch vụ. Số tiền này sẽ được LanCare Hub tạm
         giữ và chỉ giải ngân cho Nhà vườn sau khi dịch vụ hoàn tất thành công (trả cây).
       </p>
