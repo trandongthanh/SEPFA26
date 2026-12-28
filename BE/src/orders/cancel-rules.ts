@@ -22,6 +22,16 @@ export const NO_SHOW_AUTO_CANCEL_MS = 24 * HOUR_MS;
 // Khách có 2 giờ để trả lời biên bản nhận cây (hai bên đang gặp nhau).
 export const HANDOVER_CONFIRM_WINDOW_MS = 2 * HOUR_MS;
 
+/**
+ * Hạn khách trả lời biên bản nhận cây: 2 giờ từ lúc vườn gửi, gửi trước giờ hẹn thì 2 giờ từ GIỜ HẸN (28/12/2026) —
+ * khách chưa mở app vì chưa tới giờ thì không bị coi là im lặng. Hẹn 14:00: gửi 11:05 → 16:00; gửi 14:30 → 16:30.
+ */
+export function handoverConfirmDueAt(sentAt: Date, pickupAt: Date): Date {
+  return new Date(
+    Math.max(sentAt.getTime(), pickupAt.getTime()) + HANDOVER_CONFIRM_WINDOW_MS,
+  );
+}
+
 // Mã lý do huỷ cố định (cột service_orders.cancel_code) — FE hiện đúng câu, đếm được theo lý do.
 export const CANCEL_CODES = [
   'CUSTOMER_WITHDREW', // khách rút đơn khi chưa thanh toán
@@ -30,7 +40,8 @@ export const CANCEL_CODES = [
   'PROVIDER_NO_SHOW', // vườn không tới (khách báo sau ân hạn, hoặc hệ thống tự huỷ sau 24 giờ)
   'PROVIDER_CANCELLED', // vườn huỷ đơn đã nhận, trước khi tới nhà khách
   'CUSTOMER_ABSENT', // vườn tới nơi, khách vắng nhà → vườn giữ phí lấy cây
-  'PROVIDER_CANNOT_SERVE', // vườn tới nơi nhưng không nhận (từ chối hết cây, tự bỏ)
+  'PLANTS_REJECTED', // vườn tới nơi, từ chối hết cây và có bằng chứng từng cây → vườn giữ phí lấy cây
+  'PROVIDER_CANNOT_SERVE', // vườn tới nơi nhưng tự bỏ (hết chỗ, đổi ý, không chăm được loại này) → hoàn 100%
   'CUSTOMER_DECLINED', // khách không giao cây sau khi xem biên bản (BR-117)
   'DEPOSIT_UNPAID', // vườn không nộp tiền bảo đảm (BR-118)
   'SIGN_TIMEOUT', // quá hạn ký hợp đồng
@@ -38,6 +49,15 @@ export const CANCEL_CODES = [
   'CONFIRM_TIMEOUT', // khách im lặng với biên bản nhận cây quá 2 giờ
 ] as const;
 export type CancelCode = (typeof CANCEL_CODES)[number];
+
+// Các lần huỷ mà vườn giữ phí lấy cây dựa trên lời khai / ảnh của vườn → khách được khiếu nại để Admin so ảnh.
+// Không gồm CUSTOMER_CANCELLED_LATE: khách tự huỷ muộn, không có gì để so.
+export const COMPLAINABLE_CANCEL_CODES: readonly CancelCode[] = [
+  'PLANTS_REJECTED',
+  'CUSTOMER_ABSENT',
+  'CUSTOMER_DECLINED',
+  'CONFIRM_TIMEOUT',
+];
 
 // Lý do viết cho người đọc sổ — ghi vào ghi chú bút toán hoàn tiền (chỉ các mã có tiền di chuyển mới dùng tới).
 export const CANCEL_LABELS: Record<CancelCode, string> = {
@@ -47,6 +67,7 @@ export const CANCEL_LABELS: Record<CancelCode, string> = {
   PROVIDER_NO_SHOW: 'vườn không tới lấy cây',
   PROVIDER_CANCELLED: 'vườn huỷ đơn đã nhận',
   CUSTOMER_ABSENT: 'khách vắng nhà',
+  PLANTS_REJECTED: 'vườn từ chối hết cây, có bằng chứng từng cây',
   PROVIDER_CANNOT_SERVE: 'vườn không nhận cây',
   CUSTOMER_DECLINED: 'khách không giao cây',
   DEPOSIT_UNPAID: 'vườn không nộp tiền bảo đảm',
@@ -64,9 +85,6 @@ export const SYSTEM_CANCEL_REASONS = {
     'Quá giờ hẹn lấy cây 24 giờ, vườn chưa chốt biên bản nhận cây — hệ thống tự huỷ đơn',
   CONFIRM_TIMEOUT:
     'Hết hạn 2 giờ khách chưa trả lời biên bản nhận cây — hệ thống tự huỷ đơn',
-  // Cùng hạn 2 giờ nhưng mọi cây vườn nhận đều gắn cờ rủi ro → tính như vườn không nhận cây (BR-191).
-  CONFIRM_TIMEOUT_ALL_FLAGGED:
-    'Hết hạn 2 giờ khách chưa trả lời biên bản nhận cây, mọi cây vườn nhận đều gắn cờ rủi ro — tính như vườn không nhận cây, hệ thống tự huỷ đơn',
 } as const;
 
 export const CANCELLED_BY = ['CUSTOMER', 'PROVIDER', 'SYSTEM'] as const;
@@ -233,8 +251,8 @@ export function haversineMeters(
 
 /**
  * Khoảng cách (mét, làm tròn) từ nơi vườn chụp ảnh "khách vắng" tới điểm lấy cây của đơn.
- * Thiếu một trong các toạ độ (vườn tắt định vị) → null. CHỈ để tham khảo: GPS điện thoại lệch 5–50 m,
- * ghim địa chỉ của khách cũng lệch, nên không đặt ngưỡng chặn.
+ * Thiếu một trong các toạ độ (vườn tắt định vị) → null. Ngưỡng chặn (mặc định 500 m) đặt ở pickup-presence.ts,
+ * rộng hơn nhiều so với sai số GPS điện thoại (5–50 m).
  */
 export function distanceToPickupMeters(
   photo: { gpsLat?: number | null; gpsLng?: number | null },

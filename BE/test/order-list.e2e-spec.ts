@@ -154,6 +154,7 @@ describe('Danh sách đơn: tìm, sắp, đếm (e2e)', () => {
     expect(Object.keys(first.deadlines).sort()).toEqual([
       'agreementDueAt',
       'freeCancelUntil',
+      'handoverOpenFrom',
       'noShowFrom',
       'paymentDueAt',
       'providerRespondDueAt',

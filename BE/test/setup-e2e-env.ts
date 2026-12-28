@@ -26,6 +26,10 @@ const defaults: Record<string, string> = {
   // Tắt rate limit (test đăng nhập hàng chục lần/phút cùng 1 IP). Test riêng về rate limit
   // tự bật lại trong phạm vi của nó.
   THROTTLE_DISABLED: 'true',
+  // Các bộ test cũ mở phiên ngay sau khi trả tiền và gửi ảnh không có vị trí → tắt hai chốt này.
+  // plants-rejected.e2e-spec.ts bật lại trong phạm vi của nó.
+  HANDOVER_OPEN_BEFORE_MINUTES: '5256000',
+  PICKUP_PHOTO_MAX_DISTANCE_M: '0',
 };
 
 // E2E_DB_* cho phép trỏ sang DB test khác mà không đụng DB_* của dev.

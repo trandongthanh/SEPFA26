@@ -1,5 +1,6 @@
 import { ConflictException } from '@nestjs/common';
 import {
+  handoverConfirmDueAt,
   decideCancel,
   distanceToPickupMeters,
   freeCancelUntil,
@@ -249,6 +250,19 @@ describe('cancel-rules', () => {
         ),
       ).toBe(0);
     });
+  });
+});
+
+describe('handoverConfirmDueAt — hạn khách trả lời biên bản nhận cây', () => {
+  const pickup = new Date('2026-12-28T14:00:00+07:00');
+  it.each([
+    ['gửi 11:05, hẹn 14:00 → 16:00 (tính từ giờ hẹn)', '11:05', '16:00'],
+    ['gửi đúng giờ hẹn → 16:00', '14:00', '16:00'],
+    ['gửi 14:30 → 16:30 (tính từ lúc gửi)', '14:30', '16:30'],
+  ])('%s', (_label, sent, due) => {
+    expect(
+      handoverConfirmDueAt(new Date(`2026-12-28T${sent}:00+07:00`), pickup),
+    ).toEqual(new Date(`2026-12-28T${due}:00+07:00`));
   });
 });
 

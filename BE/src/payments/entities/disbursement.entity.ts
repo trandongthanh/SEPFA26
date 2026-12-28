@@ -42,7 +42,11 @@ import { PaymentTransaction } from './payment-transaction.entity';
   'CHK_disbursements_recipient',
   `("type" <> 'UNMATCHED_REFUND' AND ("customer_id" IS NULL) <> ("provider_id" IS NULL)) OR ("type" = 'UNMATCHED_REFUND' AND ("customer_id" IS NULL OR "provider_id" IS NULL) AND "bank_account" IS NOT NULL)`,
 )
-@Check('CHK_disbursements_status', `"status" IN ('PENDING','PAID')`)
+@Check('CHK_disbursements_status', `"status" IN ('PENDING','PAID','CANCELLED')`)
+@Check(
+  'CHK_disbursements_hold_reason',
+  `"hold_reason" IS NULL OR "hold_reason" IN ('PICKUP_FEE_COMPLAINT')`,
+)
 @Check(
   'CHK_disbursements_paid_source',
   `"paid_source" IS NULL OR "paid_source" IN ('ADMIN','BANK')`,
@@ -124,7 +128,12 @@ export class Disbursement extends BaseEntity {
   bankBin!: string | null;
 
   @Column({ type: 'varchar', length: 20, default: 'PENDING' })
-  status!: 'PENDING' | 'PAID';
+  // CANCELLED: Admin phán khiếu nại phí lấy cây là đúng → lệnh trả vườn bị huỷ, tiền chuyển sang lệnh REFUND của khách.
+  status!: 'PENDING' | 'PAID' | 'CANCELLED';
+
+  // Đang bị giữ, chưa được chuyển dù đã tới hạn: PICKUP_FEE_COMPLAINT = khách khiếu nại phí lấy cây, chờ Admin phán.
+  @Column({ type: 'varchar', length: 30, name: 'hold_reason', nullable: true })
+  holdReason!: 'PICKUP_FEE_COMPLAINT' | null;
 
   @Column({
     type: 'varchar',

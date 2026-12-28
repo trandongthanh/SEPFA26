@@ -118,6 +118,23 @@ describe('applyBankPayout', () => {
     expect(row.status).toBe('PAID');
   });
 
+  it('tiền ra khi lệnh đang bị giữ hoặc đã huỷ → vẫn PAID (tiền đã đi), cờ held để báo Admin', async () => {
+    for (const over of [
+      { holdReason: 'PICKUP_FEE_COMPLAINT' as const },
+      { status: 'CANCELLED' as const },
+    ]) {
+      const row = payout(over);
+      const res = await applyBankPayout(managerWith(row).manager, input());
+      expect(res).toMatchObject({ outcome: 'PAID', held: true });
+      expect(row.status).toBe('PAID');
+    }
+    const normal = await applyBankPayout(
+      managerWith(payout()).manager,
+      input(),
+    );
+    expect(normal.held).toBe(false);
+  });
+
   it('không có mã / mã không có lệnh → OUT_NO_CODE / OUT_CODE_NOT_FOUND, không ghi gì', async () => {
     const empty = managerWith(null);
     expect(

@@ -2,7 +2,7 @@ import { ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import { IsIn, IsInt, IsOptional, Max, Min } from 'class-validator';
 
-export const DISBURSEMENT_STATUSES = ['PENDING', 'PAID'] as const;
+export const DISBURSEMENT_STATUSES = ['PENDING', 'PAID', 'CANCELLED'] as const;
 export type DisbursementStatus = (typeof DISBURSEMENT_STATUSES)[number];
 
 /** Query GET /admin/disbursements — limit trần 50 chống kéo cả bảng. */

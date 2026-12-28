@@ -202,12 +202,13 @@ export class OrdersController {
   @Roles('PROVIDER')
   @Post(':orderId/handover/start')
   @ApiOperation({
-    summary: 'Vườn mở phiên bàn giao (PAID → HANDOVER_IN_PROGRESS)',
+    summary:
+      'Vườn mở phiên bàn giao (PAID → HANDOVER_IN_PROGRESS); mở được từ giờ hẹn − 3 giờ (deadlines.handoverOpenFrom)',
   })
   @ApiResponse({
     status: 409,
     description:
-      'INVALID_STATE_TRANSITION | ORDER_DEADLINE_PASSED (quá giờ hẹn 24 giờ — đơn chờ hệ thống tự huỷ vì vườn không tới)',
+      'INVALID_STATE_TRANSITION | HANDOVER_TOO_EARLY (chưa tới deadlines.handoverOpenFrom) | ORDER_DEADLINE_PASSED (quá giờ hẹn 24 giờ — đơn chờ hệ thống tự huỷ vì vườn không tới)',
   })
   startHandover(
     @CurrentUser() user: CurrentUserData,
@@ -220,12 +221,12 @@ export class OrdersController {
   @Post(':orderId/handover/plants/:plantId/assess')
   @ApiOperation({
     summary:
-      'Vườn thẩm định từng cây: chấm Lá / Thân / Rễ (GOOD | NORMAL | POOR), ACCEPT | ACCEPT_HIGH_RISK (ghi 1–2 bộ phận Xấu) | REJECT; ảnh bắt buộc, bộ phận Xấu cần ảnh cận đúng loại; re-assess được trước complete',
+      'Vườn thẩm định từng cây: chấm Lá / Thân / Rễ (GOOD | NORMAL | POOR), ACCEPT | ACCEPT_HIGH_RISK (ghi 1–2 bộ phận Xấu) | REJECT (kèm rejectReason POOR_CONDITION | WRONG_PLANT | CANNOT_CARE); ảnh bắt buộc, gửi gpsLat/gpsLng để tính vị trí, bộ phận Xấu cần ảnh cận đúng loại; re-assess được trước complete',
   })
   @ApiResponse({
     status: 400,
     description:
-      'HIGH_RISK_FLAG_MISMATCH | ASSESSMENT_CONDITIONS_REQUIRED (đơn từ 13/12 thiếu 1 trong 3 mức) | PART_PHOTO_REQUIRED (bộ phận Xấu thiếu ảnh cận đúng loại) | RISK_PARTS_REQUIRED | RISK_PARTS_TOO_MANY (cả 3 bộ phận → nên Từ chối) | RISK_PART_NOT_POOR | RISK_PARTS_NOT_ALLOWED | decision không hợp lệ (ADJUST đã bỏ) | thiếu ảnh',
+      'HIGH_RISK_FLAG_MISMATCH | ASSESSMENT_CONDITIONS_REQUIRED (đơn từ 13/12 thiếu 1 trong 3 mức) | PART_PHOTO_REQUIRED (bộ phận Xấu thiếu ảnh cận đúng loại) | RISK_PARTS_REQUIRED | RISK_PARTS_TOO_MANY (cả 3 bộ phận → nên Từ chối) | RISK_PART_NOT_POOR | RISK_PARTS_NOT_ALLOWED | REJECT_REASON_NOT_ALLOWED (không từ chối mà gửi lý do) | REJECT_REASON_NOT_POOR (POOR_CONDITION mà không bộ phận nào Xấu) | decision không hợp lệ (ADJUST đã bỏ) | thiếu ảnh',
   })
   @ApiResponse({
     status: 409,
@@ -251,12 +252,12 @@ export class OrdersController {
   @HttpCode(200)
   @ApiOperation({
     summary:
-      'Vườn chốt thẩm định (→ HANDOVER_AWAITING_CONFIRM): giá công = giá gói × số cây nhận, trả kèm mức đền từng cây và tổng tiền bảo đảm',
+      'Vườn chốt thẩm định (→ HANDOVER_AWAITING_CONFIRM): giá công = giá gói × số cây nhận, trả kèm mức đền từng cây và tổng tiền bảo đảm. pickupPresenceVerified = false: không ảnh khám nào chụp cách nhà khách ≤ 500 m, khách không giao cây thì vườn không giữ được phí lấy cây',
   })
   @ApiResponse({
     status: 400,
     description:
-      'UNASSESSED_PLANTS | ALL_PLANTS_REJECTED | body có field lạ (proposedFinalTotal đã bỏ)',
+      'UNASSESSED_PLANTS | ALL_PLANTS_REJECTED (từ chối hết → dùng /handover/cancel) | body có field lạ (proposedFinalTotal đã bỏ)',
   })
   @ApiResponse({
     status: 409,
@@ -311,7 +312,7 @@ export class OrdersController {
   @HttpCode(200)
   @ApiOperation({
     summary:
-      'Khách không giao cây sau khi xem biên bản (→ CANCELLED): hoàn giá gói + 6%, vườn giữ phí lấy cây. Mọi cây vườn nhận đều gắn cờ rủi ro → tính như vườn không nhận (cancelCode PROVIDER_CANNOT_SERVE): hoàn 100% kể cả phí lấy cây, vườn +1 lần bỏ đơn',
+      'Khách không giao cây sau khi xem biên bản (→ CANCELLED): hoàn giá gói + 6%, vườn giữ phí lấy cây (kể cả khi mọi cây đều gắn cờ rủi ro); không ảnh khám nào gần nhà khách → hoàn 100%',
   })
   @ApiResponse({ status: 404, description: 'ORDER_NOT_FOUND' })
   @ApiResponse({
@@ -333,14 +334,19 @@ export class OrdersController {
   @HttpCode(200)
   @ApiOperation({
     summary:
-      'Vườn huỷ vì không nộp tiền bảo đảm (→ CANCELLED): hoàn khách 100% kể cả phí lấy cây',
+      'Vườn huỷ tại cửa (→ CANCELLED). reasonCode CUSTOMER_ABSENT / PLANTS_REJECTED: vườn giữ phí lấy cây; PROVIDER_CANNOT_SERVE hoặc không nộp tiền bảo đảm: hoàn khách 100%',
+  })
+  @ApiResponse({
+    status: 400,
+    description:
+      'REASON_CODE_REQUIRED | ABSENCE_PHOTO_REQUIRED | ABSENCE_GPS_TOO_FAR | REJECT_EVIDENCE_REQUIRED (cây bị từ chối thiếu lý do POOR_CONDITION / WRONG_PLANT) | PICKUP_GPS_TOO_FAR',
   })
   @ApiResponse({ status: 403, description: 'PROFILE_NOT_APPROVED' })
   @ApiResponse({ status: 404, description: 'ORDER_NOT_FOUND' })
   @ApiResponse({
     status: 409,
     description:
-      'SECURITY_DEPOSIT_NOT_PENDING (khách chưa đồng ý biên bản, khoản đã nộp hoặc đã huỷ) | CUSTOMER_ABSENT_TOO_EARLY | ORDER_DEADLINE_PASSED (báo khách vắng sau giờ hẹn 24 giờ)',
+      'SECURITY_DEPOSIT_NOT_PENDING (khách chưa đồng ý biên bản, khoản đã nộp hoặc đã huỷ) | CUSTOMER_ABSENT_TOO_EARLY | PLANTS_NOT_ALL_REJECTED | ORDER_DEADLINE_PASSED (báo khách vắng sau giờ hẹn 24 giờ)',
   })
   @ApiResponse({ status: 500, description: 'ESCROW_BALANCE_INSUFFICIENT' })
   cancelHandover(

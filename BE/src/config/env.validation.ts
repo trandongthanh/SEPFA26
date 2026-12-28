@@ -121,6 +121,13 @@ export const envValidationSchema = Joi.object({
   // Lệnh chi cho vườn chờ bao nhiêu PHÚT để admin đối soát trước khi chi (mặc định 4320 = 3 ngày).
   // Máy demo đặt vài phút hoặc 0 để chi tiền công ngay sau khi đơn hoàn tất. Chỉ áp cho lệnh tạo SAU khi đổi.
   DISBURSE_HOLD_MINUTES: Joi.number().integer().min(0).default(4320),
+  // Vườn bấm "Bắt đầu bàn giao cây" được từ giờ hẹn trừ bao nhiêu PHÚT (mặc định 180). Máy demo đặt số lớn để bấm ngay.
+  HANDOVER_OPEN_BEFORE_MINUTES: Joi.number().integer().min(0).default(180),
+  // Ảnh tại chỗ của vườn phải cách điểm lấy cây tối đa bao nhiêu MÉT lúc nhận cây (mặc định 500). 0 = tắt kiểm.
+  PICKUP_PHOTO_MAX_DISTANCE_M: Joi.number().integer().min(0).default(500),
+  // Khách khiếu nại việc vườn giữ phí lấy cây trong bao nhiêu PHÚT kể từ lúc đơn huỷ (mặc định 4320 = 3 ngày).
+  // Lệnh chi phí lấy cây chờ ít nhất bằng số này, kể cả khi DISBURSE_HOLD_MINUTES nhỏ hơn.
+  PICKUP_FEE_COMPLAINT_MINUTES: Joi.number().integer().min(0).default(4320),
   PLANTNET_API_KEY: Joi.string().allow('').optional(),
   PLANTNET_PROJECT: Joi.string().default('all'),
   PLANT_ID_API_KEY: Joi.string().allow('').optional(),

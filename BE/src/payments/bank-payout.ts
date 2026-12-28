@@ -70,6 +70,8 @@ export interface BankPayoutResult {
   disbursement: Disbursement | null;
   // Tiền ra trước `eligible_at` (admin chuyển sớm) — vẫn PAID vì tiền đã đi; nơi gọi ghi cảnh báo.
   early: boolean;
+  // Tiền ra khi lệnh đang bị giữ vì khiếu nại, hoặc đã huỷ — vẫn PAID vì tiền đã đi; nơi gọi báo Admin xử tay.
+  held: boolean;
 }
 
 /**
@@ -89,6 +91,7 @@ export async function applyBankPayout(
     outcome,
     disbursement: null,
     early: false,
+    held: false,
   });
 
   const payoutCode = extractPayoutCode(input.content);
@@ -100,10 +103,11 @@ export async function applyBankPayout(
   });
   if (!disbursement) return none('OUT_CODE_NOT_FOUND');
 
-  const result = (outcome: BankPayoutOutcome, early = false) => ({
+  const result = (outcome: BankPayoutOutcome, early = false, held = false) => ({
     outcome,
     disbursement,
     early,
+    held,
   });
 
   if (disbursement.bankTxnId === input.sepayTxnId) return result('REPLAY');
@@ -120,6 +124,7 @@ export async function applyBankPayout(
   }
 
   const early = disbursement.eligibleAt.getTime() > input.now.getTime();
+  const held = !!disbursement.holdReason || disbursement.status === 'CANCELLED';
   // Chụp bù tài khoản nếu lệnh chưa có bản chụp; thiếu cũng không chặn (tiền đã ra khỏi tài khoản thật).
   await snapshotBankIfMissing(manager, disbursement);
   // Cột transfer_code varchar(100): mã FT thật ~16 ký tự; cắt phòng chuỗi lạ (quá dài → lỗi 22001 → 500
@@ -132,5 +137,5 @@ export async function applyBankPayout(
   disbursement.transferCode = reference || `SEPAY-${input.sepayTxnId}`;
   disbursement.bankTxnId = input.sepayTxnId;
   await manager.save(disbursement);
-  return result('PAID', early);
+  return result('PAID', early, held);
 }

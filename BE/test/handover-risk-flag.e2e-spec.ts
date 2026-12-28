@@ -1,5 +1,4 @@
 import { OrderDeadlinesService } from '../src/orders/order-deadlines.service';
-import { allAcceptedPlantsFlagged } from '../src/orders/handover-assessment.rules';
 import { createAuthTestApp, type AuthTestApp } from './auth-test-app';
 import { OrderSeed, type DraftOrder } from './orders/order-seed';
 import { ReturnFlow } from './orders/return-helpers';
@@ -293,7 +292,7 @@ describe('Nhận cây — phiếu chấm + cờ rủi ro (e2e)', () => {
     ]);
   });
 
-  it('mọi cây vườn nhận đều gắn cờ, khách không giao cây → tính như vườn không nhận: khách 484.000, vườn +1 lần bỏ đơn', async () => {
+  it('mọi cây vườn nhận đều gắn cờ, khách không giao cây → vườn giữ phí lấy cây: khách 424.000, vườn 60.000, không tính bỏ đơn', async () => {
     const h = await toHandover();
     await h.assess(h.plantA, flagRoot).expect(201);
     await h.assess(h.plantB, flagRoot).expect(201);
@@ -306,13 +305,13 @@ describe('Nhận cây — phiếu chấm + cờ rủi ro (e2e)', () => {
       .expect(400);
     expect(all.body.message).toBe('ALL_PLANTS_WITHDRAWN');
 
-    // Số xem trước khớp số bấm thật: hoàn 100%, vườn không giữ phí lấy cây.
+    // Số xem trước khớp số bấm thật: vườn giữ phí lấy cây (chốt 28/12/2026).
     const view = await flow.detail(h.id, h.customer.auth);
     expect(view.declinePreview).toEqual({
-      refundAmount: '484000',
+      refundAmount: '424000',
       declaredDepositReturned: '0',
-      pickupFeeKept: '0',
-      cancelCode: 'PROVIDER_CANNOT_SERVE',
+      pickupFeeKept: '60000',
+      cancelCode: 'CUSTOMER_DECLINED',
     });
 
     const declined = await flow
@@ -322,25 +321,26 @@ describe('Nhận cây — phiếu chấm + cờ rủi ro (e2e)', () => {
       .expect(200);
     expect(declined.body).toMatchObject({
       status: 'CANCELLED',
-      refundAmount: '484000',
-      cancelCode: 'PROVIDER_CANNOT_SERVE',
+      refundAmount: '424000',
+      cancelCode: 'CUSTOMER_DECLINED',
     });
     const [order] = await flow.sql(
       'SELECT cancel_code, cancelled_by FROM service_orders WHERE id = $1',
       [h.id],
     );
     expect(order).toEqual({
-      cancel_code: 'PROVIDER_CANNOT_SERVE',
+      cancel_code: 'CUSTOMER_DECLINED',
       cancelled_by: 'CUSTOMER',
     });
     const [provider] = await flow.sql(
       'SELECT cancelled_order_count FROM provider_profiles WHERE id = $1',
       [h.provider.profileId],
     );
-    expect(provider.cancelled_order_count).toBe(1);
+    expect(provider.cancelled_order_count).toBe(0);
     expect(await flow.balance(h.id, 'ORDER')).toBe('0');
     expect(await flow.disbursements(h.id)).toEqual([
-      { type: 'REFUND', amount: '484000', to: 'CUSTOMER' },
+      { type: 'PAYOUT', amount: '60000', to: 'PROVIDER' },
+      { type: 'REFUND', amount: '424000', to: 'CUSTOMER' },
     ]);
     const [state] = await flow.sql(
       `SELECT h.status AS handover, a.status AS agreement
@@ -351,7 +351,7 @@ describe('Nhận cây — phiếu chấm + cờ rủi ro (e2e)', () => {
     expect(state).toEqual({ handover: 'CANCELLED', agreement: 'CANCELLED' });
   });
 
-  it('vườn từ chối 1 cây + gắn cờ cây còn lại, khách không giao → cũng hoàn 100% (mọi cây vườn NHẬN đều gắn cờ)', async () => {
+  it('vườn từ chối 1 cây + gắn cờ cây còn lại, khách không giao → cũng vườn giữ phí lấy cây', async () => {
     const h = await toHandover();
     await h
       .assess(h.plantA, {
@@ -369,12 +369,12 @@ describe('Nhận cây — phiếu chấm + cờ rủi ro (e2e)', () => {
       })
       .expect(200);
     expect(declined.body).toMatchObject({
-      refundAmount: '484000',
-      cancelCode: 'PROVIDER_CANNOT_SERVE',
+      refundAmount: '424000',
+      cancelCode: 'CUSTOMER_DECLINED',
     });
   });
 
-  it('mọi cây gắn cờ, khách im lặng quá 2 giờ → bộ quét huỷ như vườn không nhận: khách 484.000, vườn +1', async () => {
+  it('mọi cây gắn cờ, khách im lặng quá 2 giờ → bộ quét huỷ như khách bấm không giao: khách 424.000, vườn 60.000', async () => {
     const h = await toHandover();
     await h.assess(h.plantA, flagRoot).expect(201);
     await h.assess(h.plantB, flagRoot).expect(201);
@@ -392,17 +392,18 @@ describe('Nhận cây — phiếu chấm + cờ rủi ro (e2e)', () => {
     );
     expect(order).toEqual({
       status: 'CANCELLED',
-      cancel_code: 'PROVIDER_CANNOT_SERVE',
+      cancel_code: 'CONFIRM_TIMEOUT',
       cancelled_by: 'SYSTEM',
     });
     expect(await flow.disbursements(h.id)).toEqual([
-      { type: 'REFUND', amount: '484000', to: 'CUSTOMER' },
+      { type: 'PAYOUT', amount: '60000', to: 'PROVIDER' },
+      { type: 'REFUND', amount: '424000', to: 'CUSTOMER' },
     ]);
     const [provider] = await flow.sql(
       'SELECT cancelled_order_count FROM provider_profiles WHERE id = $1',
       [h.provider.profileId],
     );
-    expect(provider.cancelled_order_count).toBe(1);
+    expect(provider.cancelled_order_count).toBe(0);
   });
 
   it('giữ lại cây: id không thuộc đơn → 404; đơn cũ (ký trước luật giám sát) → KEEP_PLANTS_NOT_SUPPORTED, mọi cây gắn cờ + decline vẫn như cũ (424.000)', async () => {
@@ -450,20 +451,6 @@ describe('Nhận cây — phiếu chấm + cờ rủi ro (e2e)', () => {
       refundAmount: '424000',
       cancelCode: 'CUSTOMER_DECLINED',
     });
-  });
-
-  it('allAcceptedPlantsFlagged: chỉ đúng khi có ≥ 1 cây nhận và mọi cây nhận đều gắn cờ', () => {
-    const d = (...decisions: (string | null)[]) =>
-      decisions.map((handoverDecision) => ({ handoverDecision }));
-    expect(allAcceptedPlantsFlagged(d())).toBe(false);
-    expect(allAcceptedPlantsFlagged(d('REJECT', 'REJECT'))).toBe(false);
-    expect(allAcceptedPlantsFlagged(d('ACCEPT_HIGH_RISK', 'ACCEPT'))).toBe(
-      false,
-    );
-    expect(allAcceptedPlantsFlagged(d('ACCEPT_HIGH_RISK', 'REJECT'))).toBe(
-      true,
-    );
-    expect(allAcceptedPlantsFlagged(d('ACCEPT_HIGH_RISK', null))).toBe(true);
   });
 
   it('chỉ một phần cây gắn cờ mà khách không giao cây → như cũ: vườn giữ phí lấy cây (khách 424.000)', async () => {

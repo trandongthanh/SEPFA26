@@ -1,4 +1,10 @@
-import { AssessmentInput, checkAssessment } from './handover-assessment.rules';
+import {
+  allPlantsRejected,
+  AssessmentInput,
+  checkAssessment,
+  everyRejectHasEvidence,
+  type RejectReason,
+} from './handover-assessment.rules';
 
 const base: AssessmentInput = {
   decision: 'ACCEPT',
@@ -102,7 +108,51 @@ describe('checkAssessment', () => {
       { decision: 'REJECT', stemCondition: 'POOR' },
       'PART_PHOTO_REQUIRED',
     ],
+    [
+      'không từ chối mà gửi lý do từ chối → không được',
+      { rejectReason: 'WRONG_PLANT' },
+      'REJECT_REASON_NOT_ALLOWED',
+    ],
+    [
+      'từ chối vì "cây xấu" mà 3 bộ phận đều Tốt → lệch',
+      { decision: 'REJECT', rejectReason: 'POOR_CONDITION' },
+      'REJECT_REASON_NOT_POOR',
+    ],
+    [
+      'từ chối vì không đúng cây: không cần bộ phận Xấu',
+      { decision: 'REJECT', rejectReason: 'WRONG_PLANT' },
+      null,
+    ],
+    [
+      'từ chối không gửi lý do (app cũ) → vẫn lưu được',
+      { decision: 'REJECT' },
+      null,
+    ],
   ])('%s', (_label, patch, expected) => {
     expect(checkAssessment({ ...base, ...patch })).toBe(expected);
+  });
+});
+
+describe('vườn từ chối hết cây', () => {
+  const decided = (...decisions: (string | null)[]) =>
+    decisions.map((handoverDecision) => ({ handoverDecision }));
+  const reasons = (...list: (RejectReason | null)[]) =>
+    list.map((rejectReason) => ({ rejectReason }));
+
+  it('allPlantsRejected: mọi cây REJECT; còn cây chưa chấm hoặc đơn không cây → false', () => {
+    expect(allPlantsRejected(decided('REJECT', 'REJECT'))).toBe(true);
+    expect(allPlantsRejected(decided('REJECT', null))).toBe(false);
+    expect(allPlantsRejected(decided('REJECT', 'ACCEPT'))).toBe(false);
+    expect(allPlantsRejected([])).toBe(false);
+  });
+
+  it('everyRejectHasEvidence: chỉ lý do do cây; thiếu lý do hoặc "không chăm được" → false', () => {
+    expect(
+      everyRejectHasEvidence(reasons('POOR_CONDITION', 'WRONG_PLANT')),
+    ).toBe(true);
+    expect(everyRejectHasEvidence(reasons('WRONG_PLANT', null))).toBe(false);
+    expect(
+      everyRejectHasEvidence(reasons('POOR_CONDITION', 'CANNOT_CARE')),
+    ).toBe(false);
   });
 });

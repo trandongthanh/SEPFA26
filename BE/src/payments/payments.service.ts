@@ -1056,7 +1056,7 @@ export class PaymentsService {
       return { success: true, duplicated: true };
     }
 
-    const { outcome, disbursement, early } = result;
+    const { outcome, disbursement, early, held } = result;
     if (outcome !== 'PAID' && outcome !== 'ATTACHED' && outcome !== 'REPLAY') {
       this.logger.warn(
         `Webhook ${sepayTxnId}: tiền ra ${transferAmount}đ không khớp lệnh chi (${outcome})`,
@@ -1066,6 +1066,23 @@ export class PaymentsService {
       this.logger.warn(
         `Webhook ${sepayTxnId}: lệnh chi ${disbursement.id} được chuyển TRƯỚC hạn đối soát (${disbursement.eligibleAt.toISOString()})`,
       );
+    }
+    if (held && disbursement) {
+      this.logger.warn(
+        `Webhook ${sepayTxnId}: lệnh chi ${disbursement.id} được chuyển khi đang bị giữ vì khiếu nại hoặc đã huỷ`,
+      );
+      await this.notifications?.notifyAdminsSafe({
+        type: 'SYSTEM_ANNOUNCEMENT',
+        title: 'Phí lấy cây đã chuyển khi đang có khiếu nại',
+        body: `Ngân hàng báo ${formatVnd(disbursement.amount)}đ đã chuyển cho nhà vườn trong lúc lệnh chi bị giữ hoặc đã huỷ. Cần đối soát và xử lý tay.`,
+        refEntity: 'DISBURSEMENT',
+        refId: disbursement.id,
+        metadata: {
+          event: 'PICKUP_FEE_PAID_ON_HOLD',
+          disbursementId: disbursement.id,
+          orderId: disbursement.serviceOrderId,
+        },
+      });
     }
     if (outcome === 'PAID' && disbursement) {
       try {

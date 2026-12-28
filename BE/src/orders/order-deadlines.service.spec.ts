@@ -64,6 +64,7 @@ function build(
   // Năm hạn thêm 17/11 đọc ứng viên từ bảng đơn; mặc định không có ứng viên nào.
   const orders = repoReturning(rows.orders ?? []);
   const orderCancel = {
+    declineRefund: jest.fn().mockResolvedValue('KEEP_PICKUP_FEE'),
     closeOrder: jest
       .fn()
       .mockResolvedValue({ customerRefund: 0n, declaredReturn: 0n }),

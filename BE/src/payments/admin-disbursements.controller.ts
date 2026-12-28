@@ -116,6 +116,11 @@ export class AdminDisbursementsController {
   @ApiResponse({
     status: 409,
     description:
+      'DISBURSEMENT_ON_HOLD (khách đang khiếu nại phí lấy cây, chờ Admin phán) | DISBURSEMENT_CANCELLED (Admin đã phán khách đúng, tiền chuyển sang lệnh hoàn khách)',
+  })
+  @ApiResponse({
+    status: 409,
+    description:
       'DISBURSEMENT_NOT_ELIGIBLE (chưa tới ngày được chi: lệnh của vườn chờ đối soát, mặc định 3 ngày — env DISBURSE_HOLD_MINUTES)',
   })
   @ApiResponse({

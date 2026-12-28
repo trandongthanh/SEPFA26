@@ -26,7 +26,6 @@ import { notifyBecameFaultExit } from './fault-exit';
 import { HandoverService } from './handover.service';
 import {
   OrderCancelService,
-  declineIsProviderFault,
   orderExpiredNotice,
   systemCancelledNotice,
 } from './order-cancel.service';
@@ -376,7 +375,12 @@ export class OrderDeadlinesService {
         }
         const order = await manager.findOne(ServiceOrder, {
           where: { id: orderId },
-          select: { id: true, orderCode: true, customerId: true, providerId: true },
+          select: {
+            id: true,
+            orderCode: true,
+            customerId: true,
+            providerId: true,
+          },
         });
         return async () => {
           const orderLabel = order?.orderCode ?? orderId;
@@ -519,8 +523,7 @@ export class OrderDeadlinesService {
   /**
    * Hạn 2 giờ khách trả lời biên bản nhận cây: phiên nhận cây còn AWAITING_CUSTOMER mà đã quá
    * `customer_confirm_due_at` → đơn CANCELLED (SYSTEM, CONFIRM_TIMEOUT), chia tiền như khách không giao cây
-   * (đơn mẫu: khách 424.000, vườn giữ phí lấy cây 60.000). Khách vừa đồng ý / vừa bấm không giao cây → bỏ qua.
-   * Mọi cây vườn nhận đều gắn cờ rủi ro (BR-191, đơn theo luật giám sát) → PROVIDER_CANNOT_SERVE: khách 484.000, vườn +1.
+   * (đơn mẫu: khách 424.000, vườn giữ phí lấy cây 60.000; không ảnh khám nào gần nhà khách → khách 484.000). Khách vừa đồng ý / vừa bấm không giao cây → bỏ qua.
    */
   async cancelUnconfirmedHandovers(now: Date = new Date()): Promise<number> {
     const candidates = await this.handoverRepo
@@ -559,21 +562,15 @@ export class OrderDeadlinesService {
         ) {
           return false;
         }
-        // Mọi cây vườn nhận đều gắn cờ rủi ro (BR-191): khách im lặng cũng là không giao cây → tính như vườn
-        // không nhận (hoàn 100%, vườn +1), giống khách bấm "không giao cây" trước hạn.
-        const providerFault = await declineIsProviderFault(manager, order);
-        const code = providerFault
-          ? 'PROVIDER_CANNOT_SERVE'
-          : 'CONFIRM_TIMEOUT';
-        const reason = providerFault
-          ? SYSTEM_CANCEL_REASONS.CONFIRM_TIMEOUT_ALL_FLAGGED
-          : SYSTEM_CANCEL_REASONS.CONFIRM_TIMEOUT;
+        // Im lặng = không giao cây: cùng cách chia với lúc khách bấm (28/12/2026).
+        const code = 'CONFIRM_TIMEOUT' as const;
+        const reason = SYSTEM_CANCEL_REASONS.CONFIRM_TIMEOUT;
         await this.orderCancel.closeOrder(manager, order, {
           by: 'SYSTEM',
           code,
           reason,
-          refund: providerFault ? 'FULL' : 'KEEP_PICKUP_FEE',
-          countsAgainstProvider: providerFault,
+          refund: await this.orderCancel.declineRefund(manager, order, id),
+          countsAgainstProvider: false,
           now,
         });
         return () => this.notifyOrderSystemCancelled(order, code, reason);
@@ -845,7 +842,12 @@ export class OrderDeadlinesService {
    * sau sẽ thử lại dòng lỗi (ví dụ sổ lệch tiền → ESCROW_BALANCE_INSUFFICIENT, chờ admin xử tay).
    */
   private async notifyOrderSystemCancelled(
-    order: { id: string; orderCode: string; customerId: string; providerId: string },
+    order: {
+      id: string;
+      orderCode: string;
+      customerId: string;
+      providerId: string;
+    },
     cancelCode: CancelCode,
     reason: string,
   ): Promise<void> {

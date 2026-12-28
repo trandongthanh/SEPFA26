@@ -35,16 +35,25 @@ import {
   CANCEL_LABELS,
   type CancelledBy,
   distanceToPickupMeters,
-  HANDOVER_CONFIRM_WINDOW_MS,
+  handoverConfirmDueAt,
   isPastDue,
   noShowAutoCancelAt,
   noShowFrom,
 } from './cancel-rules';
 import { compensationCapFor } from './compensation-cap';
-import { checkAssessment, type RiskPart } from './handover-assessment.rules';
+import {
+  allPlantsRejected,
+  checkAssessment,
+  everyRejectHasEvidence,
+  type RejectReason,
+  type RiskPart,
+} from './handover-assessment.rules';
 import { AssessPlantDto } from './dto/assess-plant.dto';
 import { AssessReturnPlantDto } from './dto/assess-return-plant.dto';
-import { CancelHandoverDto } from './dto/cancel-handover.dto';
+import {
+  CancelHandoverDto,
+  type HandoverCancelPhotoDto,
+} from './dto/cancel-handover.dto';
 import { CancelReturnDto } from './dto/cancel-return.dto';
 import { ConfirmHandoverDto } from './dto/confirm-handover.dto';
 import { DeclineHandoverDto } from './dto/decline-handover.dto';
@@ -66,12 +75,17 @@ import {
   recordClosedMisses,
 } from './report-misses';
 import { generateSecurityDepositCode } from './order-code';
-import {
-  OrderCancelService,
-  declineIsProviderFault,
-} from './order-cancel.service';
+import { loadSessionPhotos, OrderCancelService } from './order-cancel.service';
 import { OrderStateService } from './order-state.service';
 import { assertTransition } from './order-status';
+import {
+  handoverOpenBeforeMs,
+  handoverOpenFrom,
+  hasPhotoAtPickup,
+  photoDistanceM,
+  pickupFeeComplaintMs,
+  pickupPhotoMaxDistanceM,
+} from './pickup-presence';
 import {
   ABSENCE_MAX_DISTANCE_M,
   canReportSecondAbsence,
@@ -83,7 +97,7 @@ import {
 } from './return-deadlines';
 
 // Hạn khách xác nhận đã nhận LẠI cây (chặng trả cây): 48 giờ, quá hạn bộ quét tự hoàn tất đơn.
-// Hạn khách trả lời biên bản NHẬN cây là 2 giờ (HANDOVER_CONFIRM_WINDOW_MS ở cancel-rules.ts).
+// Hạn khách trả lời biên bản NHẬN cây là 2 giờ (handoverConfirmDueAt ở cancel-rules.ts).
 const RETURN_CONFIRM_WINDOW_MS = 48 * 60 * 60 * 1000;
 
 // Vườn có 2 giờ kể từ lúc khách đồng ý biên bản để nộp tiền bảo đảm; quá hạn thì bộ quét huỷ đơn.
@@ -121,6 +135,8 @@ export class HandoverService {
    * POST /orders/:id/handover/start — provider mở phiên bàn giao
    * (PAID → HANDOVER_IN_PROGRESS). Khóa dòng đơn + re-check trong transaction:
    * bấm 2 lần cùng lúc chỉ 1 phiên được mở.
+   * Chỉ mở được từ giờ hẹn − 3 giờ (HANDOVER_OPEN_BEFORE_MINUTES): mở sớm hơn thì vườn ngồi nhà cũng từ chối cây
+   * được để giữ phí lấy cây, và khách mất quyền huỷ miễn phí khi còn trong hạn.
    */
   async startHandover(accountId: string, orderId: string) {
     const order = await this.getOrderAsProvider(accountId, orderId);
@@ -134,7 +150,15 @@ export class HandoverService {
       if (!paid || paid.status !== 'PAID') {
         throw new ConflictException('INVALID_STATE_TRANSITION');
       }
-      this.assertBeforeNoShowCutoff(paid, new Date());
+      const now = new Date();
+      this.assertBeforeNoShowCutoff(paid, now);
+      const openFrom = handoverOpenFrom(
+        paid.scheduledPickupAt,
+        handoverOpenBeforeMs(this.config),
+      );
+      if (now.getTime() < openFrom.getTime()) {
+        throw new ConflictException('HANDOVER_TOO_EARLY');
+      }
       const locked = await this.orderState.apply(
         manager,
         paid,
@@ -213,6 +237,7 @@ export class HandoverService {
           stemCondition: sheet.stemCondition,
           rootCondition: sheet.rootCondition,
           riskParts: sheet.riskParts.length > 0 ? sheet.riskParts : null,
+          rejectReason: sheet.rejectReason,
         }),
       );
       await manager.save(
@@ -230,6 +255,8 @@ export class HandoverService {
       plant.handoverDecision = dto.decision;
       plant.isHighRisk = dto.isHighRisk;
       plant.riskParts = sheet.riskParts;
+      // Ghi cùng lúc với quyết định: chấm lại sang Nhận thì lý do từ chối về null.
+      plant.rejectReason = sheet.rejectReason;
       await manager.save(plant);
       return { assessmentId: assessment.id, decision: dto.decision };
     });
@@ -245,6 +272,9 @@ export class HandoverService {
    * Đơn mẫu 2 cây × 200.000, cây A khai 3.000.000, cây B không khai: finalTotal 400.000,
    * mức đền 3.000.000 + 400.000 → securityDepositAmount 3.400.000.
    * REJECT toàn bộ thì không cho complete — ép đường cancel để logic tiền hủy nằm 1 chỗ.
+   * Không ảnh khám nào chụp gần điểm lấy cây thì VẪN gửi được (khách có thể ghim sai chỗ), nhưng vườn mất quyền giữ
+   * phí lấy cây nếu khách không giao cây / im lặng (OrderCancelService.declineRefund); `pickupPresenceVerified` = false.
+   * Khách có 2 giờ trả lời, tính từ giờ hẹn nếu vườn gửi trước giờ hẹn.
    * Đề xuất add-on còn chờ trả lời gắn với cây bị REJECT → đóng (EXPIRED / PLANT_REJECTED) cùng transaction;
    * từ lúc này vườn không đề xuất thêm được (khách đang xem đúng bộ đề xuất đi kèm biên bản).
    */
@@ -265,7 +295,7 @@ export class HandoverService {
       (plant) => plant.handoverDecision !== 'REJECT',
     );
     if (keptPlants.length === 0) {
-      // Không còn gì để chăm — đúng luồng là provider HỦY đơn (hoàn 100% kể cả ship).
+      // Không còn gì để chăm — vườn HUỶ đơn tại cửa: PLANTS_REJECTED (đủ bằng chứng) hoặc PROVIDER_CANNOT_SERVE.
       throw new BadRequestException('ALL_PLANTS_REJECTED');
     }
     // Mức đền tính theo giá gói (basePrice); giá công tính theo giá ĐÃ KÝ (provisionalTotal) chia đều theo cây.
@@ -286,6 +316,11 @@ export class HandoverService {
         throw new ConflictException('INVALID_STATE_TRANSITION');
       }
       this.assertBeforeNoShowCutoff(open, new Date());
+      const refundOnDecline = await this.orderCancel.declineRefund(
+        manager,
+        open,
+        handover.id,
+      );
       const locked = await this.orderState.apply(
         manager,
         open,
@@ -310,8 +345,9 @@ export class HandoverService {
       }
       await manager.save(keptPlants);
 
-      const customerConfirmDueAt = new Date(
-        Date.now() + HANDOVER_CONFIRM_WINDOW_MS,
+      const customerConfirmDueAt = handoverConfirmDueAt(
+        new Date(),
+        open.scheduledPickupAt,
       );
       await manager.update(Handover, handover.id, {
         status: 'AWAITING_CUSTOMER',
@@ -322,6 +358,8 @@ export class HandoverService {
       return {
         finalTotal,
         customerConfirmDueAt,
+        // false = không ảnh khám nào gần nhà khách: khách không giao cây thì vườn không giữ được phí lấy cây.
+        pickupPresenceVerified: refundOnDecline === 'KEEP_PICKUP_FEE',
         // Tổng mức đền các cây được nhận = tiền bảo đảm vườn phải nộp.
         securityDepositAmount: securityDepositAmount.toString(),
         plants: keptPlants.map((plant) => ({
@@ -334,7 +372,7 @@ export class HandoverService {
     await this.notifications?.notifyOrderCustomerSafe(order, {
       type: 'HANDOVER_AWAITING_CONFIRM',
       title: 'Biên bản nhận cây đã sẵn sàng',
-      body: `Nhà vườn đã chốt biên bản nhận cây cho đơn ${order.orderCode}. Vui lòng kiểm tra và xác nhận trong vòng 2 giờ.`,
+      body: `Nhà vườn đã chốt biên bản nhận cây cho đơn ${order.orderCode}. Vui lòng kiểm tra và trả lời trước ${formatVnHourDay(result.customerConfirmDueAt)}.`,
       refEntity: 'ORDER',
       refId: order.id,
       metadata: {
@@ -384,7 +422,7 @@ export class HandoverService {
         throw new ConflictException('INVALID_STATE_TRANSITION');
       }
       const now = new Date();
-      // Quá 2 giờ kể từ lúc vườn chốt biên bản (bộ quét 5 phút chưa kịp huỷ đơn) → không trả lời được nữa.
+      // Quá 2 giờ kể từ lúc vườn chốt biên bản (hoặc từ giờ hẹn nếu chốt sớm; bộ quét chưa kịp huỷ đơn) → không trả lời được nữa.
       if (isPastDue(handover.customerConfirmDueAt, now)) {
         throw new ConflictException('ORDER_DEADLINE_PASSED');
       }
@@ -500,8 +538,8 @@ export class HandoverService {
    * POST /orders/:id/handover/decline — khách KHÔNG giao cây sau khi xem biên bản (phiên đang
    * AWAITING_CUSTOMER, vườn chưa nộp gì). Đơn → CANCELLED. Vườn đã mất công tới nơi nên giữ phí lấy cây;
    * khách nhận lại giá gói + 6%; nền tảng không thu. Đơn mẫu: khách 424.000, vườn 60.000.
-   * Ngoại lệ (BR-191): mọi cây vườn nhận đều gắn cờ rủi ro → tính như vườn không nhận (PROVIDER_CANNOT_SERVE):
-   * khách 484.000, vườn 0, +1 lần bỏ đơn. Response có `cancelCode` để FE biết nhánh nào.
+   * Mọi cây đều gắn cờ rủi ro cũng tính như vậy (28/12/2026, thay BR-191): vườn đã tới và chịu nhận, khách đổi ý.
+   * Khách thấy vườn gắn cờ khống thì khiếu nại (pickup-fee-complaint.service.ts). Response có `cancelCode`.
    * Khách đã đồng ý biên bản rồi (phiên AWAITING_DEPOSIT) → 409, vì khách đã ký.
    */
   async declineHandover(
@@ -515,13 +553,14 @@ export class HandoverService {
     }
     assertTransition(order.status, 'CANCELLED');
 
+    let keepsPickupFee = true;
     const result = await this.dataSource.transaction(async (manager) => {
       const now = new Date();
       const locked = await this.orderState.lock(manager, order.id);
       if (!locked || locked.status !== 'HANDOVER_AWAITING_CONFIRM') {
         throw new ConflictException('INVALID_STATE_TRANSITION');
       }
-      // Quá 2 giờ trả lời biên bản → 409; bộ quét sẽ huỷ đơn với cùng cách chia tiền (vườn giữ phí lấy cây).
+      // Quá 2 giờ trả lời biên bản → 409; bộ quét sẽ huỷ đơn với cùng cách chia tiền.
       const pending = await manager.findOne(Handover, {
         where: {
           serviceOrderId: order.id,
@@ -532,66 +571,25 @@ export class HandoverService {
       if (pending && isPastDue(pending.customerConfirmDueAt, now)) {
         throw new ConflictException('ORDER_DEADLINE_PASSED');
       }
-      // Mọi cây vườn nhận đều gắn cờ rủi ro (BR-191, chỉ đơn theo luật giám sát): khách không giao cây nào =
-      // vườn thực chất không nhận → khách nhận lại 100% kể cả phí lấy cây, vườn 0, +1 lần bỏ đơn.
-      // Chặn lỗ hổng: vườn gắn cờ hết để khách tự bỏ mà vườn vẫn giữ phí lấy cây. Đơn mẫu: khách 484.000.
-      // Bộ quét 2 giờ (khách im lặng) và số xem trước dùng cùng hàm declineIsProviderFault.
-      if (pending) {
-        if (await declineIsProviderFault(manager, locked)) {
-          const { customerRefund, declaredReturn } =
-            await this.orderCancel.closeOrder(manager, locked, {
-              by: 'CUSTOMER',
-              code: 'PROVIDER_CANNOT_SERVE',
-              reason: dto.reason,
-              refund: 'FULL',
-              countsAgainstProvider: true,
-              now,
-            });
-          return {
-            status: locked.status,
-            refundAmount: customerRefund.toString(),
-            declaredDepositReturned: declaredReturn.toString(),
-            cancelCode: 'PROVIDER_CANNOT_SERVE' as const,
-          };
-        }
-      }
-      await this.orderState.apply(manager, locked, 'CANCELLED');
-      // Điều kiện status trong câu UPDATE: phiên đã sang AWAITING_DEPOSIT thì không dòng nào đổi → 409,
-      // cả transaction huỷ (đơn vẫn chờ vườn nộp tiền bảo đảm).
-      const cancelled = await manager.update(
-        Handover,
-        {
-          serviceOrderId: order.id,
-          handoverType: 'IN',
-          status: 'AWAITING_CUSTOMER',
-        },
-        { status: 'CANCELLED', note: dto.reason },
-      );
-      if (!cancelled.affected) {
+      // Khách đã đồng ý biên bản (phiên AWAITING_DEPOSIT) → không còn phiên chờ khách trả lời.
+      if (!pending) {
         throw new ConflictException('INVALID_STATE_TRANSITION');
       }
-      locked.cancelledBy = 'CUSTOMER';
-      locked.cancelCode = 'CUSTOMER_DECLINED';
-      locked.cancelledAt = now;
-      locked.cancelReason = dto.reason;
-      await manager.save(locked);
-      // Đề xuất add-on tạo lúc khám cây (chỉ có thể còn PENDING, chưa có tiền) → đóng ORDER_CANCELLED.
-      await closeAddonsForCancel(manager, order.id, now);
-      // Hợp đồng huỷ theo đơn — giống nhánh bộ quét huỷ khi khách im lặng quá 2 giờ (closeOrder).
-      await manager.update(
-        ServiceAgreement,
-        { serviceOrderId: order.id },
-        { status: 'CANCELLED' },
-      );
-
-      const { customerRefund, declaredReturn } = await refundCancelledOrder(
+      const refund = await this.orderCancel.declineRefund(
         manager,
         locked,
-        now,
-        disburseHoldMs(this.config),
-        'KEEP_PICKUP_FEE',
-        CANCEL_LABELS.CUSTOMER_DECLINED,
+        pending.id,
       );
+      const { customerRefund, declaredReturn } =
+        await this.orderCancel.closeOrder(manager, locked, {
+          by: 'CUSTOMER',
+          code: 'CUSTOMER_DECLINED',
+          reason: dto.reason,
+          refund,
+          countsAgainstProvider: false,
+          now,
+        });
+      keepsPickupFee = refund === 'KEEP_PICKUP_FEE';
       // Route của KHÁCH: chỉ trả số khách nhận lại, không trả phần của vườn.
       return {
         status: locked.status,
@@ -605,10 +603,7 @@ export class HandoverService {
     await this.notifications?.notifyOrderProviderSafe(order, {
       type: 'ORDER_CANCELLED',
       title: `Đơn ${order.orderCode} đã bị huỷ`,
-      body:
-        result.cancelCode === 'PROVIDER_CANNOT_SERVE'
-          ? `Khách hàng không giao cây đơn ${order.orderCode} vì mọi cây đều bị gắn cờ rủi ro — tính như vườn không nhận cây, khách được hoàn 100%. Lý do: ${dto.reason}.`
-          : `Khách hàng từ chối giao cây sau khi xem biên bản bàn giao đơn ${order.orderCode}. Lý do: ${dto.reason}.`,
+      body: `Khách hàng từ chối giao cây sau khi xem biên bản bàn giao đơn ${order.orderCode}. ${keepsPickupFee ? 'Bạn giữ phí lấy cây.' : 'Không ảnh khám nào chụp gần nhà khách nên bạn không giữ được phí lấy cây.'} Lý do: ${dto.reason}.`,
       refEntity: 'ORDER',
       refId: order.id,
       metadata: {
@@ -622,13 +617,84 @@ export class HandoverService {
   }
 
   /**
-   * POST /orders/:id/handover/cancel — vườn huỷ ở chặng nhận cây. Ba trường hợp theo phiên nhận cây:
+   * Vườn từ chối hết cây vì cây (chốt 28/12/2026) — gọi trong transaction, đơn đã khoá. Đơn mẫu: khách 424.000,
+   * vườn 60.000, không tính bỏ đơn. Thứ tự kiểm: phiên còn mở → chưa quá hạn → mọi cây REJECT → bằng chứng → vị trí.
+   */
+  private async rejectAllPlants(
+    manager: EntityManager,
+    locked: ServiceOrder,
+    handover: Handover,
+    dto: CancelHandoverDto,
+    now: Date,
+  ): Promise<void> {
+    // Đã chốt biên bản = vườn đã nhận ít nhất 1 cây.
+    if (handover.status !== 'IN_PROGRESS') {
+      throw new ConflictException('INVALID_STATE_TRANSITION');
+    }
+    this.assertBeforeNoShowCutoff(locked, now);
+    const plants = await manager.find(Plant, {
+      where: { serviceOrderId: locked.id },
+    });
+    if (!allPlantsRejected(plants)) {
+      throw new ConflictException('PLANTS_NOT_ALL_REJECTED');
+    }
+    if (!everyRejectHasEvidence(plants)) {
+      throw new BadRequestException('REJECT_EVIDENCE_REQUIRED');
+    }
+    const photos = dto.photos ?? [];
+    const maxDistanceM = pickupPhotoMaxDistanceM(this.config);
+    if (
+      maxDistanceM > 0 &&
+      !hasPhotoAtPickup(
+        [...photos, ...(await loadSessionPhotos(manager, handover.id))],
+        locked,
+        maxDistanceM,
+      )
+    ) {
+      throw new BadRequestException('PICKUP_GPS_TOO_FAR');
+    }
+    await this.saveCancelPhotos(manager, handover.id, locked, photos);
+    await this.orderCancel.closeOrder(manager, locked, {
+      by: 'PROVIDER',
+      code: 'PLANTS_REJECTED',
+      reason: dto.reason,
+      refund: 'KEEP_PICKUP_FEE',
+      countsAgainstProvider: false,
+      now,
+    });
+  }
+
+  /** Lưu ảnh vườn gửi lúc huỷ tại cửa, kèm khoảng cách tới điểm lấy cây (ảnh không có vị trí → null). */
+  private async saveCancelPhotos(
+    manager: EntityManager,
+    handoverId: string,
+    order: ServiceOrder,
+    photos: HandoverCancelPhotoDto[],
+  ): Promise<void> {
+    if (photos.length === 0) return;
+    await manager.save(
+      photos.map((photo) =>
+        manager.create(HandoverCancelPhoto, {
+          handoverId,
+          photoUrl: photo.photoUrl,
+          gpsLat: photo.gpsLat?.toString() ?? null,
+          gpsLng: photo.gpsLng?.toString() ?? null,
+          distanceM: photoDistanceM(photo, order),
+        }),
+      ),
+    );
+  }
+
+  /**
+   * POST /orders/:id/handover/cancel — vườn huỷ ở chặng nhận cây. Bốn trường hợp theo phiên nhận cây:
    *   1. Phiên AWAITING_DEPOSIT (khách đã đồng ý biên bản, vườn không nộp được tiền bảo đảm): như cũ —
    *      lỗi của vườn, khách nhận lại 100% kể cả phí lấy cây. Không cần `reasonCode`.
    *   2. `CUSTOMER_ABSENT` (khách vắng nhà): chỉ khi phiên còn IN_PROGRESS (chưa chốt biên bản), đã qua
    *      giờ hẹn + 30 phút, kèm 1–5 ảnh chụp tại chỗ → vườn giữ phí lấy cây (đơn mẫu khách 424.000, vườn 60.000).
-   *      Ảnh lưu kèm toạ độ điện thoại vườn (được rỗng) + khoảng cách tới điểm lấy cây, chỉ để tham khảo.
-   *   3. `PROVIDER_CANNOT_SERVE` (vườn từ chối hết cây, tự bỏ): phiên IN_PROGRESS hoặc AWAITING_CUSTOMER
+   *      Ít nhất 1 ảnh cách điểm lấy cây ≤ 500 m (400 ABSENCE_GPS_TOO_FAR).
+   *   3. `PLANTS_REJECTED` (vườn từ chối hết cây vì cây): phiên IN_PROGRESS, mọi cây REJECT, mỗi cây có bằng chứng,
+   *      ≥ 1 ảnh ≤ 500 m → vườn giữ phí lấy cây, không tính bỏ đơn. Thiếu điều kiện thì báo lỗi, không tự đổi tiền.
+   *   4. `PROVIDER_CANNOT_SERVE` (vườn tự bỏ: hết chỗ, đổi ý, không chăm được): phiên IN_PROGRESS hoặc AWAITING_CUSTOMER
    *      (đã chốt biên bản, khách chưa trả lời) → khách nhận lại 100%, vườn +1 lần huỷ.
    * Không có phiên nào đang mở → 409 SECURITY_DEPOSIT_NOT_PENDING như cũ.
    */
@@ -676,20 +742,17 @@ export class HandoverService {
         // Và chặn trên: quá giờ hẹn 24 giờ thì đơn thuộc về bộ quét (vườn không tới, hoàn khách 100%),
         // vườn không đổi được thành "khách vắng" để giữ phí lấy cây.
         this.assertBeforeNoShowCutoff(locked, now);
-        await manager.save(
-          photos.map((photo) =>
-            manager.create(HandoverCancelPhoto, {
-              handoverId: handover.id,
-              photoUrl: photo.photoUrl,
-              gpsLat: photo.gpsLat?.toString() ?? null,
-              gpsLng: photo.gpsLng?.toString() ?? null,
-              distanceM: distanceToPickupMeters(photo, {
-                gpsLat: locked.pickupGpsLat,
-                gpsLng: locked.pickupGpsLng,
-              }),
-            }),
-          ),
-        );
+        // Ngồi nhà không báo "khách vắng" được: ít nhất 1 ảnh chụp gần điểm lấy cây (như chặng trả cây).
+        if (
+          !hasPhotoAtPickup(
+            photos,
+            locked,
+            pickupPhotoMaxDistanceM(this.config),
+          )
+        ) {
+          throw new BadRequestException('ABSENCE_GPS_TOO_FAR');
+        }
+        await this.saveCancelPhotos(manager, handover.id, locked, photos);
         await this.orderCancel.closeOrder(manager, locked, {
           by: 'PROVIDER',
           code: 'CUSTOMER_ABSENT',
@@ -699,6 +762,11 @@ export class HandoverService {
           now,
         });
         return { status: 'CANCELLED' as const, cancelCode: 'CUSTOMER_ABSENT' };
+      }
+
+      if (dto.reasonCode === 'PLANTS_REJECTED') {
+        await this.rejectAllPlants(manager, locked, handover, dto, now);
+        return { status: 'CANCELLED' as const, cancelCode: 'PLANTS_REJECTED' };
       }
 
       await this.orderCancel.closeOrder(manager, locked, {
@@ -715,10 +783,18 @@ export class HandoverService {
       };
     });
 
+    // Vườn giữ phí lấy cây → nói rõ số tiền và hạn khiếu nại ngay trong thông báo.
+    const complaintMs = pickupFeeComplaintMs(this.config);
+    const complaintHint =
+      complaintMs > 0 &&
+      (result.cancelCode === 'PLANTS_REJECTED' ||
+        result.cancelCode === 'CUSTOMER_ABSENT')
+        ? ` Nhà vườn giữ phí lấy cây ${formatVnd(order.pickupFeeSnapshot)}đ. Nếu không đồng ý, bạn khiếu nại được tới ${formatVnHourDay(new Date(Date.now() + complaintMs))}.`
+        : '';
     await this.notifications?.notifyOrderCustomerSafe(order, {
       type: 'ORDER_CANCELLED',
       title: `Đơn ${order.orderCode} đã bị huỷ`,
-      body: `Đơn ${order.orderCode} đã bị huỷ trong quá trình bàn giao nhận cây. Lý do: ${dto.reason}.`,
+      body: `Đơn ${order.orderCode} đã bị huỷ trong quá trình bàn giao nhận cây. Lý do: ${dto.reason}.${complaintHint}`,
       refEntity: 'ORDER',
       refId: order.id,
       metadata: {
@@ -1429,6 +1505,7 @@ function assessmentSheetOf(
   stemCondition: PartCondition | null;
   rootCondition: PartCondition | null;
   riskParts: RiskPart[];
+  rejectReason: RejectReason | null;
 } {
   const leafCondition = dto.leafCondition ?? null;
   const stemCondition = dto.stemCondition ?? null;
@@ -1453,6 +1530,8 @@ function assessmentSheetOf(
       stemCondition,
       rootCondition,
       riskParts: [],
+      // Đơn cũ không có phiếu 3 mức → không xét bằng chứng, từ chối hết vẫn hoàn khách 100%.
+      rejectReason: null,
     };
   }
   if (!leafCondition || !stemCondition || !rootCondition) {
@@ -1465,6 +1544,7 @@ function assessmentSheetOf(
     stemCondition,
     rootCondition,
     riskParts: dto.riskParts,
+    rejectReason: dto.rejectReason,
     photos: dto.photos,
   });
   if (error) {
@@ -1480,6 +1560,7 @@ function assessmentSheetOf(
     stemCondition,
     rootCondition,
     riskParts: dto.riskParts ?? [],
+    rejectReason: dto.rejectReason ?? null,
   };
 }
 

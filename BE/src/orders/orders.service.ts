@@ -15,7 +15,7 @@ import { createHash } from 'crypto';
 import { Brackets, DataSource, In, Not, Repository } from 'typeorm';
 import { CareReport } from '../care-reports/entities/care-report.entity';
 import { reportPeriodStates } from '../care-reports/report-windows';
-import { hasMonitoringRules, snapshotCarePlan } from '../providers/care-plan';
+import { snapshotCarePlan } from '../providers/care-plan';
 import { hasBankInfo } from '../common/bank-info';
 import { parseIsoWithTz } from '../common/iso-datetime';
 import { likePattern, unaccentSql } from '../common/search';
@@ -65,10 +65,7 @@ import { InitialPhoto } from './entities/initial-photo.entity';
 import { Negotiation } from './entities/negotiation.entity';
 import { Plant } from './entities/plant.entity';
 import { generateTagCodes } from './plant-tag-code';
-import {
-  monitoringSecret,
-  periodCode,
-} from '../care-reports/monitoring.rules';
+import { monitoringSecret, periodCode } from '../care-reports/monitoring.rules';
 import { PlantAssessment } from './entities/plant-assessment.entity';
 import { ServiceAgreement } from './entities/service-agreement.entity';
 import { ServiceOrder } from './entities/service-order.entity';
@@ -96,13 +93,19 @@ import {
   type OrderCareCalendar,
 } from './order-care-calendar';
 import { assertTransition, type OrderStatus } from './order-status';
+import { loadPickupFeeComplaintView } from './pickup-fee-complaint.service';
+import {
+  handoverOpenBeforeMs,
+  handoverOpenFrom,
+  photoDistanceM,
+  type PickupPoint,
+} from './pickup-presence';
 import {
   buildEarlyReturnView,
   buildExitPreviews,
   buildLaborView,
 } from './early-return-view';
 import { buildAbandonment, buildReturnSchedule } from './return-schedule-view';
-import { allAcceptedPlantsFlagged } from './handover-assessment.rules';
 import { buildNextAction } from './order-next-action';
 import {
   computeShippingFee,
@@ -295,7 +298,10 @@ export class OrdersService {
   async createOrder(accountId: string, dto: CreateOrderDto) {
     // 1. Hồ sơ khách (đã duyệt + có SĐT + có tài khoản nhận hoàn).
     // Toạ độ lấy cây đến từ body đơn (pickupGpsLat/Lng), không lấy từ hồ sơ.
-    const customer = await this.customerRepo.findOne({ where: { accountId }, relations: { account: true } });
+    const customer = await this.customerRepo.findOne({
+      where: { accountId },
+      relations: { account: true },
+    });
     if (!customer) {
       throw new NotFoundException('CUSTOMER_PROFILE_NOT_FOUND');
     }
@@ -701,7 +707,7 @@ export class OrdersService {
             .map((plant) => plant.name),
           // Trạng thái phiên NHẬN cây mới nhất (giống chi tiết đơn); chưa có → null.
           handoverStatus: handoverOf.get(order.id)?.status ?? null,
-          deadlines: buildDeadlines(order),
+          deadlines: buildDeadlines(order, handoverOpenBeforeMs(this.config)),
           // Đơn đã qua hạn mà bộ quét (1 phút/lần) chưa kịp xử → app hiện "Đã hết hạn – đang xử lý", khoá nút.
           isOverdue: isOrderOverdue(
             {
@@ -797,34 +803,35 @@ export class OrdersService {
     }
 
     const plantIds = order.plants.map((plant) => plant.id);
-    const [photos, negotiation, agreement, handover, customer, provider] = await Promise.all([
-      plantIds.length > 0
-        ? this.photoRepo
-            .createQueryBuilder('photo')
-            .where('photo.plant_id IN (:...plantIds)', { plantIds })
-            .orderBy('photo.created_at', 'ASC')
-            .getMany()
-        : Promise.resolve([]),
-      this.dataSource
-        .getRepository(Negotiation)
-        .findOne({ where: { serviceOrderId: order.id } }),
-      this.dataSource
-        .getRepository(ServiceAgreement)
-        .findOne({ where: { serviceOrderId: order.id } }),
-      // Luôn là phiên NHẬN cây (IN) — trước đây không lọc chiều, có phiên trả thì trả nhầm.
-      this.dataSource.getRepository(Handover).findOne({
-        where: { serviceOrderId: order.id, handoverType: 'IN' },
-        order: { createdAt: 'DESC' },
-      }),
-      this.customerRepo.findOne({
-        where: { id: order.customerId },
-        relations: { account: true },
-      }),
-      this.providerRepo.findOne({
-        where: { id: order.providerId },
-        relations: { account: true },
-      }),
-    ]);
+    const [photos, negotiation, agreement, handover, customer, provider] =
+      await Promise.all([
+        plantIds.length > 0
+          ? this.photoRepo
+              .createQueryBuilder('photo')
+              .where('photo.plant_id IN (:...plantIds)', { plantIds })
+              .orderBy('photo.created_at', 'ASC')
+              .getMany()
+          : Promise.resolve([]),
+        this.dataSource
+          .getRepository(Negotiation)
+          .findOne({ where: { serviceOrderId: order.id } }),
+        this.dataSource
+          .getRepository(ServiceAgreement)
+          .findOne({ where: { serviceOrderId: order.id } }),
+        // Luôn là phiên NHẬN cây (IN) — trước đây không lọc chiều, có phiên trả thì trả nhầm.
+        this.dataSource.getRepository(Handover).findOne({
+          where: { serviceOrderId: order.id, handoverType: 'IN' },
+          order: { createdAt: 'DESC' },
+        }),
+        this.customerRepo.findOne({
+          where: { id: order.customerId },
+          relations: { account: true },
+        }),
+        this.providerRepo.findOne({
+          where: { id: order.providerId },
+          relations: { account: true },
+        }),
+      ]);
     const signatures = agreement
       ? await this.agreementSignatureRepo.find({
           where: { agreementId: agreement.id, signPhase: 'ONLINE' },
@@ -851,10 +858,18 @@ export class OrdersService {
     ]);
     const assessmentsByHandover = await this.loadAssessments(
       [handover?.id, returnHandover?.id].filter((id): id is string => !!id),
+      // Vị trí ảnh chỉ trả cho vườn (để biết còn thiếu ảnh chụp gần nhà khách không); khách không cần.
+      role === 'PROVIDER' ? order : null,
     );
     // MỘT `now` cho cả màn chi tiết (tiền, lịch ô, xem trước, đồng hồ).
     const now = new Date();
     const settlement = await this.loadSettlement(order, role, now);
+    const pickupFeeComplaint = await loadPickupFeeComplaintView(
+      this.dataSource.manager,
+      order,
+      now,
+      role === 'PROVIDER' ? 'PROVIDER' : 'CUSTOMER',
+    );
     // Lệnh chi của KHÁCH (tiền hoàn đã chuyển chưa, biên lai) — chỉ khách; vườn không tốn câu query này.
     const customerDisbursements =
       role === 'CUSTOMER'
@@ -916,7 +931,7 @@ export class OrdersService {
       // Các mốc giờ để app hiện đồng hồ đếm. Ba hạn chờ rỗng với đơn tạo trước khi có luật hạn.
       // freeCancelUntil: khách huỷ đơn đã thanh toán miễn phí tới mốc này (giờ hẹn − 3 giờ);
       // noShowFrom: từ mốc này (giờ hẹn + 30 phút) mới báo được "vườn không tới" / "khách vắng nhà".
-      deadlines: buildDeadlines(order),
+      deadlines: buildDeadlines(order, handoverOpenBeforeMs(this.config)),
       // Đơn đã qua hạn mà bộ quét (1 phút/lần) chưa kịp xử → app hiện "Đã hết hạn – đang xử lý", khoá nút.
       isOverdue: isOrderOverdue(
         {
@@ -929,6 +944,8 @@ export class OrdersService {
         now,
       ),
       ...(role === 'CUSTOMER' ? { cancelPreview, declinePreview } : {}),
+      // Khiếu nại phí lấy cây của đơn đã huỷ; đơn không thuộc diện khiếu nại → null.
+      pickupFeeComplaint,
       settlement,
       ...(role === 'CUSTOMER' ? { customerDisbursements } : {}),
       ...(role === 'PROVIDER' ? { providerDisbursements } : {}),
@@ -960,7 +977,9 @@ export class OrdersService {
               : null,
           }),
       plants: order.plants.map((plant) => {
-        const plantPhotos = photos.filter((photo) => photo.plantId === plant.id);
+        const plantPhotos = photos.filter(
+          (photo) => photo.plantId === plant.id,
+        );
         return {
           ...plant,
           // Mức đền của cây (có sau khi vườn chốt biên bản nhận cây; cây bị từ chối = null).
@@ -1090,16 +1109,23 @@ export class OrdersService {
             ? {
                 status: handover.status,
                 customerConfirmDueAt: handover.customerConfirmDueAt,
+                keepsPickupFee:
+                  handover.status !== 'AWAITING_CUSTOMER' ||
+                  (await this.orderCancel.declineRefund(
+                    this.dataSource.manager,
+                    order,
+                    handover.id,
+                  )) === 'KEEP_PICKUP_FEE',
               }
             : null,
           securityDepositDueAt:
             securityDeposit?.status === 'PENDING'
               ? securityDeposit.dueAt
               : null,
-          // Cùng luật declineIsProviderFault (order-cancel.service.ts), dùng cây đã nạp sẵn — không query thêm.
-          declineIsProviderFault:
-            hasMonitoringRules(order.packageSnapshot) &&
-            allAcceptedPlantsFlagged(order.plants),
+          handoverOpenFrom: handoverOpenFrom(
+            order.scheduledPickupAt,
+            handoverOpenBeforeMs(this.config),
+          ),
           outHandover: returnHandover
             ? {
                 status: returnHandover.status,
@@ -1158,7 +1184,10 @@ export class OrdersService {
    * Kết quả kiểm từng cây theo phiên bàn giao: mỗi cây lấy bản ghi MỚI NHẤT
    * (kiểm lại thì thêm dòng mới), kèm ảnh — để khách so lúc nhận và lúc trả.
    */
-  private async loadAssessments(handoverIds: string[]) {
+  private async loadAssessments(
+    handoverIds: string[],
+    pickup: PickupPoint | null,
+  ) {
     const result = new Map<
       string,
       Array<{
@@ -1170,11 +1199,16 @@ export class OrdersService {
         stemCondition: string | null;
         rootCondition: string | null;
         riskParts: string[] | null;
+        // Lý do vườn từ chối cây (28/12/2026); không từ chối / bản ghi cũ = null.
+        rejectReason: string | null;
         assessedAt: Date;
         photos: Array<{
           photoUrl: string;
           caption: string | null;
           evidenceType: string | null;
+          gpsLat?: string | null;
+          gpsLng?: string | null;
+          distanceM?: number | null;
         }>;
       }>
     >();
@@ -1209,6 +1243,7 @@ export class OrdersService {
         stemCondition: row.stemCondition,
         rootCondition: row.rootCondition,
         riskParts: row.riskParts,
+        rejectReason: row.rejectReason,
         assessedAt: row.createdAt,
         photos: photos
           .filter((photo) => photo.assessmentId === row.id)
@@ -1216,6 +1251,13 @@ export class OrdersService {
             photoUrl: photo.photoUrl,
             caption: photo.caption,
             evidenceType: photo.evidenceType,
+            ...(pickup
+              ? {
+                  gpsLat: photo.gpsLat,
+                  gpsLng: photo.gpsLng,
+                  distanceM: photoDistanceM(photo, pickup),
+                }
+              : {}),
           })),
       });
       result.set(row.handoverId!, list);
@@ -1260,21 +1302,22 @@ export class OrdersService {
     }
 
     const ekycRepo = this.dataSource.getRepository(EkycRecord);
-    const [customer, provider, allSignatures, servicePackage] = await Promise.all([
-      this.customerRepo.findOne({
-        where: { id: order.customerId },
-        relations: { account: true },
-      }),
-      this.providerRepo.findOne({
-        where: { id: order.providerId },
-        relations: { account: true },
-      }),
-      this.agreementSignatureRepo.find({
-        where: { agreementId: agreement.id },
-        order: { signedAt: 'ASC' },
-      }),
-      this.packageRepo.findOne({ where: { id: order.servicePackageId } }),
-    ]);
+    const [customer, provider, allSignatures, servicePackage] =
+      await Promise.all([
+        this.customerRepo.findOne({
+          where: { id: order.customerId },
+          relations: { account: true },
+        }),
+        this.providerRepo.findOne({
+          where: { id: order.providerId },
+          relations: { account: true },
+        }),
+        this.agreementSignatureRepo.find({
+          where: { agreementId: agreement.id },
+          order: { signedAt: 'ASC' },
+        }),
+        this.packageRepo.findOne({ where: { id: order.servicePackageId } }),
+      ]);
 
     if (!customer || !provider) {
       throw new InternalServerErrorException('PARTY_PROFILE_NOT_FOUND');
@@ -1294,7 +1337,9 @@ export class OrdersService {
         ]);
 
     // Ưu tiên chữ ký giai đoạn bàn giao thực tế (HANDOVER) nếu có
-    const handoverSigs = allSignatures.filter((s) => s.signPhase === 'HANDOVER');
+    const handoverSigs = allSignatures.filter(
+      (s) => s.signPhase === 'HANDOVER',
+    );
     const effectiveSignatures =
       handoverSigs.length > 0
         ? handoverSigs
@@ -1407,7 +1452,8 @@ export class OrdersService {
       where: { id: order.customerId },
       relations: { account: true },
     });
-    if (!customer) throw new InternalServerErrorException('CUSTOMER_PROFILE_NOT_FOUND');
+    if (!customer)
+      throw new InternalServerErrorException('CUSTOMER_PROFILE_NOT_FOUND');
     // Khách cũ có thể chưa khai số CCCD trong hồ sơ → snapshot fallback bản đọc từ eKYC.
     const customerEkyc =
       dto.response === 'ACCEPT'
@@ -1894,7 +1940,7 @@ export class OrdersService {
  * Các mốc giờ để app hiện đồng hồ đếm — dùng chung cho chi tiết đơn và từng đơn trong danh sách.
  * Ba hạn chờ rỗng với đơn tạo trước khi có luật hạn. freeCancelUntil = giờ hẹn − 3 giờ (khách huỷ
  * đơn đã thanh toán miễn phí tới mốc này); noShowFrom = giờ hẹn + 30 phút (từ đây mới báo được
- * "vườn không tới" / "khách vắng nhà").
+ * "vườn không tới" / "khách vắng nhà"); handoverOpenFrom = giờ hẹn − 3 giờ (vườn bấm được "Bắt đầu bàn giao cây").
  */
 function buildDeadlines(
   order: Pick<
@@ -1904,6 +1950,7 @@ function buildDeadlines(
     | 'paymentDueAt'
     | 'scheduledPickupAt'
   >,
+  openBeforeMs: number,
 ) {
   return {
     providerRespondDueAt: order.providerRespondDueAt,
@@ -1911,5 +1958,6 @@ function buildDeadlines(
     paymentDueAt: order.paymentDueAt,
     freeCancelUntil: freeCancelUntil(order.scheduledPickupAt),
     noShowFrom: noShowFrom(order.scheduledPickupAt),
+    handoverOpenFrom: handoverOpenFrom(order.scheduledPickupAt, openBeforeMs),
   };
 }
