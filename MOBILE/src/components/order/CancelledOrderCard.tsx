@@ -92,7 +92,13 @@ export const CancelledOrderCard: React.FC<Props> = ({ order }) => {
     (code === 'CUSTOMER_DECLINED' || code === 'CONFIRM_TIMEOUT') &&
     !!sFull &&
     toNumber(sFull.refundAmount) >= toNumber(sFull.packageAmount) + toNumber(sFull.customerFee) + toNumber(sFull.pickupFee);
-  const detailText = fullBack ? 'Vườn không có ảnh khám nào chụp gần nhà bạn nên bạn được hoàn đủ, kể cả phí lấy cây.' : detail;
+  // Admin phán khách đúng (BE f7c3a95) → phí lấy cây đã chuyển sang lệnh hoàn, câu 'vườn giữ phí' không còn đúng.
+  const complaintUpheld = order.pickupFeeComplaint?.status === 'UPHELD';
+  const detailText = complaintUpheld
+    ? 'Admin xét khiếu nại: bạn đúng nên được hoàn cả phí lấy cây.'
+    : fullBack
+      ? 'Vườn không có ảnh khám nào chụp gần nhà bạn nên bạn được hoàn đủ, kể cả phí lấy cây.'
+      : detail;
   const meta = [formatDateTime(order.cancelledAt), by].filter(Boolean).join(' · ');
   // Câu hệ thống ghi đã nằm trong tiêu đề → chỉ hiện ghi chú người bấm huỷ tự gõ.
   const note = order.cancelledBy && order.cancelledBy !== 'SYSTEM' ? order.cancelReason?.trim() : null;
