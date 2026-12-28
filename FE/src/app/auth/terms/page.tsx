@@ -72,21 +72,22 @@ const termsSections: DocumentSection[] = [
     title: '4. Yêu cầu bắt buộc về Hình ảnh',
     icon: <CameraOutlined className="text-emerald-600" />,
     rawText:
-      'Để đảm bảo tính minh bạch và làm căn cứ giải quyết tranh chấp (nếu có), cả hai bên BẮT BUỘC phải chụp và tải lên hình ảnh tình trạng cây: Quy chuẩn hình ảnh hợp lệ: Chụp rõ toàn bộ cây, bao gồm cả chậu và giá thể. Chụp cận cảnh các dấu hiệu bất thường (đốm lá, rễ hỏng, nấm bệnh) nếu có. Hình ảnh phải có dữ liệu ghi nhận thời gian thực (hệ thống sẽ tự động trích xuất). Độ phân giải tối thiểu 1080p, ánh sáng rõ ràng.',
+      'Để đảm bảo tính minh bạch và làm căn cứ giải quyết tranh chấp (nếu có), các bên BẮT BUỘC chụp và tải lên hình ảnh tình trạng cây ở các bước nhận cây, báo cáo định kỳ và trả cây: Quy chuẩn hình ảnh hợp lệ: Chụp rõ toàn bộ cây, bao gồm cả chậu và giá thể. Chụp cận cảnh bộ phận được đánh giá Xấu (lá, thân/giả hành, rễ). Ảnh nhận cây hoặc ảnh khi hủy đơn tại nhà khách phải chụp cách địa chỉ nhận cây không quá 500 m. Ảnh báo cáo định kỳ phải thấy mã kỳ do hệ thống cấp, viết cạnh thẻ chậu. Ảnh rõ nét, đủ ánh sáng.',
     content: (
       <div className="space-y-3">
         <p>
-          Để đảm bảo tính minh bạch và làm căn cứ giải quyết tranh chấp (nếu có), cả hai bên{' '}
-          <strong className="text-[#1E1B2E]">BẮT BUỘC</strong> phải chụp và tải lên hình ảnh tình
-          trạng cây:
+          Để đảm bảo tính minh bạch và làm căn cứ giải quyết tranh chấp (nếu có), các bên{' '}
+          <strong className="text-[#1E1B2E]">BẮT BUỘC</strong> chụp và tải lên hình ảnh tình trạng
+          cây ở các bước nhận cây, báo cáo định kỳ và trả cây:
         </p>
         <div className="p-4 rounded-xl bg-[#F6F4FC] border border-[#ECE7FA]">
           <h4 className="text-[13px] font-bold text-[#1E1B2E] mb-2">Quy chuẩn hình ảnh hợp lệ:</h4>
           <ul className="list-disc pl-5 space-y-1 text-[#4A4660]">
             <li>Chụp rõ toàn bộ cây, bao gồm cả chậu và giá thể.</li>
-            <li>Chụp cận cảnh các dấu hiệu bất thường (đốm lá, rễ hỏng, nấm bệnh) nếu có.</li>
-            <li>Hình ảnh phải có dữ liệu ghi nhận thời gian thực (hệ thống sẽ tự động trích xuất).</li>
-            <li>Độ phân giải tối thiểu 1080p, ánh sáng rõ ràng.</li>
+            <li>Chụp cận cảnh bộ phận được đánh giá Xấu (lá, thân/giả hành, rễ).</li>
+            <li>Ảnh nhận cây hoặc ảnh khi hủy đơn tại nhà khách phải chụp cách địa chỉ nhận cây không quá 500 m.</li>
+            <li>Ảnh báo cáo định kỳ phải thấy mã kỳ do hệ thống cấp, viết cạnh thẻ chậu.</li>
+            <li>Ảnh rõ nét, đủ ánh sáng.</li>
           </ul>
         </div>
       </div>
@@ -96,18 +97,22 @@ const termsSections: DocumentSection[] = [
     id: 'section-5',
     title: '5. Quy trình nhận cây / trả cây',
     rawText:
-      'Nhận cây (Bàn giao): Quá trình dịch vụ chỉ chính thức bắt đầu khi Nhà vườn xác nhận đã nhận cây và hoàn tất tải lên hình ảnh nhận cây trên ứng dụng. Khách hàng có 24h để khiếu nại về biên bản nhận cây của nhà vườn. Trả cây (Hoàn trả): Dịch vụ kết thúc khi Nhà vườn chốt biên bản trả cây trên hệ thống kèm hình ảnh minh chứng, và Khách hàng xác nhận đã nhận lại cây an toàn.',
+      'Nhận cây (Check-in): Nhà vườn bắt đầu nhận cây từ 3 giờ trước giờ hẹn, tại địa chỉ hẹn, đánh giá từng chậu (lá, thân/giả hành, rễ) và chốt biên bản nhận cây kèm hình ảnh chụp tại chỗ. Khách hàng có 2 giờ để đồng ý hoặc không đồng ý biên bản (tính từ giờ hẹn nếu biên bản được gửi sớm hơn). Sau khi khách đồng ý, Nhà vườn nộp tiền bảo đảm trong 2 giờ; dịch vụ chăm sóc chính thức bắt đầu khi hệ thống nhận đủ tiền bảo đảm. Trả cây (Check-out): Nhà vườn giao lại cây kèm hình ảnh minh chứng. Khách hàng xác nhận đã nhận lại cây hoặc mở tranh chấp trong 48 giờ; quá hạn mà khách không phản hồi thì đơn tự hoàn tất.',
     content: (
       <div className="space-y-2">
         <p>
-          <strong className="text-[#1E1B2E]">Nhận cây (Bàn giao):</strong> Quá trình dịch vụ chỉ
-          chính thức bắt đầu khi Nhà vườn xác nhận đã nhận cây và hoàn tất tải lên hình ảnh nhận cây
-          trên ứng dụng. Khách hàng có 24h để khiếu nại về biên bản nhận cây của nhà vườn.
+          <strong className="text-[#1E1B2E]">Nhận cây (Check-in):</strong> Nhà vườn bắt đầu nhận cây từ
+          3 giờ trước giờ hẹn, tại địa chỉ hẹn, đánh giá từng chậu (lá, thân/giả hành, rễ) và chốt biên
+          bản nhận cây kèm hình ảnh chụp tại chỗ. Khách hàng có{' '}
+          <strong className="text-[#1E1B2E]">2 giờ</strong> để đồng ý hoặc không đồng ý biên bản (tính
+          từ giờ hẹn nếu biên bản được gửi sớm hơn). Sau khi khách đồng ý, Nhà vườn nộp tiền bảo đảm
+          trong 2 giờ; dịch vụ chăm sóc chính thức bắt đầu khi hệ thống nhận đủ tiền bảo đảm.
         </p>
         <p>
-          <strong className="text-[#1E1B2E]">Trả cây (Hoàn trả):</strong> Dịch vụ kết thúc khi Nhà
-          vườn chốt biên bản trả cây trên hệ thống kèm hình ảnh minh chứng, và Khách hàng xác nhận đã nhận
-          lại cây an toàn.
+          <strong className="text-[#1E1B2E]">Trả cây (Check-out):</strong> Nhà vườn giao lại cây kèm
+          hình ảnh minh chứng. Khách hàng xác nhận đã nhận lại cây hoặc mở tranh chấp trong{' '}
+          <strong className="text-[#1E1B2E]">48 giờ</strong>; quá hạn mà khách không phản hồi thì đơn tự
+          hoàn tất.
         </p>
       </div>
     ),
