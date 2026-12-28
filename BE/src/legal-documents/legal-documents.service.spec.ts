@@ -377,4 +377,15 @@ describe('LegalDocumentsService', () => {
     expect(sec5!.content).toContain('2 giờ');
     expect(sec5!.content).not.toContain('24h');
   });
+
+  it('mặc định TERMS mục 6 khớp luật cờ rủi ro (không còn miễn trừ hay nguy kịch)', () => {
+    const sec6 = DEFAULT_LEGAL_DOCUMENTS.TERMS.sections.find(
+      (s) => s.sortOrder === 6,
+    );
+    expect(sec6).toBeDefined();
+    expect(sec6!.content).toContain('Xấu');
+    expect(sec6!.content).toContain('không tính là lỗi của Nhà vườn');
+    expect(sec6!.content).not.toContain('miễn trừ');
+    expect(sec6!.content).not.toContain('nguy kịch');
+  });
 });
