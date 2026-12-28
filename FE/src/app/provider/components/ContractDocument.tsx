@@ -106,6 +106,17 @@ export default function ContractDocument({ contractData, orderStatus }: { contra
   const pricing = contractData.pricing || {};
   const orderSummary = contractData.orderSummary || {};
   const compensationPolicy = contractData.compensationPolicy || {};
+  // Mục V đọc danh sách từ BE (compensationPolicy); BE không trả thì dùng chữ dự phòng theo BR-35.
+  const listOr = (v: unknown, fb: string[]): string[] =>
+    Array.isArray(v) && v.length > 0 ? v.map(String) : fb;
+  const careConditions = listOr(compensationPolicy.careConditions, [
+    'Cây chết trong quá trình chăm sóc',
+    'Cây bị thất lạc trong quá trình chăm sóc hoặc lưu giữ',
+  ]);
+  const transportConditions = listOr(compensationPolicy.transportConditions, [
+    'Cây bị thất lạc trong quá trình vận chuyển',
+    'Cây bị hư hỏng nghiêm trọng trong quá trình vận chuyển',
+  ]);
 
   // Fallback 9 standard clauses if empty
   const defaultClauses = [
@@ -114,7 +125,7 @@ export default function ContractDocument({ contractData, orderStatus }: { contra
     'Điều 3 – Trách nhiệm trong quá trình vận chuyển: Nếu xảy ra tình trạng cây bị thất lạc hoặc hư hỏng dẫn đến hậu quả nghiêm trọng trong quá trình vận chuyển giao nhận, Bên B cam kết bồi thường tối đa 100% giá trị khai báo của cây (cây không khai giá: tối đa 2 lần giá gói).',
     'Điều 4 – Trách nhiệm trong quá trình chăm sóc: Trong suốt thời gian chăm sóc tại nhà vườn, nếu cây bị suy yếu nặng, chết hoặc thất lạc do lỗi chăm sóc kỹ thuật, Bên B chịu trách nhiệm bồi thường cho Bên A mức tối đa bằng 100% giá trị khai báo của cây đã thống nhất (cây không khai giá: tối đa 2 lần giá gói).',
     'Điều 5 – Cam kết của Bên A: Bên A cam kết thông tin về cây, chủng loại, số lượng, giá trị khai báo và ảnh chụp ban đầu là hoàn toàn trung thực, chính xác.',
-    'Điều 6 – Quyền từ chối nhận cây: Nếu tình trạng thực tế cây khác biệt đáng kể so với ảnh ban đầu hoặc nội dung đã trao đổi qua video call, Bên B có quyền từ chối nhận cây và hủy đơn theo quy trình.',
+    'Điều 6 – Quyền từ chối nhận cây: Nếu cây hoặc tình trạng thực tế khác biệt đáng kể so với ảnh ban đầu hoặc nội dung đã trao đổi qua video call, Bên B có quyền từ chối nhận cây và phải ghi lý do kèm ảnh trên hệ thống. Nếu từ chối một phần, Bên A được hoàn giá gói và phí nền tảng của những cây bị từ chối. Nếu từ chối toàn bộ cây và có đủ bằng chứng, đơn được hủy, Bên B giữ phí vận chuyển và Bên A được hoàn phần còn lại. Nếu Bên B tự hủy đơn hoặc không có đủ bằng chứng, Bên A được hoàn 100% số tiền đã thanh toán.',
     'Điều 7 – Báo cáo định kỳ: Bên B có nghĩa vụ gửi báo cáo tình trạng cây định kỳ đúng tần suất thỏa thuận kèm hình ảnh minh chứng cụ thể qua Hệ thống LanCare Hub.',
     'Điều 8 – Giải quyết tranh chấp: Mọi tranh chấp được ưu tiên đối soát, hòa giải dựa trên hình ảnh ban đầu, video call và biên bản bàn giao lưu giữ trên LanCare Hub.',
     'Điều 9 – Hiệu lực hợp đồng: Hợp đồng điện tử có hiệu lực kể từ khi cả hai bên hoàn tất ký xác nhận điện tử trên hệ thống và có giá trị pháp lý theo Luật Giao dịch điện tử số 20/2023/QH15.',
@@ -310,6 +321,14 @@ export default function ContractDocument({ contractData, orderStatus }: { contra
               {Number(pricing.provisionalTotal || contractData.provisionalTotal || 0).toLocaleString('vi-VN')} VNĐ
             </span>
           </div>
+          {pricing.customerFee != null && (
+            <div className="flex justify-between items-center py-1">
+              <span className="text-gray-500">Phí nền tảng (6%):</span>
+              <span className="font-semibold text-gray-800">
+                {Number(pricing.customerFee).toLocaleString('vi-VN')} VNĐ
+              </span>
+            </div>
+          )}
           <div className="flex justify-between items-center py-1">
             <span className="text-gray-500">Phí vận chuyển giao nhận:</span>
             <span className="font-semibold text-gray-800">
@@ -330,7 +349,7 @@ export default function ContractDocument({ contractData, orderStatus }: { contra
           <div className="p-2.5 bg-blue-50/70 rounded-lg border border-blue-100 text-[11px] text-blue-800 flex items-start gap-2 mt-2">
             <SafetyCertificateFilled className="text-blue-600 mt-0.5 text-xs flex-shrink-0" />
             <span>
-              <strong>Cơ chế bảo vệ LanCare Escrow:</strong> Toàn bộ chi phí dịch vụ được tạm giữ an toàn trong tài khoản trung gian của LanCare Hub. Nhà vườn chỉ được giải ngân sau khi hoàn tất quy trình bàn giao cây và Khách hàng đã kiểm tra, ký xác nhận nghiệm thu đạt yêu cầu.
+              <strong>Cơ chế bảo vệ LanCare Escrow:</strong> Toàn bộ tiền đơn được LanCare Hub tạm giữ. Nhà vườn chỉ được chi sau khi đơn hoàn tất và qua 3 ngày đối soát; phí lấy cây đang bị Khách hàng khiếu nại được giữ tới khi Ban quản trị phán quyết.
             </span>
           </div>
         </div>
@@ -349,16 +368,13 @@ export default function ContractDocument({ contractData, orderStatus }: { contra
             <div className="bg-white p-3 rounded-lg border border-[#ECE7FA]">
               <p className="font-bold text-[#1E1B2E] mb-1">Trong quá trình chăm sóc:</p>
               <ul className="list-disc list-inside space-y-0.5 text-[11.5px]">
-                <li>Cây suy yếu nghiêm trọng so với biên bản bàn giao ban đầu</li>
-                <li>Cây chết do lỗi kỹ thuật chăm sóc của Nhà vườn</li>
-                <li>Cây bị thất lạc trong thời gian lưu giữ tại vườn</li>
+                {careConditions.map((c) => <li key={c}>{c}</li>)}
               </ul>
             </div>
             <div className="bg-white p-3 rounded-lg border border-[#ECE7FA]">
               <p className="font-bold text-[#1E1B2E] mb-1">Trong quá trình vận chuyển:</p>
               <ul className="list-disc list-inside space-y-0.5 text-[11.5px]">
-                <li>Cây bị dập gãy ngọn, hư hỏng nặng khi giao nhận</li>
-                <li>Cây bị thất lạc trong quá trình vận chuyển</li>
+                {transportConditions.map((c) => <li key={c}>{c}</li>)}
               </ul>
             </div>
           </div>

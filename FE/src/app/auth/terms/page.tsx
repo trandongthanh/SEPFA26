@@ -155,16 +155,13 @@ const termsSections: DocumentSection[] = [
   },
   {
     id: 'section-9',
-    title: '9. Thanh toán qua VietQR',
+    title: '9. Thanh toán',
     icon: <CreditCardOutlined className="text-[#6027D2]" />,
     rawText:
-      'Mọi khoản thanh toán trên LanCare Hub được thực hiện bằng chuyển khoản ngân hàng qua mã VietQR và được hệ thống tự xác nhận khi ngân hàng báo tiền về (qua SePay). Khách hàng thanh toán trước 100% giá trị hợp đồng dịch vụ. Số tiền này sẽ được LanCare Hub tạm giữ và chỉ giải ngân cho Nhà vườn sau khi dịch vụ hoàn tất thành công (trả cây).',
+      'Khách hàng thanh toán trước 100% giá trị đơn bằng mã VietQR, hệ thống xác nhận tiền qua SePay. LanCare Hub giữ khoản tiền này và chỉ chi cho Nhà vườn sau khi đơn kết thúc.',
     content: (
       <p>
-        Mọi khoản thanh toán trên LanCare Hub được thực hiện bằng chuyển khoản ngân hàng qua mã
-        VietQR và được hệ thống tự xác nhận khi ngân hàng báo tiền về (qua SePay). Khách hàng
-        thanh toán trước 100% giá trị hợp đồng dịch vụ. Số tiền này sẽ được LanCare Hub tạm
-        giữ và chỉ giải ngân cho Nhà vườn sau khi dịch vụ hoàn tất thành công (trả cây).
+        Khách hàng thanh toán trước 100% giá trị đơn bằng mã VietQR, hệ thống xác nhận tiền qua SePay. LanCare Hub giữ khoản tiền này và chỉ chi cho Nhà vườn sau khi đơn kết thúc.
       </p>
     ),
   },
@@ -172,13 +169,12 @@ const termsSections: DocumentSection[] = [
     id: 'section-10',
     title: '10. Phí nền tảng',
     rawText:
-      'LanCare Hub thu phí nền tảng cố định là 18% trên tổng giá trị mỗi giao dịch thành công. Khoản phí này được khấu trừ trực tiếp từ khoản thanh toán chuyển cho Nhà vườn. Phí này bao gồm phí duy trì hệ thống, dịch vụ khách hàng, xử lý thanh toán và hỗ trợ giải quyết tranh chấp.',
+      'Khách hàng trả thêm 6% trên giá gói. Nhà vườn chịu 12% trên giá gói, trừ khi nhận tiền. Phí lấy cây không tính phí nền tảng. Dịch vụ phát sinh áp dụng cùng mức phí.',
     content: (
       <p>
-        LanCare Hub thu phí nền tảng cố định là <strong className="text-[#1E1B2E]">18%</strong> trên
-        tổng giá trị mỗi giao dịch thành công. Khoản phí này được khấu trừ trực tiếp từ khoản thanh
-        toán chuyển cho Nhà vườn. Phí này bao gồm phí duy trì hệ thống, dịch vụ khách hàng, xử lý
-        thanh toán và hỗ trợ giải quyết tranh chấp.
+        Khách hàng trả thêm <strong className="text-[#1E1B2E]">6%</strong> trên giá gói. Nhà vườn chịu{' '}
+        <strong className="text-[#1E1B2E]">12%</strong> trên giá gói, trừ khi nhận tiền. Phí lấy cây không tính phí
+        nền tảng. Dịch vụ phát sinh áp dụng cùng mức phí.
       </p>
     ),
   },
@@ -186,12 +182,10 @@ const termsSections: DocumentSection[] = [
     id: 'section-11',
     title: '11. Chính sách Hoàn tiền',
     rawText:
-      'Khách hàng được hoàn tiền 100% nếu hủy lịch trước khi Nhà vườn tiếp nhận cây. Sau khi nhận cây, số tiền hoàn lại sẽ được tính theo tỷ lệ dịch vụ thực tế đã thực hiện trừ đi chi phí phát sinh (nếu có).',
+      'Khách hàng được hoàn 100% nếu hủy sớm hơn 3 giờ trước giờ hẹn lấy cây, hoặc nếu Nhà vườn không tới lấy cây hay tự hủy đơn. Nhà vườn được giữ phí lấy cây nếu Khách hàng hủy trong 3 giờ cuối, vắng mặt, không giao cây, hoặc nếu Nhà vườn từ chối toàn bộ cây và có đủ bằng chứng. Khi nhận cây về sớm, Khách hàng được hoàn phần tiền của những ngày chưa chăm.',
     content: (
       <p>
-        Khách hàng được hoàn tiền 100% nếu hủy lịch trước khi Nhà vườn tiếp nhận cây. Sau khi
-        nhận cây, số tiền hoàn lại sẽ được tính theo tỷ lệ dịch vụ thực tế đã thực hiện trừ đi chi phí
-        phát sinh (nếu có).
+        Khách hàng được hoàn 100% nếu hủy sớm hơn 3 giờ trước giờ hẹn lấy cây, hoặc nếu Nhà vườn không tới lấy cây hay tự hủy đơn. Nhà vườn được giữ phí lấy cây nếu Khách hàng hủy trong 3 giờ cuối, vắng mặt, không giao cây, hoặc nếu Nhà vườn từ chối toàn bộ cây và có đủ bằng chứng. Khi nhận cây về sớm, Khách hàng được hoàn phần tiền của những ngày chưa chăm.
       </p>
     ),
   },

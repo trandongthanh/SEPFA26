@@ -968,17 +968,23 @@ export default function ProviderOrderDetailPage() {
               )}
 
               {/* Bàn giao nhận cây — cùng nút và cùng hộp thẩm định với trang danh sách. */}
-              {!order.isOverdue && order.status === 'PAID' && (
-                <Button
-                  type="primary"
-                  icon={<EnvironmentOutlined />}
-                  loading={actionLoading === 'START_HANDOVER'}
-                  onClick={handleStartHandover}
-                  className="!h-9 !px-4 !rounded-xl !bg-[#6027D2] hover:!bg-[#4E1BA8] !border-none font-semibold text-xs shadow-xs"
-                >
-                  Bắt đầu bàn giao cây
-                </Button>
-              )}
+              {!order.isOverdue && order.status === 'PAID' && (() => {
+                // BE: chỉ mở phiên từ giờ hẹn − 3 giờ (deadlines.handoverOpenFrom); sớm hơn → 409 HANDOVER_TOO_EARLY.
+                const openFrom = order.deadlines?.handoverOpenFrom;
+                const tooEarly = !!openFrom && Date.now() < new Date(openFrom).getTime();
+                return (
+                  <Button
+                    type="primary"
+                    icon={<EnvironmentOutlined />}
+                    loading={actionLoading === 'START_HANDOVER'}
+                    disabled={tooEarly}
+                    onClick={handleStartHandover}
+                    className="!h-9 !px-4 !rounded-xl !bg-[#6027D2] hover:!bg-[#4E1BA8] !border-none font-semibold text-xs shadow-xs disabled:!bg-[#C4B5FD] disabled:!text-white whitespace-nowrap"
+                  >
+                    {tooEarly ? `Bắt đầu bàn giao cây · từ ${dayjs(openFrom).format('HH:mm')}` : 'Bắt đầu bàn giao cây'}
+                  </Button>
+                );
+              })()}
 
               {!order.isOverdue && order.status === 'HANDOVER_IN_PROGRESS' && (
                 <Button

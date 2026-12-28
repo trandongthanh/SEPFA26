@@ -28,6 +28,7 @@ export interface OrderDeadlineSource {
     agreementDueAt?: string | null;
     paymentDueAt?: string | null;
     noShowFrom?: string | null;
+    handoverOpenFrom?: string | null;
   } | null;
 }
 
@@ -86,6 +87,9 @@ function pickupNotice(order: OrderDeadlineSource, now: number): Notice | null {
         </>
       ),
       points: [
+        ...(order.deadlines?.handoverOpenFrom && now < new Date(order.deadlines.handoverOpenFrom).getTime()
+          ? [<>Bắt đầu nhận cây được từ <b>{fmt(order.deadlines.handoverOpenFrom)}</b> (3 giờ trước giờ hẹn).</>]
+          : []),
         <>Được trễ tối đa 30 phút (tới {grace}).</>,
         <>
           Hạn chót nhận cây <b>{due}</b>, quá hạn hệ thống tự huỷ (hoàn khách 100%, tính 1 lần bỏ đơn).

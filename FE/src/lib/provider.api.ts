@@ -67,7 +67,7 @@ export interface UpsertProfilePayload {
 // Bộ phận chấm / ghi trên cờ rủi ro — trùng loại ảnh cận cùng tên.
 export type AssessmentPartKey = 'LEAF' | 'STEM' | 'ROOT';
 
-export type HandoverCancelReasonCode = 'CUSTOMER_ABSENT' | 'PROVIDER_CANNOT_SERVE';
+export type HandoverCancelReasonCode = 'CUSTOMER_ABSENT' | 'PLANTS_REJECTED' | 'PROVIDER_CANNOT_SERVE';
 export const HANDOVER_CANCEL_MAX_PHOTOS = 5;
 export const HANDOVER_CANCEL_REASON_MAX = 500;
 export interface CancelHandoverPayload {
@@ -154,6 +154,8 @@ export interface OrderItem {
   careDueAt?: string | null;
   /** Cờ chỉ đọc từ BE: đơn đã quá hạn xử lý, đang chờ bộ quét tự đóng (1 phút/lần). */
   isOverdue?: boolean;
+  // Mốc giờ BE tính sẵn (có trong cả danh sách và chi tiết). handoverOpenFrom = giờ hẹn − 3 giờ (BE f7c3a95).
+  deadlines?: { noShowFrom?: string | null; handoverOpenFrom?: string | null } | null;
   careReportSchedule?: CareReportSchedule | null;
   /** "Việc của bạn" (BE 4d1b85a) — chỉ có ở chi tiết đơn. */
   nextAction?: NextAction | null;
@@ -583,6 +585,7 @@ export const providerApi = {
       decision: 'ACCEPT' | 'ACCEPT_HIGH_RISK' | 'REJECT';
       isHighRisk: boolean;
       riskParts?: AssessmentPartKey[];
+      rejectReason?: 'POOR_CONDITION' | 'WRONG_PLANT' | 'CANNOT_CARE';
       photos: {
         photoUrl: string;
         caption?: string;

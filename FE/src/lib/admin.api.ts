@@ -298,7 +298,7 @@ export const adminApi = {
 
   // --- Giải ngân cho nhà vườn (Disbursements) ---
   listDisbursements: async (params?: {
-    status?: 'PENDING' | 'PAID';
+    status?: DisbursementStatus;
     page?: number;
     limit?: number;
   }) => {
@@ -355,7 +355,7 @@ export const adminApi = {
   },
 };
 
-export type DisbursementStatus = 'PENDING' | 'PAID';
+export type DisbursementStatus = 'PENDING' | 'PAID' | 'CANCELLED';
 
 // Loại lệnh chi BE tạo khi đơn kết thúc (payments/settle-order.ts).
 export type DisbursementType =
@@ -406,6 +406,8 @@ export interface DisbursementItem {
   paidAt: string | null;
   note: string | null;
   receiptUrl?: string | null;
+  // PICKUP_FEE_COMPLAINT = khách đang khiếu nại phí lấy cây, chưa chuyển được dù đã tới hạn.
+  holdReason?: 'PICKUP_FEE_COMPLAINT' | null;
 }
 
 // ===== Tiền chưa khớp — khớp BE payments/unmatched-transactions.service toView =====

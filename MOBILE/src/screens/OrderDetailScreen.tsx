@@ -49,6 +49,7 @@ import {
 } from '../components/order/OrderStatusHero';
 import { NextActionBox } from '../components/order/NextActionBox';
 import { CancelledOrderCard } from '../components/order/CancelledOrderCard';
+import { PickupFeeComplaintSection } from '../components/order/PickupFeeComplaintSection';
 import { EarlyReturnSection } from '../components/order/EarlyReturnSection';
 import { AbandonedOrderCard } from '../components/order/AbandonedOrderCard';
 import { ReturnAbsenceSection } from '../components/order/ReturnAbsenceSection';
@@ -84,6 +85,18 @@ const READ_END_SLACK = 24; // còn cách đáy hợp đồng chừng này (px) t
 // Khớp BE OpenDisputeDto: reason @MaxLength(100), description @MaxLength(4000).
 const DISPUTE_REASON_MAX = 100;
 const DISPUTE_DESCRIPTION_MAX = 4000;
+
+// Mục V hợp đồng đọc danh sách từ BE (compensationPolicy); BE không trả thì dùng chữ dự phòng theo BR-35.
+const CARE_CONDITIONS_FALLBACK = [
+  'Cây chết trong quá trình chăm sóc',
+  'Cây bị thất lạc trong quá trình chăm sóc hoặc lưu giữ',
+];
+const TRANSPORT_CONDITIONS_FALLBACK = [
+  'Cây bị thất lạc trong quá trình vận chuyển',
+  'Cây bị hư hỏng nghiêm trọng trong quá trình vận chuyển',
+];
+const contractConditions = (v: unknown, fallback: string[]) =>
+  (Array.isArray(v) && v.length > 0 ? v.map(String) : fallback).map((c) => `• ${c}`).join('\n');
 
 const STATUS_MAP: Record<string, { label: string; color: string; bg: string }> = {
   DRAFT: { label: 'Đơn nháp', color: '#718096', bg: '#EDF2F7' },
@@ -973,6 +986,13 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
 
         {/* Đơn đã huỷ: vì sao, ai huỷ, được hoàn bao nhiêu — tự ẩn với trạng thái khác */}
         <CancelledOrderCard order={order} />
+        {order.status === 'CANCELLED' && (
+          <PickupFeeComplaintSection
+            orderId={order.id}
+            complaint={order.pickupFeeComplaint}
+            onSent={() => fetchDetail()}
+          />
+        )}
 
         {/* Bị nhà vườn báo vắng lúc trả cây: chọn giờ giao lại / chờ quản trị viên (BE returnSchedule) */}
         <ReturnAbsenceSection order={order} onChanged={() => fetchDetail()} />
@@ -2344,7 +2364,7 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
                 'Điều 3 – Trách nhiệm vận chuyển: Nếu xảy ra tình trạng cây bị thất lạc hoặc hư hỏng dẫn đến hậu quả nghiêm trọng trong quá trình vận chuyển giao nhận, Bên B cam kết bồi thường tối đa 100% giá trị khai báo của cây (cây không khai giá: tối đa 2 lần giá gói).',
                 'Điều 4 – Trách nhiệm chăm sóc: Trong suốt thời gian chăm sóc tại nhà vườn, nếu cây bị suy yếu nặng, chết hoặc thất lạc do lỗi chăm sóc kỹ thuật, Bên B chịu trách nhiệm bồi thường cho Bên A mức tối đa bằng 100% giá trị khai báo của cây (cây không khai giá: tối đa 2 lần giá gói).',
                 'Điều 5 – Cam kết của Bên A: Bên A cam kết thông tin về cây, chủng loại, số lượng, giá trị khai báo và ảnh chụp ban đầu là hoàn toàn trung thực, chính xác.',
-                'Điều 6 – Quyền từ chối nhận cây: Nếu tình trạng thực tế cây khác biệt đáng kể so với ảnh ban đầu hoặc nội dung đã trao đổi qua video call, Bên B có quyền từ chối nhận cây và hủy đơn theo quy trình.',
+                'Điều 6 – Quyền từ chối nhận cây: Nếu cây hoặc tình trạng thực tế khác biệt đáng kể so với ảnh ban đầu hoặc nội dung đã trao đổi qua video call, Bên B có quyền từ chối nhận cây và phải ghi lý do kèm ảnh trên hệ thống. Nếu từ chối một phần, Bên A được hoàn giá gói và phí nền tảng của những cây bị từ chối. Nếu từ chối toàn bộ cây và có đủ bằng chứng, đơn được hủy, Bên B giữ phí vận chuyển và Bên A được hoàn phần còn lại. Nếu Bên B tự hủy đơn hoặc không có đủ bằng chứng, Bên A được hoàn 100% số tiền đã thanh toán.',
                 'Điều 7 – Báo cáo định kỳ: Bên B có nghĩa vụ gửi báo cáo tình trạng cây định kỳ đúng tần suất thỏa thuận kèm hình ảnh minh chứng cụ thể qua Hệ thống LanCare Hub.',
                 'Điều 8 – Giải quyết tranh chấp: Mọi tranh chấp được ưu tiên đối soát, hòa giải dựa trên hình ảnh ban đầu, video call và biên bản bàn giao lưu giữ trên LanCare Hub.',
                 'Điều 9 – Hiệu lực hợp đồng: Hợp đồng điện tử có hiệu lực kể từ khi cả hai bên hoàn tất ký xác nhận điện tử trên hệ thống và có giá trị pháp lý theo Luật Giao dịch điện tử số 20/2023/QH15.',
@@ -2603,6 +2623,14 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
                             {Number(pricing.provisionalTotal || order.provisionalTotal || 0).toLocaleString('vi-VN')} VNĐ
                           </Text>
                         </View>
+                        {pricing.customerFee != null ? (
+                          <View style={styles.pricingRow}>
+                            <Text style={styles.pricingLabel}>Phí nền tảng (6%):</Text>
+                            <Text style={styles.pricingValue}>
+                              {Number(pricing.customerFee).toLocaleString('vi-VN')} VNĐ
+                            </Text>
+                          </View>
+                        ) : null}
                         <View style={styles.pricingRow}>
                           <View style={{ flex: 1, marginRight: 8 }}>
                             <Text style={styles.pricingLabel}>Phí vận chuyển giao nhận:</Text>
@@ -2632,7 +2660,7 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
                           <Ionicons name="shield-checkmark" size={18} color="#2563EB" style={{ marginTop: 2 }} />
                           <Text style={[styles.clauseHighlightText, { color: '#1E40AF', fontSize: 11, lineHeight: 16 }]}>
                             <Text style={{ fontWeight: '700' }}>Cơ chế bảo vệ LanCare Escrow: </Text>
-                            Toàn bộ chi phí dịch vụ được tạm giữ an toàn trong tài khoản trung gian của LanCare Hub. Nhà vườn chỉ được giải ngân sau khi hoàn tất quy trình bàn giao cây và Khách hàng đã kiểm tra, ký xác nhận nghiệm thu đạt yêu cầu.
+                            Toàn bộ tiền đơn được LanCare Hub tạm giữ. Nhà vườn chỉ được chi sau khi đơn hoàn tất và qua 3 ngày đối soát; phí lấy cây đang bị Khách hàng khiếu nại được giữ tới khi Ban quản trị phán quyết.
                           </Text>
                         </View>
                       </View>
@@ -2651,11 +2679,11 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
                         </Text>
                         <View style={styles.compensationSubCard}>
                           <Text style={styles.compensationSubTitle}>Trong quá trình chăm sóc:</Text>
-                          <Text style={styles.compensationSubText}>• Cây suy yếu nghiêm trọng so với biên bản bàn giao ban đầu{'\n'}• Cây chết do lỗi kỹ thuật chăm sóc của Nhà vườn{'\n'}• Cây bị thất lạc trong thời gian lưu giữ tại vườn</Text>
+                          <Text style={styles.compensationSubText}>{contractConditions(contractData.compensationPolicy?.careConditions, CARE_CONDITIONS_FALLBACK)}</Text>
                         </View>
                         <View style={styles.compensationSubCard}>
                           <Text style={styles.compensationSubTitle}>Trong quá trình vận chuyển:</Text>
-                          <Text style={styles.compensationSubText}>• Cây bị dập gãy ngọn, hư hỏng nặng khi giao nhận{'\n'}• Cây bị thất lạc trong quá trình vận chuyển</Text>
+                          <Text style={styles.compensationSubText}>{contractConditions(contractData.compensationPolicy?.transportConditions, TRANSPORT_CONDITIONS_FALLBACK)}</Text>
                         </View>
                       </View>
                     </View>
@@ -2830,6 +2858,14 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
                   {contractData?.parties?.provider?.fullName || order?.provider?.gardenName || 'Nhà vườn'}
                 </Text>
               </View>
+              {contractData?.pricing?.customerFee != null ? (
+                <View style={styles.confirmSummaryRow}>
+                  <Text style={styles.confirmSummaryLabel}>Phí nền tảng (6%):</Text>
+                  <Text style={styles.confirmSummaryVal}>
+                    {Number(contractData.pricing.customerFee).toLocaleString('vi-VN')} VNĐ
+                  </Text>
+                </View>
+              ) : null}
               {Number(order?.pickupFeeSnapshot || 0) > 0 ? (
                 <View style={styles.confirmSummaryRow}>
                   <Text style={styles.confirmSummaryLabel}>Phí vận chuyển:</Text>
@@ -2842,9 +2878,9 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
               <View style={[styles.confirmSummaryRow, { borderBottomWidth: 0, paddingBottom: 0 }]}>
                 <Text style={styles.confirmSummaryLabel}>Tổng chi phí:</Text>
                 <Text style={[styles.confirmSummaryVal, { color: '#6027D2', fontWeight: '800' }]}>
-                  {(
-                    Number(order?.provisionalTotal || 0) +
-                    Number(order?.pickupFeeSnapshot || 0)
+                  {Number(
+                    contractData?.pricing?.grandTotal ||
+                      Number(order?.provisionalTotal || 0) + Number(order?.pickupFeeSnapshot || 0)
                   ).toLocaleString('vi-VN')} VNĐ
                 </Text>
               </View>
@@ -2970,7 +3006,7 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
                   <View style={styles.payBreakdownBox}>
                     <Ionicons name="information-circle" size={16} color="#6027D2" />
                     <Text style={styles.payBreakdownText}>
-                      Gồm: Gói chăm sóc ({Number(order?.provisionalTotal || 0).toLocaleString('vi-VN')}đ) + Phí lấy cây ({Number(order?.pickupFeeSnapshot || 0).toLocaleString('vi-VN')}đ{orderDistanceKm !== null ? ` cho ~${orderDistanceKm} km` : ''})
+                      Gồm: Gói chăm sóc ({Number(order?.provisionalTotal || 0).toLocaleString('vi-VN')}đ) + Phí dịch vụ 6% ({customerFeeFor(toNumber(order?.provisionalTotal)).toLocaleString('vi-VN')}đ) + Phí lấy cây ({Number(order?.pickupFeeSnapshot || 0).toLocaleString('vi-VN')}đ{orderDistanceKm !== null ? ` cho ~${orderDistanceKm} km` : ''}){toNumber(order?.declaredDepositTotal) > 0 ? ` + Tiền bảo đảm khai giá (${toNumber(order?.declaredDepositTotal).toLocaleString('vi-VN')}đ)` : ''}
                     </Text>
                   </View>
                 ) : null}

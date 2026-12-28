@@ -15,7 +15,9 @@ import {
   UserDeleteOutlined,
   BarChartOutlined,
   FlagOutlined,
+  ExceptionOutlined,
 } from '@ant-design/icons';
+import { pickupFeeComplaintApi } from '@/lib/pickup-fee-complaint.api';
 import { App, Avatar, Dropdown, Menu } from 'antd';
 import type { MenuProps } from 'antd';
 import { useAuthStore } from '@/lib/auth.store';
@@ -73,6 +75,20 @@ export default function AdminSidebar({ variant = 'fixed' }: { variant?: 'fixed' 
     careFeedbackApi
       .adminList({ status: 'PENDING_ADMIN', page: 1, limit: 1 })
       .then((res) => alive && setFeedbackCount(res.total || 0))
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [user?.role, pathname]);
+
+  // Số khiếu nại phí lấy cây chờ phán cho chấm đỏ ở menu.
+  const [complaintCount, setComplaintCount] = useState(0);
+  useEffect(() => {
+    if (user?.role !== 'ADMIN') return;
+    let alive = true;
+    pickupFeeComplaintApi
+      .list({ status: 'OPEN', page: 1, limit: 1 })
+      .then((res) => alive && setComplaintCount(res.total || 0))
       .catch(() => undefined);
     return () => {
       alive = false;
@@ -157,6 +173,21 @@ export default function AdminSidebar({ variant = 'fixed' }: { variant?: 'fixed' 
         </span>
       ),
       onClick: () => router.push('/admin/care-feedbacks'),
+    },
+    {
+      key: '/admin/pickup-fee-complaints',
+      icon: <ExceptionOutlined />,
+      label: (
+        <span className="flex items-center justify-between gap-2">
+          Khiếu nại phí lấy cây
+          {complaintCount > 0 && (
+            <span className="min-w-[20px] h-5 px-1.5 rounded-full bg-[#C0262D] text-white text-[11px] font-bold leading-5 text-center">
+              {complaintCount}
+            </span>
+          )}
+        </span>
+      ),
+      onClick: () => router.push('/admin/pickup-fee-complaints'),
     },
     {
       key: '/admin/disbursements',
