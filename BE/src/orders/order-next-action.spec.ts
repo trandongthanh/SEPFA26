@@ -37,7 +37,7 @@ function facts(over: {
     inHandover: null,
     securityDepositDueAt: null,
     outHandover: null,
-    declineIsProviderFault: false,
+    handoverOpenFrom: vn('2026-12-22T15:00'),
     dispute: null,
     addons: [],
     reportPeriods: null,
@@ -145,8 +145,13 @@ describe('buildNextAction — trước khi nhận cây', () => {
     expect(p).toMatchObject({
       actor: 'YOU',
       code: 'PICKUP_PLANTS',
-      message: 'Tới nhà khách lấy cây lúc 18:00 22/12.',
+      message:
+        'Tới nhà khách lấy cây lúc 18:00 22/12. Bắt đầu bàn giao được từ 15:00 22/12.',
     });
+    // Tới mốc mở nút thì bỏ câu nhắc.
+    expect(
+      buildNextAction(f, 'PROVIDER', vn('2026-12-22T15:00'))?.message,
+    ).toBe('Tới nhà khách lấy cây lúc 18:00 22/12.');
   });
 
   it('PAID: đúng mốc giờ hẹn − 3 giờ thì không còn câu huỷ miễn phí', () => {
@@ -170,7 +175,11 @@ describe('buildNextAction — trước khi nhận cây', () => {
     const { c, p } = both(
       facts({
         order: { status: 'HANDOVER_AWAITING_CONFIRM' },
-        inHandover: { status: 'AWAITING_CUSTOMER', customerConfirmDueAt: due },
+        inHandover: {
+          status: 'AWAITING_CUSTOMER',
+          customerConfirmDueAt: due,
+          keepsPickupFee: true,
+        },
       }),
     );
     expect(c).toMatchObject({
@@ -187,30 +196,30 @@ describe('buildNextAction — trước khi nhận cây', () => {
       code: 'WAIT_HANDOVER_CONFIRM',
       onTimeout: 'Quá hạn đơn tự huỷ, bạn giữ phí lấy cây.',
     });
-  });
-
-  it('HANDOVER_AWAITING_CONFIRM, mọi cây vườn nhận đều gắn cờ: quá hạn hoàn 100%, vườn bị tính bỏ đơn', () => {
-    const { c, p } = both(
+    // Không ảnh khám nào gần nhà khách → khách nhận đủ.
+    const far = both(
       facts({
         order: { status: 'HANDOVER_AWAITING_CONFIRM' },
         inHandover: {
           status: 'AWAITING_CUSTOMER',
-          customerConfirmDueAt: vn('2026-12-22T20:10'),
+          customerConfirmDueAt: due,
+          keepsPickupFee: false,
         },
-        declineIsProviderFault: true,
       }),
     );
-    expect(c?.onTimeout).toBe('Quá hạn đơn tự huỷ và bạn được hoàn 100%.');
-    expect(p?.onTimeout).toBe(
-      'Quá hạn đơn tự huỷ, khách được hoàn 100% và bạn bị tính 1 lần bỏ đơn.',
-    );
+    expect(far.c?.onTimeout).toContain('bạn được hoàn 100%');
+    expect(far.p?.onTimeout).toContain('khách được hoàn 100%');
   });
 
   it('HANDOVER_AWAITING_CONFIRM mà phiên đã xác nhận (đang chuyển trạng thái): SYSTEM PROCESSING', () => {
     const { c, p } = both(
       facts({
         order: { status: 'HANDOVER_AWAITING_CONFIRM' },
-        inHandover: { status: 'CONFIRMED', customerConfirmDueAt: null },
+        inHandover: {
+          status: 'CONFIRMED',
+          customerConfirmDueAt: null,
+          keepsPickupFee: true,
+        },
       }),
     );
     expect(c).toMatchObject({ actor: 'SYSTEM', code: 'PROCESSING' });
@@ -222,7 +231,11 @@ describe('buildNextAction — trước khi nhận cây', () => {
     const { c, p } = both(
       facts({
         order: { status: 'HANDOVER_AWAITING_CONFIRM' },
-        inHandover: { status: 'AWAITING_DEPOSIT', customerConfirmDueAt: null },
+        inHandover: {
+          status: 'AWAITING_DEPOSIT',
+          customerConfirmDueAt: null,
+          keepsPickupFee: true,
+        },
         securityDepositDueAt: due,
       }),
     );

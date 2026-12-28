@@ -20,6 +20,22 @@ export type AssessmentEvidenceType = (typeof ASSESSMENT_EVIDENCE_TYPES)[number];
 /** Cờ ghi tối đa 2 bộ phận: cả 3 bộ phận đều Xấu thì cây không nên nhận (vườn Từ chối). */
 export const MAX_RISK_PARTS = 2;
 
+/**
+ * Lý do vườn từ chối 1 cây (chốt 28/12/2026). Hai lý do đầu là "do cây" — vườn giữ phí lấy cây nếu từ chối hết:
+ * POOR_CONDITION = cây có bộ phận Xấu (đã bắt ảnh cận); WRONG_PLANT = không đúng cây khách đăng (Admin so ảnh).
+ * CANNOT_CARE = vườn không chăm được loại này / hết chỗ → không phải lỗi của cây, khách nhận lại 100%.
+ */
+export const REJECT_REASONS = [
+  'POOR_CONDITION',
+  'WRONG_PLANT',
+  'CANNOT_CARE',
+] as const;
+export type RejectReason = (typeof REJECT_REASONS)[number];
+const PLANT_SIDE_REASONS: readonly (RejectReason | null)[] = [
+  'POOR_CONDITION',
+  'WRONG_PLANT',
+];
+
 export interface AssessmentInput {
   decision: 'ACCEPT' | 'ACCEPT_HIGH_RISK' | 'REJECT';
   isHighRisk: boolean;
@@ -27,6 +43,7 @@ export interface AssessmentInput {
   stemCondition: PartCondition;
   rootCondition: PartCondition;
   riskParts?: RiskPart[];
+  rejectReason?: RejectReason;
   photos: { evidenceType?: string | null }[];
 }
 
@@ -36,7 +53,9 @@ export type AssessmentError =
   | 'RISK_PARTS_REQUIRED'
   | 'RISK_PARTS_TOO_MANY'
   | 'RISK_PART_NOT_POOR'
-  | 'RISK_PARTS_NOT_ALLOWED';
+  | 'RISK_PARTS_NOT_ALLOWED'
+  | 'REJECT_REASON_NOT_ALLOWED'
+  | 'REJECT_REASON_NOT_POOR';
 
 /** Mức chấm của từng bộ phận trong phiếu. */
 export function partConditions(
@@ -57,6 +76,8 @@ export function partConditions(
  *   1. cờ khớp quyết định (ACCEPT_HIGH_RISK ⇔ isHighRisk);
  *   2. bộ phận chấm Xấu phải có ≥ 1 ảnh cận đúng loại (Rễ Xấu → ảnh ROOT);
  *   3. gắn cờ → ghi 1–2 bộ phận, mỗi bộ phận đã chấm Xấu; không gắn cờ → không được ghi bộ phận.
+ *   4. lý do từ chối chỉ đi với REJECT; "cây yếu" (POOR_CONDITION) phải có ≥ 1 bộ phận chấm Xấu.
+ *      Từ chối mà không ghi lý do vẫn nhận (app cũ), nhưng cây đó không đủ bằng chứng để giữ phí lấy cây.
  * Vd chấm Lá Xấu + ảnh LEAF, cờ [LEAF] → null; cờ [ROOT] khi Rễ Bình thường → RISK_PART_NOT_POOR.
  */
 export function checkAssessment(
@@ -71,6 +92,15 @@ export function checkAssessment(
     if (conditions[part] === 'POOR' && !photoTypes.has(part)) {
       return 'PART_PHOTO_REQUIRED';
     }
+  }
+  if (input.rejectReason && input.decision !== 'REJECT') {
+    return 'REJECT_REASON_NOT_ALLOWED';
+  }
+  if (
+    input.rejectReason === 'POOR_CONDITION' &&
+    !RISK_PARTS.some((part) => conditions[part] === 'POOR')
+  ) {
+    return 'REJECT_REASON_NOT_POOR';
   }
   const riskParts = input.riskParts ?? [];
   if (!input.isHighRisk) {
@@ -88,19 +118,24 @@ export function checkAssessment(
   return null;
 }
 
-/**
- * Mọi cây vườn nhận (không REJECT) đều gắn cờ rủi ro — và có ít nhất 1 cây như vậy.
- * Khách không giao cây (bấm hoặc im lặng quá 2 giờ) trong trường hợp này = vườn thực chất không nhận (BR-191).
- */
-export function allAcceptedPlantsFlagged(
+/** Vườn đã từ chối mọi cây của đơn (đơn không có cây → false). */
+export function allPlantsRejected(
   plants: { handoverDecision: string | null }[],
 ): boolean {
-  const accepted = plants.filter(
-    (plant) =>
-      plant.handoverDecision !== null && plant.handoverDecision !== 'REJECT',
-  );
   return (
-    accepted.length > 0 &&
-    accepted.every((plant) => plant.handoverDecision === 'ACCEPT_HIGH_RISK')
+    plants.length > 0 &&
+    plants.every((plant) => plant.handoverDecision === 'REJECT')
+  );
+}
+
+/**
+ * Mỗi cây bị từ chối đều có bằng chứng "do cây" → vườn được giữ phí lấy cây (chốt 28/12/2026).
+ * Cây thiếu lý do hoặc "không chăm được" → false: vườn bổ sung, hoặc huỷ với PROVIDER_CANNOT_SERVE.
+ */
+export function everyRejectHasEvidence(
+  plants: { rejectReason: RejectReason | null }[],
+): boolean {
+  return plants.every((plant) =>
+    PLANT_SIDE_REASONS.includes(plant.rejectReason ?? null),
   );
 }

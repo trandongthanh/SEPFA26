@@ -24,8 +24,10 @@ import {
 } from '../../care-reports/care-report.constants';
 import {
   ASSESSMENT_EVIDENCE_TYPES,
+  REJECT_REASONS,
   RISK_PARTS,
   type AssessmentEvidenceType,
+  type RejectReason,
   type RiskPart,
 } from '../handover-assessment.rules';
 
@@ -124,6 +126,13 @@ export class AssessPlantDto {
   @ArrayUnique()
   @IsIn(RISK_PARTS, { each: true })
   riskParts?: RiskPart[];
+
+  // Lý do từ chối cây (chỉ gửi khi decision = REJECT). Từ chối hết cây mà muốn giữ phí lấy cây thì mỗi cây phải là
+  // POOR_CONDITION hoặc WRONG_PLANT; CANNOT_CARE / bỏ trống → chỉ huỷ được với PROVIDER_CANNOT_SERVE.
+  @ApiPropertyOptional({ enum: REJECT_REASONS, example: 'POOR_CONDITION' })
+  @IsOptional()
+  @IsIn(REJECT_REASONS)
+  rejectReason?: RejectReason;
 
   @ApiProperty({ type: [AssessmentPhotoDto] })
   @IsArray()

@@ -163,6 +163,14 @@ export class DisbursementsService {
       if (disbursement.status === 'PAID') {
         throw new ConflictException('DISBURSEMENT_ALREADY_PAID');
       }
+      // Admin đã phán khiếu nại là đúng: tiền này đã chuyển sang lệnh hoàn khách.
+      if (disbursement.status === 'CANCELLED') {
+        throw new ConflictException('DISBURSEMENT_CANCELLED');
+      }
+      // Khách đang khiếu nại phí lấy cây → chờ phán xong mới được chuyển.
+      if (disbursement.holdReason) {
+        throw new ConflictException('DISBURSEMENT_ON_HOLD');
+      }
       const now = new Date();
       // Chưa tới ngày được chi (lệnh của vườn chờ đối soát, env DISBURSE_HOLD_MINUTES) thì chưa được bấm.
       if (disbursement.eligibleAt.getTime() > now.getTime()) {
@@ -243,7 +251,9 @@ export class DisbursementsService {
       pickBank(row) ??
       (row.status === 'PENDING' && profile ? pickBank(profile) : null);
     const orderCode = row.serviceOrder?.orderCode ?? null;
-    const isEligible = row.eligibleAt.getTime() <= now.getTime();
+    // Lệnh đang bị giữ thì chưa chi được dù đã tới hạn → ẩn luôn QR.
+    const isEligible =
+      row.eligibleAt.getTime() <= now.getTime() && !row.holdReason;
     return {
       id: row.id,
       // Null với UNMATCHED_REFUND của tiền không khớp đơn nào.
@@ -277,6 +287,8 @@ export class DisbursementsService {
       eligibleAt: row.eligibleAt,
       isEligible,
       status: row.status,
+      // PICKUP_FEE_COMPLAINT = đang giữ vì khách khiếu nại; null = không giữ.
+      holdReason: row.holdReason ?? null,
       bank,
       // Ảnh VietQR để admin quét chuyển khoản (đúng tài khoản `bank` ở trên);
       // PAID / chưa tới hạn / thiếu BIN / dữ liệu không chuẩn → null.

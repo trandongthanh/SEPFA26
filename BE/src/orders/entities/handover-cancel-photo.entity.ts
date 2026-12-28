@@ -10,10 +10,11 @@ import { AppendOnlyEntity } from '../../common/entities/append-only.entity';
 import { Handover } from './handover.entity';
 
 /**
- * Ảnh vườn chụp tại chỗ khi báo "khách vắng nhà" (huỷ tại cửa) — append-only.
+ * Ảnh vườn chụp tại chỗ khi báo "khách vắng nhà" hoặc từ chối hết cây (huỷ tại cửa) — append-only.
  * Toạ độ là vị trí ĐIỆN THOẠI CỦA VƯỜN lúc chụp, app gửi kèm; được phép rỗng (vườn tắt định vị, mất sóng GPS).
  * `distance_m` = khoảng cách đường chim bay tới điểm lấy cây của đơn, server tự tính lúc lưu.
- * CHỈ để tham khảo, không chặn và không phạt: GPS giả được và lệch 5–50 m, ghim địa chỉ của khách cũng lệch.
+ * Muốn giữ phí lấy cây phải có ≥ 1 ảnh gần điểm lấy cây (pickup-presence.ts, mặc định 500 m). GPS do trình duyệt gửi
+ * nên vẫn giả được → khách khiếu nại được, Admin so ảnh.
  */
 @Entity({ name: 'handover_cancel_photos' })
 export class HandoverCancelPhoto extends AppendOnlyEntity {

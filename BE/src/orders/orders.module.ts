@@ -42,6 +42,12 @@ import { OrderCancelService } from './order-cancel.service';
 import { OrderDeadlinesService } from './order-deadlines.service';
 import { OrderStateService } from './order-state.service';
 import { OrdersService } from './orders.service';
+import { PickupFeeComplaint } from './entities/pickup-fee-complaint.entity';
+import {
+  AdminPickupFeeComplaintController,
+  PickupFeeComplaintController,
+} from './pickup-fee-complaint.controller';
+import { PickupFeeComplaintService } from './pickup-fee-complaint.service';
 import { PlantRecognitionService } from './plant-recognition.service';
 import { ContractTemplateService } from './contract-template.service';
 
@@ -75,6 +81,7 @@ import { ContractTemplateService } from './contract-template.service';
       DisputeEvidence,
       DisputeOffer,
       AddonProposal,
+      PickupFeeComplaint,
     ]),
     CustomersModule,
     ProvidersModule,
@@ -94,6 +101,8 @@ import { ContractTemplateService } from './contract-template.service';
     AdminOrdersController,
     AdminShippingRatesController,
     AddonsController,
+    PickupFeeComplaintController,
+    AdminPickupFeeComplaintController,
   ],
   providers: [
     OrdersService,
@@ -108,6 +117,7 @@ import { ContractTemplateService } from './contract-template.service';
     OrderCancelService,
     EarlyReturnService,
     OrderAbandonService,
+    PickupFeeComplaintService,
   ],
   // OrderStateService export sẵn cho module khác (webhook thanh toán chuyển sang dùng ở đợt sau).
   exports: [TypeOrmModule, DistanceService, OrderStateService],

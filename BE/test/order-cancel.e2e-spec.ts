@@ -967,12 +967,13 @@ describe('Huỷ đơn trước khi nhận cây + các hạn tự chạy (e2e)', 
       await expectPickupFeeKept(c);
     });
 
-    it('vườn chốt biên bản: khách có đúng 2 giờ; quá hạn → huỷ như khách không giao cây (SYSTEM, CONFIRM_TIMEOUT)', async () => {
+    it('vườn chốt biên bản: gửi trước giờ hẹn nên khách có tới giờ hẹn + 2 giờ; quá hạn → huỷ như khách không giao cây (SYSTEM, CONFIRM_TIMEOUT)', async () => {
       const c = await to('HANDOVER_AWAITING_CONFIRM');
       const handover = await handoverRow(c.id);
       const window =
         new Date(handover.customer_confirm_due_at).getTime() - Date.now();
-      expect(Math.abs(window - 2 * HOUR_MS)).toBeLessThan(60_000);
+      // Seed hẹn sau 1 ngày.
+      expect(Math.abs(window - DAY_MS - 2 * HOUR_MS)).toBeLessThan(60_000);
       expect(await deadlines.cancelUnconfirmedHandovers()).toBe(0);
 
       expect(

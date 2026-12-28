@@ -7,7 +7,7 @@ import {
   PrimaryGeneratedColumn,
 } from 'typeorm';
 import type { PartCondition } from '../../care-reports/care-report.constants';
-import type { RiskPart } from '../handover-assessment.rules';
+import type { RejectReason, RiskPart } from '../handover-assessment.rules';
 import { AppendOnlyEntity } from '../../common/entities/append-only.entity';
 import { Account } from '../../accounts/entities/account.entity';
 import { Handover } from './handover.entity';
@@ -82,4 +82,13 @@ export class PlantAssessment extends AppendOnlyEntity {
   // Bộ phận ghi trên cờ rủi ro lúc nhận (1–2 bộ phận đã chấm Xấu); không gắn cờ / bản ghi cũ = null.
   @Column({ type: 'text', array: true, name: 'risk_parts', nullable: true })
   riskParts!: RiskPart[] | null;
+
+  // Lý do vườn từ chối cây (28/12/2026): POOR_CONDITION | WRONG_PLANT | CANNOT_CARE. Không từ chối / bản ghi cũ = null.
+  @Column({
+    type: 'varchar',
+    length: 20,
+    name: 'reject_reason',
+    nullable: true,
+  })
+  rejectReason!: RejectReason | null;
 }

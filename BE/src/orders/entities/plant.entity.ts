@@ -1,4 +1,4 @@
-import type { RiskPart } from '../handover-assessment.rules';
+import type { RejectReason, RiskPart } from '../handover-assessment.rules';
 import {
   Check,
   Column,
@@ -97,4 +97,13 @@ export class Plant extends BaseEntity {
   // CUSTOMER = khách giữ lại cây gắn cờ lúc đồng ý biên bản (17/12/2026). Tiền hai trường hợp như nhau (BR-119).
   @Column({ type: 'varchar', length: 20, name: 'excluded_by', nullable: true })
   excludedBy!: 'CUSTOMER' | null;
+
+  // Lý do vườn từ chối cây (28/12/2026), theo bản chấm mới nhất: POOR_CONDITION | WRONG_PLANT | CANNOT_CARE. Không từ chối / bản ghi cũ = null.
+  @Column({
+    type: 'varchar',
+    length: 20,
+    name: 'reject_reason',
+    nullable: true,
+  })
+  rejectReason!: RejectReason | null;
 }

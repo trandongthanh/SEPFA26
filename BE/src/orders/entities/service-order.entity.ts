@@ -186,6 +186,14 @@ export class ServiceOrder extends BaseEntity {
   @Column({ type: 'timestamptz', name: 'cancelled_at', nullable: true })
   cancelledAt!: Date | null;
 
+  // Hạn khách khiếu nại việc vườn giữ phí lấy cây (28/12/2026). Null = lần huỷ này không khiếu nại được / đơn cũ.
+  @Column({
+    type: 'timestamptz',
+    name: 'pickup_fee_complaint_due_at',
+    nullable: true,
+  })
+  pickupFeeComplaintDueAt!: Date | null;
+
   // Lúc tiền đơn về (webhook SePay đổi đơn sang PAID). Chưa từng trả → null, kể cả đơn đã huỷ trước khi trả.
   // App đọc field này để biết đã thanh toán chưa; settlement.customerTotal chỉ là số phải trả.
   @Column({ type: 'timestamptz', name: 'paid_at', nullable: true })

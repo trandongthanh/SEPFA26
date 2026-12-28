@@ -94,12 +94,13 @@ export interface NextActionFacts {
   inHandover: {
     status: HandoverStatus;
     customerConfirmDueAt: Date | null;
+    // Khách không giao cây thì vườn có giữ phí lấy cây không (có ảnh khám gần nhà khách).
+    keepsPickupFee: boolean;
   } | null;
   // Hạn nộp tiền bảo đảm của khoản mới nhất (khách không thấy số tiền, chỉ thấy hạn).
   securityDepositDueAt: Date | null;
-  // Khách không giao cây (bấm hoặc im lặng) có tính là lỗi vườn không: mọi cây vườn nhận đều gắn cờ rủi ro
-  // ở đơn có luật giám sát (BR-191, declineIsProviderFault) → hoàn 100%; ngược lại vườn giữ phí lấy cây.
-  declineIsProviderFault: boolean;
+  // Mốc vườn bấm được "Bắt đầu bàn giao cây" (giờ hẹn − 3 giờ, pickup-presence.ts).
+  handoverOpenFrom: Date;
   // Phiên TRẢ cây mới nhất chưa huỷ; chưa có → null.
   outHandover: {
     status: HandoverStatus;
@@ -266,7 +267,11 @@ export function buildNextAction(
       return act(
         'YOU',
         'PICKUP_PLANTS',
-        `Tới nhà khách lấy cây lúc ${at(pickup)}.`,
+        `Tới nhà khách lấy cây lúc ${at(pickup)}.${
+          now.getTime() < facts.handoverOpenFrom.getTime()
+            ? ` Bắt đầu bàn giao được từ ${at(facts.handoverOpenFrom)}.`
+            : ''
+        }`,
         pickup,
         `Quá ${at(cutoff)} chưa chốt biên bản nhận cây, đơn tự huỷ.`,
       );
@@ -404,27 +409,25 @@ function handoverConfirmAction(
   const handover = facts.inHandover;
   if (handover?.status === 'AWAITING_CUSTOMER') {
     const due = handover.customerConfirmDueAt;
-    // Quá hạn = khách không giao cây: CONFIRM_TIMEOUT (vườn giữ phí lấy cây), hoặc PROVIDER_CANNOT_SERVE khi
-    // mọi cây vườn nhận đều gắn cờ (hoàn 100%, vườn +1 lần bỏ đơn) — order-deadlines.service.ts.
-    const fault = facts.declineIsProviderFault;
+    // Quá hạn = khách không giao cây: CONFIRM_TIMEOUT, chia theo OrderCancelService.declineRefund.
     return isCustomer
       ? act(
           'YOU',
           'CONFIRM_HANDOVER',
           `Xem biên bản nhận cây và trả lời${before(due)}.`,
           due,
-          fault
-            ? 'Quá hạn đơn tự huỷ và bạn được hoàn 100%.'
-            : 'Quá hạn coi như bạn không giao cây: đơn tự huỷ, bạn được hoàn tiền trừ phí lấy cây.',
+          handover.keepsPickupFee
+            ? 'Quá hạn coi như bạn không giao cây: đơn tự huỷ, bạn được hoàn tiền trừ phí lấy cây.'
+            : 'Quá hạn coi như bạn không giao cây: đơn tự huỷ, bạn được hoàn 100%.',
         )
       : act(
           'OTHER_PARTY',
           'WAIT_HANDOVER_CONFIRM',
           `Chờ khách trả lời biên bản nhận cây${before(due)}.`,
           due,
-          fault
-            ? 'Quá hạn đơn tự huỷ, khách được hoàn 100% và bạn bị tính 1 lần bỏ đơn.'
-            : 'Quá hạn đơn tự huỷ, bạn giữ phí lấy cây.',
+          handover.keepsPickupFee
+            ? 'Quá hạn đơn tự huỷ, bạn giữ phí lấy cây.'
+            : 'Quá hạn đơn tự huỷ, khách được hoàn 100% vì không ảnh khám nào chụp gần nhà khách.',
         );
   }
   if (handover?.status === 'AWAITING_DEPOSIT') {
