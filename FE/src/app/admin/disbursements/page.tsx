@@ -590,7 +590,7 @@ export default function AdminDisbursementsPage() {
           <div className="font-medium text-[#1E1B2E]">
             {dayjs(val).format('DD/MM/YYYY HH:mm')}
           </div>
-          {record.status === 'PENDING' && (
+          {record.status === 'PENDING' && !record.holdReason && (
             <Tag
               color={record.isEligible ? 'purple' : 'default'}
               className="!mt-1 !rounded-md text-[10px]"
@@ -646,6 +646,14 @@ export default function AdminDisbursementsPage() {
               </div>
             )}
           </div>
+        ) : record.status === 'CANCELLED' ? (
+          <Tag color="default" className="!rounded-lg">
+            Đã huỷ
+          </Tag>
+        ) : record.holdReason ? (
+          <Tag color="red" className="!rounded-lg">
+            Đang giữ
+          </Tag>
         ) : (
           <Tag color="warning" icon={<ClockCircleOutlined />} className="!rounded-lg">
             Chờ chuyển khoản
@@ -662,6 +670,23 @@ export default function AdminDisbursementsPage() {
             <span className="text-xs text-[#8B86A4] italic">
               {record.note || 'Đã hoàn tất'}
             </span>
+          );
+        }
+
+        // Admin phán khách đúng: tiền đã chuyển sang lệnh hoàn khách (DISBURSEMENT_CANCELLED).
+        if (record.status === 'CANCELLED') {
+          return <span className="text-xs text-[#8B86A4] italic whitespace-nowrap">Tiền hoàn về khách</span>;
+        }
+        // Khách đang khiếu nại phí lấy cây (DISBURSEMENT_ON_HOLD) → dẫn tới hồ sơ khiếu nại.
+        if (record.holdReason === 'PICKUP_FEE_COMPLAINT') {
+          return (
+            <Button
+              size="small"
+              onClick={() => router.push('/admin/pickup-fee-complaints')}
+              className="!rounded-xl !text-xs !font-semibold whitespace-nowrap !border-[#FECACA] !text-[#B91C1C]"
+            >
+              Khách khiếu nại
+            </Button>
           );
         }
 
@@ -789,6 +814,7 @@ export default function AdminDisbursementsPage() {
                   { label: 'Tất cả', value: 'ALL' },
                   { label: 'Chờ chuyển khoản', value: 'PENDING' },
                   { label: 'Đã chuyển', value: 'PAID' },
+                  { label: 'Đã huỷ', value: 'CANCELLED' },
                 ]}
                 className="!bg-[#F6F4FC] font-semibold text-xs"
               />

@@ -120,6 +120,7 @@ export function TransferStatus({ payout, label }: { payout: Payout | null | unde
       </>
     );
   }
+  if ((payout.status as string) === 'CANCELLED') return <StatusPill tone="info">Đã huỷ, tiền hoàn về khách</StatusPill>;
   const eligibleNow = dayjs(payout.eligibleAt).isBefore(dayjs());
   return (
     <StatusPill tone="wait">

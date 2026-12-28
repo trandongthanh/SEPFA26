@@ -30,7 +30,8 @@ const PROVIDER_COPY: Record<string, [string, string, boolean]> = {
   ],
   PROVIDER_CANCELLED: ['Vườn huỷ đơn', 'Vườn bị tính 1 lần bỏ đơn.', true],
   CUSTOMER_ABSENT: ['Khách vắng nhà', 'Vườn giữ phí lấy cây. Không tính lỗi cho vườn.', false],
-  PROVIDER_CANNOT_SERVE: ['Vườn không nhận cây nào', 'Khách được hoàn đủ. Vườn bị tính 1 lần bỏ đơn.', true],
+  PLANTS_REJECTED: ['Vườn từ chối hết cây vì cây', 'Vườn giữ phí lấy cây. Không tính lỗi cho vườn.', false],
+  PROVIDER_CANNOT_SERVE: ['Vườn không nhận được cây', 'Khách được hoàn đủ. Vườn bị tính 1 lần bỏ đơn.', true],
   CUSTOMER_DECLINED: [
     'Khách không giao cây sau khi xem biên bản',
     'Vườn giữ phí lấy cây. Không tính lỗi cho vườn.',
@@ -83,19 +84,49 @@ export interface CancelledOrderSource {
   providerDisbursements?: ProviderDisbursement[] | null;
   // Để phân biệt PROVIDER_CANNOT_SERVE do mọi cây vườn nhận đều gắn cờ rủi ro (BR-191, c123795).
   plants?: { handoverDecision?: string | null }[] | null;
+  // Khiếu nại phí lấy cây (BE loadPickupFeeComplaintView, vườn chỉ thấy trạng thái + kết luận).
+  pickupFeeComplaint?: {
+    status: 'OPEN' | 'UPHELD' | 'REJECTED' | null;
+    dueAt: string;
+    resolutionNote?: string | null;
+    resolvedAt?: string | null;
+  } | null;
+}
+
+// Câu trạng thái khiếu nại cho vườn.
+function complaintLine(c: NonNullable<CancelledOrderSource['pickupFeeComplaint']>) {
+  if (c.status === 'OPEN') return { tone: 'warn', text: 'Khách đang khiếu nại phí lấy cây. Tiền được giữ tới khi Admin phán.' };
+  if (c.status === 'UPHELD')
+    return { tone: 'bad', text: 'Admin phán khách đúng: phí lấy cây hoàn về khách, vườn bị tính 1 lần bỏ đơn.' };
+  if (c.status === 'REJECTED') return { tone: 'ok', text: 'Admin phán vườn đúng: vườn giữ phí lấy cây.' };
+  if (dayjs().isBefore(dayjs(c.dueAt)))
+    return { tone: 'info', text: `Khách được khiếu nại phí lấy cây tới ${dayjs(c.dueAt).format('HH:mm DD/MM')}.` };
+  return null;
+}
+
+// Phí lấy cây vườn giữ = khách đã trả − đã hoàn (0 khi hoàn đủ).
+function paidKept(order: CancelledOrderSource) {
+  const s = order.settlement;
+  if (!order.paidAt || !s) return 0;
+  return Math.max(0, num(s.packageAmount) + num(s.customerFee) + num(s.pickupFee) - num(s.refundAmount));
 }
 
 export default function CancelledOrderInfo({ order }: { order: CancelledOrderSource }) {
   if (order.status !== 'CANCELLED') return null;
 
   const code = order.cancelCode ?? '';
+  // Khách không giao / im lặng mà không ảnh khám nào gần nhà khách → BE hoàn 100% (declineRefund).
+  const declinedFull = (code === 'CUSTOMER_DECLINED' || code === 'CONFIRM_TIMEOUT') && paidKept(order) === 0;
   const known = code === 'PROVIDER_NO_SHOW' ? noShowCopy(order.cancelledBy) : PROVIDER_COPY[code];
   // BE c123795: khách không giao / im lặng khi mọi cây vườn nhận đều gắn cờ rủi ro cũng ghi PROVIDER_CANNOT_SERVE.
   const allFlagged =
     code === 'PROVIDER_CANNOT_SERVE' && (order.plants ?? []).some((p) => p.handoverDecision === 'ACCEPT_HIGH_RISK');
-  const [title, detail, fault] = allFlagged
+  const [title, detail0, fault] = allFlagged
     ? ['Mọi cây vườn nhận đều gắn cờ rủi ro', 'Khách không giao cây nên được hoàn đủ. Vườn bị tính 1 lần bỏ đơn.', true]
     : (known ?? ['Đơn đã bị huỷ', '', false]);
+  const detail = declinedFull
+    ? 'Không ảnh khám nào chụp gần nhà khách nên khách được hoàn đủ. Không tính lỗi cho vườn.'
+    : detail0;
   const meta = [
     order.cancelledAt ? dayjs(order.cancelledAt).format('HH:mm DD/MM/YYYY') : null,
     order.cancelledBy ? WHO[order.cancelledBy] : null,
@@ -110,6 +141,7 @@ export default function CancelledOrderInfo({ order }: { order: CancelledOrderSou
   const customerBack = refund + num(s?.declaredDepositReturned);
   const kept = Math.max(0, num(s?.packageAmount) + num(s?.customerFee) + num(s?.pickupFee) - refund);
   const payoutLine = order.providerDisbursements?.find((d) => d.type === 'PAYOUT') ?? null;
+  const complaint = order.pickupFeeComplaint ? complaintLine(order.pickupFeeComplaint) : null;
 
   return (
     <div className="rounded-2xl border border-[#E2E8F0] bg-white overflow-hidden shadow-xs">
@@ -157,10 +189,28 @@ export default function CancelledOrderInfo({ order }: { order: CancelledOrderSou
                 <span className="font-extrabold text-[#1E1B2E]">{vnd(kept)}</span>
               </div>
             </div>
-            {kept > 0 && (
+            {kept > 0 && order.pickupFeeComplaint?.status !== 'OPEN' && order.pickupFeeComplaint?.status !== 'UPHELD' && (
               // Trạng thái thật của lệnh chi phí lấy cây (chờ đối soát / đã chuyển + biên lai).
               <div className="flex items-center gap-2 flex-wrap">
                 <TransferStatus payout={payoutLine} label="phí lấy cây" />
+              </div>
+            )}
+            {complaint && (
+              <div
+                className={`rounded-xl border px-3 py-2 ${
+                  complaint.tone === 'bad'
+                    ? 'bg-[#FEF2F2] border-[#FECACA] text-[#991B1B]'
+                    : complaint.tone === 'ok'
+                      ? 'bg-[#ECFDF5] border-[#A7F3D0] text-[#065F46]'
+                      : complaint.tone === 'warn'
+                        ? 'bg-[#FFFBEB] border-[#FDE68A] text-[#92400E]'
+                        : 'bg-[#FAF8FE] border-[#ECE7FA] text-[#4B4764]'
+                }`}
+              >
+                <span className="block font-semibold">{complaint.text}</span>
+                {order.pickupFeeComplaint?.resolutionNote && (
+                  <span className="block mt-0.5">Admin ghi: {order.pickupFeeComplaint.resolutionNote}</span>
+                )}
               </div>
             )}
           </div>

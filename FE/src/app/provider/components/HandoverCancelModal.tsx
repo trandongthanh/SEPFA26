@@ -39,7 +39,12 @@ interface OrderForCancel {
   orderCode: string;
   pickupFeeSnapshot?: string | null;
   handoverStatus?: string | null;
-  handover?: { status?: string; customerConfirmDueAt?: string | null } | null;
+  handover?: {
+    status?: string;
+    customerConfirmDueAt?: string | null;
+    assessments?: { plantId: string; rejectReason?: string | null; photos?: { distanceM?: number | null }[] }[];
+  } | null;
+  plants?: { id: string; name: string; handoverDecision?: string | null; rejectReason?: string | null }[];
   deadlines?: { noShowFrom?: string | null } | null;
   securityDeposit?: { status?: string; dueAt?: string | null } | null;
 }
@@ -51,6 +56,9 @@ interface Photo {
 }
 
 const STAGES: Stage[] = ['IN_PROGRESS', 'AWAITING_CUSTOMER', 'AWAITING_DEPOSIT'];
+// BE pickup-presence.ts: ít nhất 1 ảnh (khám cây hoặc ảnh gửi lúc huỷ) cách điểm lấy cây ≤ 500 m.
+const PICKUP_PHOTO_MAX_DISTANCE_M = 500;
+const PLANT_SIDE_REASONS = ['POOR_CONDITION', 'WRONG_PLANT'];
 
 /** Vườn có được bấm "Không nhận được cây" không — dùng để hiện/ẩn nút (chi tiết đơn có handoverStatus). */
 export function canCancelHandover(order: { status?: string; handoverStatus?: string | null }) {
@@ -77,10 +85,15 @@ const OPTION_TEXT: Record<Choice, { title: string; desc: string; placeholder: st
     desc: 'Bạn đã tới đúng địa chỉ nhưng không gặp được khách.',
     placeholder: 'Ví dụ: Gọi 3 cuộc lúc 14:05, 14:15, 14:28 không nghe máy, bấm chuông không ai ra.',
   },
+  PLANTS_REJECTED: {
+    title: 'Từ chối hết cây vì cây',
+    desc: 'Mọi cây đã chấm Từ chối với lý do Cây yếu hoặc Không đúng cây khách đăng.',
+    placeholder: 'Ví dụ: 2 chậu thối rễ, 1 chậu không đúng loại khách đăng.',
+  },
   PROVIDER_CANNOT_SERVE: {
     title: 'Vườn không nhận được cây',
-    desc: 'Ví dụ: cây khác xa ảnh ban đầu, vườn không đủ chỗ hoặc không chăm được loại này.',
-    placeholder: 'Ví dụ: Cây Hồ Điệp bị thối gốc, khác ảnh ban đầu.',
+    desc: 'Vườn hết chỗ, đổi ý hoặc không chăm được loại cây này.',
+    placeholder: 'Ví dụ: Vườn không chăm được lan vũ nữ.',
   },
   DEPOSIT_UNPAID: {
     title: 'Không nộp được tiền bảo đảm',
@@ -137,6 +150,23 @@ export default function HandoverCancelModal({ orderId, onClose, onCancelled }: P
   const noShowFrom = order?.deadlines?.noShowFrom ?? null;
   const absentOpen = !!noShowFrom && now >= new Date(noShowFrom).getTime();
 
+  // Điều kiện của PLANTS_REJECTED theo đúng thứ tự BE kiểm (handover.service.ts rejectAllPlants).
+  const plants = order?.plants ?? [];
+  const assessments = order?.handover?.assessments ?? [];
+  const reasonOf = (plantId: string) =>
+    assessments.find((a) => a.plantId === plantId)?.rejectReason ?? plants.find((p) => p.id === plantId)?.rejectReason ?? null;
+  const notRejected = plants.filter((p) => p.handoverDecision !== 'REJECT');
+  const noEvidence = plants.filter((p) => p.handoverDecision === 'REJECT' && !PLANT_SIDE_REASONS.includes(reasonOf(p.id) ?? ''));
+  const nearPhoto = assessments.some((a) =>
+    (a.photos ?? []).some((ph) => ph.distanceM != null && ph.distanceM <= PICKUP_PHOTO_MAX_DISTANCE_M),
+  );
+  const rejectedWhy =
+    plants.length === 0 || notRejected.length > 0
+      ? `Cần chấm Từ chối hết cây (còn ${notRejected.length} cây chưa từ chối)`
+      : noEvidence.length > 0
+        ? `${noEvidence.map((p) => p.name).join(', ')}: lý do không phải do cây`
+        : null;
+
   const options = useMemo(() => {
     if (stage === 'IN_PROGRESS') {
       return [
@@ -148,6 +178,7 @@ export default function HandoverCancelModal({ orderId, onClose, onCancelled }: P
               ? `Mở lúc ${hhmm(noShowFrom)} (giờ hẹn + 30 phút)`
               : 'Chưa tới giờ hẹn + 30 phút',
         },
+        { value: 'PLANTS_REJECTED' as Choice, disabledWhy: rejectedWhy },
         { value: 'PROVIDER_CANNOT_SERVE' as Choice, disabledWhy: null },
       ];
     }
@@ -161,7 +192,7 @@ export default function HandoverCancelModal({ orderId, onClose, onCancelled }: P
       return [{ value: 'DEPOSIT_UNPAID' as Choice, disabledWhy: null }];
     }
     return [];
-  }, [stage, absentOpen, noShowFrom]);
+  }, [stage, absentOpen, noShowFrom, rejectedWhy]);
 
   // Chọn sẵn lựa chọn hợp lệ đầu tiên; lựa chọn đang chọn bị khoá (vd đồng hồ chưa tới) thì bỏ chọn.
   useEffect(() => {
@@ -224,7 +255,8 @@ export default function HandoverCancelModal({ orderId, onClose, onCancelled }: P
   };
 
   const trimmedReason = reason.trim();
-  const needsPhotos = choice === 'CUSTOMER_ABSENT';
+  // Khách vắng: luôn 1–5 ảnh. Từ chối hết cây: ảnh khám đã chụp gần nhà khách thì không cần thêm.
+  const needsPhotos = choice === 'CUSTOMER_ABSENT' || (choice === 'PLANTS_REJECTED' && !nearPhoto);
   const canSubmit =
     !!choice && trimmedReason.length > 0 && (!needsPhotos || photos.length > 0) && !uploading;
 
@@ -232,13 +264,13 @@ export default function HandoverCancelModal({ orderId, onClose, onCancelled }: P
     if (!order || !choice || !canSubmit) return;
     const payload: CancelHandoverPayload = { reason: trimmedReason };
     if (choice !== 'DEPOSIT_UNPAID') payload.reasonCode = choice;
-    if (choice === 'CUSTOMER_ABSENT') payload.photos = photos;
+    if (choice === 'CUSTOMER_ABSENT' || (choice === 'PLANTS_REJECTED' && photos.length > 0)) payload.photos = photos;
     setSubmitting(true);
     try {
       await providerApi.cancelHandover(order.id, payload);
       message.success(
-        choice === 'CUSTOMER_ABSENT'
-          ? 'Đã báo khách vắng nhà và huỷ đơn. Phí lấy cây sẽ được chuyển cho vườn sau 3 ngày.'
+        choice === 'CUSTOMER_ABSENT' || choice === 'PLANTS_REJECTED'
+          ? 'Đã huỷ đơn. Phí lấy cây được chuyển cho vườn sau 3 ngày nếu khách không khiếu nại.'
           : 'Đã huỷ đơn. Khách sẽ được hoàn lại toàn bộ tiền.',
       );
       onCancelled();
@@ -368,7 +400,7 @@ export default function HandoverCancelModal({ orderId, onClose, onCancelled }: P
           {needsPhotos && (
             <div className="flex flex-col gap-1.5">
               <span className="text-[12.5px] font-bold text-[#4B4764]">
-                Ảnh chụp tại chỗ (1–{HANDOVER_CANCEL_MAX_PHOTOS} ảnh) <span className="text-red-500">*</span>
+                Ảnh chụp tại chỗ ({choice === 'PLANTS_REJECTED' ? 1 : '1–'}{choice === 'PLANTS_REJECTED' ? '' : HANDOVER_CANCEL_MAX_PHOTOS} ảnh) <span className="text-red-500">*</span>
               </span>
               <div className="flex flex-wrap gap-2 items-center">
                 <Image.PreviewGroup>
@@ -415,7 +447,9 @@ export default function HandoverCancelModal({ orderId, onClose, onCancelled }: P
                 )}
               </div>
               <span className="text-[11.5px] text-[#6E6A8A]">
-                Chụp cổng nhà, số nhà. Vị trí điện thoại được gửi kèm nếu bạn cho phép (không bắt buộc).
+                {choice === 'PLANTS_REJECTED'
+                  ? 'Ảnh khám cây chưa có ảnh nào chụp gần nhà khách. Bật định vị và chụp thêm 1 ảnh tại chỗ.'
+                  : 'Chụp cổng nhà, số nhà. Bật định vị: cần ít nhất 1 ảnh chụp cách nhà khách trong 500 m.'}
               </span>
             </div>
           )}
@@ -463,13 +497,17 @@ export default function HandoverCancelModal({ orderId, onClose, onCancelled }: P
                 <>
                   <div className="flex justify-between gap-3">
                     <span className="text-[#6E6A8A]">
-                      Vườn nhận phí lấy cây{pickupFee > 0 ? ' (chuyển sau 3 ngày)' : ''}
+                      Vườn nhận phí lấy cây{pickupFee > 0 ? ' (sau 3 ngày)' : ''}
                     </span>
                     <b className="text-[#059669] tabular-nums">{vnd(pickupFee)}</b>
                   </div>
                   <div className="flex justify-between gap-3">
                     <span className="text-[#6E6A8A] shrink-0">Khách được hoàn</span>
                     <b className="text-right text-[12.5px]">Giá gói + phí dịch vụ 6% + tiền bảo đảm khai giá</b>
+                  </div>
+                  <div className="flex gap-1.5 items-start text-xs text-[#6E6A8A]">
+                    <ClockCircleOutlined className="mt-0.5" />
+                    <span>Khách được khiếu nại phí lấy cây trong 3 ngày; khi đó tiền được giữ tới khi Admin phán.</span>
                   </div>
                 </>
               )}

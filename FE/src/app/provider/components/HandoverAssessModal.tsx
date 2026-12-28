@@ -1,9 +1,10 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
-import { Alert, App, Button, Checkbox, Empty, Grid, Image, Input, Modal, Segmented, Spin, Tag } from 'antd';
+import { Alert, App, Button, Checkbox, Empty, Grid, Image, Input, Modal, Radio, Segmented, Spin, Tag } from 'antd';
 import { CheckCircleOutlined, UploadOutlined } from '@ant-design/icons';
 import { providerApi, type AssessmentPartKey, type PartCondition } from '@/lib/provider.api';
+import { readGps } from '@/lib/geo';
 import { getApiErrorCode } from '@/lib/api';
 
 /**
@@ -30,6 +31,10 @@ interface PlantForm {
   riskParts: AssessmentPartKey[];
   // Ảnh cận từng bộ phận (LEAF / STEM / ROOT → url).
   partPhotos: Partial<Record<AssessmentPartKey, string>>;
+  // Lý do từ chối (chỉ khi decision = REJECT) — BE assess-plant.dto rejectReason.
+  rejectReason: RejectReason | '';
+  // Vị trí điện thoại lúc chụp ảnh (gửi kèm ảnh để BE tính khoảng cách tới nhà khách).
+  gps?: { gpsLat?: number; gpsLng?: number };
   saved?: boolean;
 }
 
@@ -55,6 +60,15 @@ interface Props {
   /** Đã chốt biên bản, hoặc trạng thái đơn vừa đổi → trang gọi tải lại dữ liệu. */
   onChanged: () => void;
 }
+
+type RejectReason = 'POOR_CONDITION' | 'WRONG_PLANT' | 'CANNOT_CARE';
+// Hai lý do đầu là "do cây": từ chối hết cây với lý do này thì vườn giữ phí lấy cây (BE everyRejectHasEvidence).
+const REJECT_REASON_OPTIONS: Array<{ value: RejectReason; label: string }> = [
+  { value: 'POOR_CONDITION', label: 'Cây yếu (có bộ phận Xấu)' },
+  { value: 'WRONG_PLANT', label: 'Không đúng cây khách đăng' },
+  { value: 'CANNOT_CARE', label: 'Vườn không chăm được' },
+];
+const isRejectReason = (v: unknown): v is RejectReason => v === 'POOR_CONDITION' || v === 'WRONG_PLANT' || v === 'CANNOT_CARE';
 
 const DECISION_OPTIONS: Array<{ value: Decision; label: string }> = [
   { value: 'ACCEPT', label: 'Nhận' },
@@ -195,6 +209,7 @@ export default function HandoverAssessModal({ orderId, onClose, onChanged }: Pro
             root: isCondition(saved?.rootCondition) ? saved.rootCondition : '',
             riskParts: decision === 'ACCEPT_HIGH_RISK' ? (saved?.riskParts ?? p.riskParts ?? []) : [],
             partPhotos,
+            rejectReason: decision === 'REJECT' && isRejectReason(saved?.rejectReason ?? p.rejectReason) ? (saved?.rejectReason ?? p.rejectReason) : '',
             saved: !!p.handoverDecision,
           };
         });
@@ -230,9 +245,10 @@ export default function HandoverAssessModal({ orderId, onClose, onChanged }: Pro
     if (!file) return;
     setUploadingKey(`${plantId}:${part}`);
     try {
-      const uploaded = await providerApi.uploadDocument(file);
+      // Đo vị trí cùng lúc tải ảnh: BE dùng để xét ảnh có chụp gần nhà khách (≤ 500 m) không.
+      const [uploaded, gps] = await Promise.all([providerApi.uploadDocument(file), readGps()]);
       setPlantForms((prev) => {
-        const f = prev[plantId];
+        const f = { ...prev[plantId], ...(gps.gpsLat !== undefined ? { gps } : {}) };
         const next =
           part === 'OVERVIEW'
             ? { ...f, photoUrl: uploaded.url }
@@ -276,7 +292,13 @@ export default function HandoverAssessModal({ orderId, onClose, onChanged }: Pro
       // Bộ phận rủi ro chỉ đi cùng "Nhận, rủi ro cao" (BE: RISK_PARTS_NOT_ALLOWED).
       return {
         ...prev,
-        [plantId]: { ...f, decision, riskParts: decision === 'ACCEPT_HIGH_RISK' ? f.riskParts : [], saved: false },
+        [plantId]: {
+          ...f,
+          decision,
+          riskParts: decision === 'ACCEPT_HIGH_RISK' ? f.riskParts : [],
+          rejectReason: decision === 'REJECT' ? f.rejectReason : '',
+          saved: false,
+        },
       };
     });
 
@@ -298,6 +320,10 @@ export default function HandoverAssessModal({ orderId, onClose, onChanged }: Pro
       message.warning(`${missingPhoto.label} chấm Xấu cần ảnh cận ${missingPhoto.lower}.`);
       return;
     }
+    if (form.decision === 'REJECT' && !form.rejectReason) {
+      message.warning('Chọn lý do từ chối cây này.');
+      return;
+    }
     if (newRules && form.decision === 'ACCEPT_HIGH_RISK' && form.riskParts.length === 0) {
       message.warning('Chọn bộ phận rủi ro (bộ phận đã chấm Xấu).');
       return;
@@ -312,14 +338,16 @@ export default function HandoverAssessModal({ orderId, onClose, onChanged }: Pro
         decision: form.decision,
         isHighRisk,
         ...(isHighRisk && newRules ? { riskParts: form.riskParts } : {}),
+        ...(form.decision === 'REJECT' && form.rejectReason ? { rejectReason: form.rejectReason } : {}),
         note: form.note || undefined,
         photos: [
-          { photoUrl: form.photoUrl.trim(), caption: 'Ảnh toàn cảnh', evidenceType: 'OVERVIEW' as const },
+          { photoUrl: form.photoUrl.trim(), caption: 'Ảnh toàn cảnh', evidenceType: 'OVERVIEW' as const, ...form.gps },
           // Chỉ gửi ảnh cận của bộ phận đang chấm Xấu (ảnh của bộ phận đã chấm lại thành Tốt thì bỏ).
           ...PARTS.filter((part) => form[part.field] === 'POOR' && form.partPhotos[part.key]).map((part) => ({
             photoUrl: form.partPhotos[part.key]!,
             caption: `Ảnh cận ${part.lower}`,
             evidenceType: part.key,
+            ...form.gps,
           })),
         ],
       });
@@ -691,6 +719,29 @@ export default function HandoverAssessModal({ orderId, onClose, onChanged }: Pro
                         </Checkbox>
                       );
                     })}
+                  </div>
+                )}
+                {/* Lý do từ chối (BE rejectReason). "Cây yếu" cần ít nhất 1 bộ phận chấm Xấu (REJECT_REASON_NOT_POOR). */}
+                {form.decision === 'REJECT' && (
+                  <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1.5">
+                    <span className="text-xs font-semibold text-[#4B4764] whitespace-nowrap">
+                      Lý do từ chối <span className="text-[#C2410C]">*</span>
+                    </span>
+                    <Radio.Group
+                      size="small"
+                      optionType="button"
+                      value={form.rejectReason || undefined}
+                      onChange={(e) => patchForm(plant.id, { rejectReason: e.target.value as RejectReason, saved: false })}
+                      options={REJECT_REASON_OPTIONS.map((o) => ({
+                        ...o,
+                        disabled: o.value === 'POOR_CONDITION' && !PARTS.some((part) => form[part.field] === 'POOR'),
+                      }))}
+                    />
+                    {form.rejectReason === 'CANNOT_CARE' && (
+                      <span className="w-full text-[11.5px] text-[#991B1B]">
+                        Không phải do cây: từ chối hết thì khách hoàn 100%, vườn bị tính 1 lần bỏ đơn.
+                      </span>
+                    )}
                   </div>
                 )}
               </div>
