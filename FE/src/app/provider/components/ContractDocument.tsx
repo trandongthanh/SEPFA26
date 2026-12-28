@@ -106,6 +106,17 @@ export default function ContractDocument({ contractData, orderStatus }: { contra
   const pricing = contractData.pricing || {};
   const orderSummary = contractData.orderSummary || {};
   const compensationPolicy = contractData.compensationPolicy || {};
+  // Mục V đọc danh sách từ BE (compensationPolicy); BE không trả thì dùng chữ dự phòng theo BR-35.
+  const listOr = (v: unknown, fb: string[]): string[] =>
+    Array.isArray(v) && v.length > 0 ? v.map(String) : fb;
+  const careConditions = listOr(compensationPolicy.careConditions, [
+    'Cây chết trong quá trình chăm sóc',
+    'Cây bị thất lạc trong quá trình chăm sóc hoặc lưu giữ',
+  ]);
+  const transportConditions = listOr(compensationPolicy.transportConditions, [
+    'Cây bị thất lạc trong quá trình vận chuyển',
+    'Cây bị hư hỏng nghiêm trọng trong quá trình vận chuyển',
+  ]);
 
   // Fallback 9 standard clauses if empty
   const defaultClauses = [
@@ -357,16 +368,13 @@ export default function ContractDocument({ contractData, orderStatus }: { contra
             <div className="bg-white p-3 rounded-lg border border-[#ECE7FA]">
               <p className="font-bold text-[#1E1B2E] mb-1">Trong quá trình chăm sóc:</p>
               <ul className="list-disc list-inside space-y-0.5 text-[11.5px]">
-                <li>Cây suy yếu nghiêm trọng so với biên bản bàn giao ban đầu</li>
-                <li>Cây chết do lỗi kỹ thuật chăm sóc của Nhà vườn</li>
-                <li>Cây bị thất lạc trong thời gian lưu giữ tại vườn</li>
+                {careConditions.map((c) => <li key={c}>{c}</li>)}
               </ul>
             </div>
             <div className="bg-white p-3 rounded-lg border border-[#ECE7FA]">
               <p className="font-bold text-[#1E1B2E] mb-1">Trong quá trình vận chuyển:</p>
               <ul className="list-disc list-inside space-y-0.5 text-[11.5px]">
-                <li>Cây bị dập gãy ngọn, hư hỏng nặng khi giao nhận</li>
-                <li>Cây bị thất lạc trong quá trình vận chuyển</li>
+                {transportConditions.map((c) => <li key={c}>{c}</li>)}
               </ul>
             </div>
           </div>

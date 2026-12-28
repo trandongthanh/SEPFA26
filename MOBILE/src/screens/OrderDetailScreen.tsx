@@ -86,6 +86,18 @@ const READ_END_SLACK = 24; // còn cách đáy hợp đồng chừng này (px) t
 const DISPUTE_REASON_MAX = 100;
 const DISPUTE_DESCRIPTION_MAX = 4000;
 
+// Mục V hợp đồng đọc danh sách từ BE (compensationPolicy); BE không trả thì dùng chữ dự phòng theo BR-35.
+const CARE_CONDITIONS_FALLBACK = [
+  'Cây chết trong quá trình chăm sóc',
+  'Cây bị thất lạc trong quá trình chăm sóc hoặc lưu giữ',
+];
+const TRANSPORT_CONDITIONS_FALLBACK = [
+  'Cây bị thất lạc trong quá trình vận chuyển',
+  'Cây bị hư hỏng nghiêm trọng trong quá trình vận chuyển',
+];
+const contractConditions = (v: unknown, fallback: string[]) =>
+  (Array.isArray(v) && v.length > 0 ? v.map(String) : fallback).map((c) => `• ${c}`).join('\n');
+
 const STATUS_MAP: Record<string, { label: string; color: string; bg: string }> = {
   DRAFT: { label: 'Đơn nháp', color: '#718096', bg: '#EDF2F7' },
   PENDING_PROVIDER: { label: 'Chờ nhà vườn duyệt', color: '#D69E2E', bg: '#FEFCBF' },
@@ -2667,11 +2679,11 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
                         </Text>
                         <View style={styles.compensationSubCard}>
                           <Text style={styles.compensationSubTitle}>Trong quá trình chăm sóc:</Text>
-                          <Text style={styles.compensationSubText}>• Cây suy yếu nghiêm trọng so với biên bản bàn giao ban đầu{'\n'}• Cây chết do lỗi kỹ thuật chăm sóc của Nhà vườn{'\n'}• Cây bị thất lạc trong thời gian lưu giữ tại vườn</Text>
+                          <Text style={styles.compensationSubText}>{contractConditions(contractData.compensationPolicy?.careConditions, CARE_CONDITIONS_FALLBACK)}</Text>
                         </View>
                         <View style={styles.compensationSubCard}>
                           <Text style={styles.compensationSubTitle}>Trong quá trình vận chuyển:</Text>
-                          <Text style={styles.compensationSubText}>• Cây bị dập gãy ngọn, hư hỏng nặng khi giao nhận{'\n'}• Cây bị thất lạc trong quá trình vận chuyển</Text>
+                          <Text style={styles.compensationSubText}>{contractConditions(contractData.compensationPolicy?.transportConditions, TRANSPORT_CONDITIONS_FALLBACK)}</Text>
                         </View>
                       </View>
                     </View>
