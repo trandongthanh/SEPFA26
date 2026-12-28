@@ -1802,6 +1802,8 @@ export class OrdersService {
       basePriceSnapshot: order.basePriceSnapshot,
       plantCount: order.plantCount,
       provisionalTotal: order.provisionalTotal,
+      // Phí 6% khách trả thêm — cùng công thức với lúc thu tiền, để hợp đồng in đúng tổng.
+      customerFee: customerFeeFor(BigInt(order.provisionalTotal)).toString(),
       pickupFeeSnapshot: order.pickupFeeSnapshot,
       durationDaysSnapshot: order.durationDaysSnapshot,
       reportFrequencySnapshot: order.reportFrequencySnapshot,

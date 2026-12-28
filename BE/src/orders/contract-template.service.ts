@@ -37,6 +37,8 @@ export interface ContractPricing {
   basePricePerPlant: string;
   plantCount: number;
   provisionalTotal: string;
+  // Phí dịch vụ khách trả thêm (6% giá gói). null = hợp đồng cũ, lúc ký chưa ghi phí này.
+  customerFee: string | null;
   pickupFee: string;
   grandTotal: string;
 }
@@ -133,8 +135,10 @@ export class ContractTemplateService {
 
       'Điều 6 – Quyền từ chối nhận cây: '
         + 'Nếu cây hoặc tình trạng thực tế khác biệt đáng kể so với ảnh ban đầu hoặc nội dung đã trao đổi qua video call, '
-        + 'Bên B có quyền từ chối nhận cây và hủy đơn. Phí dịch vụ đã thanh toán sẽ được hoàn lại cho Bên A; '
-        + 'phí vận chuyển do Bên A chịu.',
+        + 'Bên B có quyền từ chối nhận cây và phải ghi lý do kèm ảnh trên hệ thống. '
+        + 'Nếu từ chối một phần, Bên A được hoàn giá gói và phí nền tảng của những cây bị từ chối. '
+        + 'Nếu từ chối toàn bộ cây và có đủ bằng chứng, đơn được hủy, Bên B giữ phí vận chuyển và Bên A được hoàn phần còn lại. '
+        + 'Nếu Bên B tự hủy đơn hoặc không có đủ bằng chứng, Bên A được hoàn 100% số tiền đã thanh toán.',
 
       'Điều 7 – Báo cáo định kỳ: '
         + 'Bên B có nghĩa vụ gửi báo cáo tình trạng cây định kỳ theo tần suất ghi trong gói dịch vụ, '
@@ -233,8 +237,13 @@ export class ContractTemplateService {
       initialPhotos: p.initialPhotos ?? [],
     }));
 
+    // Phí 6% chỉ in khi bản chụp có ghi (hợp đồng tạo từ 28/12/2026). Hợp đồng cũ giữ nguyên số đã ký.
+    const customerFee =
+      (agreement.termsSnapshot.customerFee as string | undefined) ?? null;
     const grandTotal = (
-      BigInt(order.provisionalTotal) + BigInt(order.pickupFeeSnapshot)
+      BigInt(order.provisionalTotal) +
+      BigInt(customerFee ?? 0) +
+      BigInt(order.pickupFeeSnapshot)
     ).toString();
 
     const clauses = (agreement.termsSnapshot.clauses as string[] | undefined)
@@ -283,6 +292,7 @@ export class ContractTemplateService {
         basePricePerPlant: order.basePriceSnapshot,
         plantCount: order.plantCount,
         provisionalTotal: order.provisionalTotal,
+        customerFee,
         pickupFee: order.pickupFeeSnapshot,
         grandTotal,
       },
@@ -431,6 +441,7 @@ export class ContractTemplateService {
     <tr><td style="${TH}">Giá gói / cây</td><td style="${TD} text-align:right;">${fmtMoney(data.pricing.basePricePerPlant)} ₫</td></tr>
     <tr><td style="${TH}">Số lượng cây</td><td style="${TD} text-align:right;">${data.pricing.plantCount}</td></tr>
     <tr><td style="${TH}">Phí dịch vụ tạm tính</td><td style="${TD} text-align:right;">${fmtMoney(data.pricing.provisionalTotal)} ₫</td></tr>
+    ${data.pricing.customerFee !== null ? `<tr><td style="${TH}">Phí nền tảng (6%)</td><td style="${TD} text-align:right;">${fmtMoney(data.pricing.customerFee)} ₫</td></tr>` : ''}
     <tr><td style="${TH}">Phí vận chuyển</td><td style="${TD} text-align:right;">${fmtMoney(data.pricing.pickupFee)} ₫</td></tr>
     <tr style="background:#fef9e7;"><td style="${TH} font-weight:700;">TỔNG CỘNG</td><td style="${TD} text-align:right;font-weight:700;color:#c0392b;font-size:16px;">${fmtMoney(data.pricing.grandTotal)} ₫</td></tr>
   </table>

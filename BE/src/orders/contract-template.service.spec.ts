@@ -176,4 +176,16 @@ describe('ContractTemplateService — gói chi tiết', () => {
     expect(data.contractHtml).toContain('3.000.000');
     expect(data.contractHtml).not.toContain('120%');
   });
+
+  it('bản chụp có phí 6% → tổng cộng gồm phí; hợp đồng cũ giữ nguyên số đã ký', () => {
+    const moi = build({ customerFee: '12000' });
+    expect(moi.pricing.customerFee).toBe('12000');
+    expect(moi.pricing.grandTotal).toBe('272000');
+    expect(moi.contractHtml).toContain('Phí nền tảng (6%)');
+
+    const cu = build({});
+    expect(cu.pricing.customerFee).toBeNull();
+    expect(cu.pricing.grandTotal).toBe('260000');
+    expect(cu.contractHtml).not.toContain('Phí nền tảng (6%)');
+  });
 });

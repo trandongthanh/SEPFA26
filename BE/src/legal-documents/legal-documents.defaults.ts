@@ -131,9 +131,9 @@ export const DEFAULT_LEGAL_DOCUMENTS: Record<
         isActive: true,
       },
       {
-        title: '9. Thanh toán & Cổng VNPay',
+        title: '9. Thanh toán',
         content:
-          'Mọi giao dịch trên LanCare Hub được xử lý bảo mật thông qua cổng thanh toán VNPay. Khách hàng thanh toán trước 100% giá trị hợp đồng dịch vụ. Số tiền này sẽ được LanCare Hub giữ (Tạm giữ/Escrow) và chỉ giải ngân cho Nhà vườn sau khi dịch vụ hoàn tất thành công (Check-out).',
+          'Khách hàng thanh toán trước 100% giá trị đơn bằng mã VietQR, hệ thống xác nhận tiền qua SePay. LanCare Hub giữ khoản tiền này và chỉ chi cho Nhà vườn sau khi đơn kết thúc.',
         iconKey: 'credit-card',
         highlightVariant: 'NONE',
         sortOrder: 9,
@@ -142,7 +142,7 @@ export const DEFAULT_LEGAL_DOCUMENTS: Record<
       {
         title: '10. Phí nền tảng (Platform Fee)',
         content:
-          'LanCare Hub thu phí nền tảng cố định là **18%** trên tổng giá trị mỗi giao dịch thành công. Khoản phí này được khấu trừ trực tiếp từ khoản thanh toán chuyển cho Nhà vườn. Phí này bao gồm phí duy trì hệ thống, dịch vụ khách hàng, xử lý thanh toán và hỗ trợ giải quyết tranh chấp.',
+          'Khách hàng trả thêm **6%** trên giá gói. Nhà vườn chịu **12%** trên giá gói, trừ khi nhận tiền. Phí lấy cây không tính phí nền tảng. Dịch vụ phát sinh áp dụng cùng mức phí.',
         iconKey: null,
         highlightVariant: 'NONE',
         sortOrder: 10,
@@ -151,7 +151,7 @@ export const DEFAULT_LEGAL_DOCUMENTS: Record<
       {
         title: '11. Chính sách Hoàn tiền',
         content:
-          'Khách hàng được hoàn tiền 100% nếu hủy lịch trước khi Nhà vườn Check-in tiếp nhận cây. Sau khi Check-in, số tiền hoàn lại sẽ được tính theo tỷ lệ dịch vụ thực tế đã thực hiện trừ đi chi phí phát sinh (nếu có).',
+          'Khách hàng được hoàn 100% nếu hủy sớm hơn 3 giờ trước giờ hẹn lấy cây, hoặc nếu Nhà vườn không tới lấy cây hay tự hủy đơn. Nhà vườn được giữ phí lấy cây nếu Khách hàng hủy trong 3 giờ cuối, vắng mặt, không giao cây, hoặc nếu Nhà vườn từ chối toàn bộ cây và có đủ bằng chứng. Khi nhận cây về sớm, Khách hàng được hoàn phần tiền của những ngày chưa chăm.',
         iconKey: null,
         highlightVariant: 'NONE',
         sortOrder: 11,
@@ -214,7 +214,7 @@ export const DEFAULT_LEGAL_DOCUMENTS: Record<
         content:
           'LanCare Hub chỉ chia sẻ thông tin cần thiết trong các trường hợp sau:\n\n' +
           '- **Giữa Khách hàng và Nhà cung cấp:** Chia sẻ thông tin liên lạc và địa chỉ (đối với dịch vụ tận nơi) khi một lịch hẹn được xác nhận.\n' +
-          '- **Với đối tác thanh toán VNPay:** Chỉ chia sẻ mã giao dịch và số tiền để thực hiện việc thanh toán an toàn.\n' +
+          '- **Với đối tác thanh toán SePay:** Chỉ chia sẻ mã giao dịch và số tiền để thực hiện việc thanh toán an toàn.\n' +
           '- **Yêu cầu pháp lý:** Khi có yêu cầu hợp pháp từ cơ quan nhà nước có thẩm quyền.',
         iconKey: 'share',
         highlightVariant: 'NONE',
