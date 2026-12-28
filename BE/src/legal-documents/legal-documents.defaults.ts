@@ -107,7 +107,7 @@ export const DEFAULT_LEGAL_DOCUMENTS: Record<
       {
         title: '6. Gắn cờ "Rủi ro cao" (High Risk Flag)',
         content:
-          'Nhà vườn có quyền gắn cờ "Rủi ro cao" trong bước Check-in nếu phát hiện cây lan đang trong tình trạng nguy kịch (bệnh lý nặng, thối nhũn lan rộng, rễ hỏng hoàn toàn). Khi cờ này được kích hoạt, Khách hàng phải xác nhận đồng ý miễn trừ một phần hoặc toàn bộ trách nhiệm bồi thường cho Nhà vườn nếu cây không thể phục hồi, trước khi dịch vụ bắt đầu.',
+          'Khi nhận cây, Nhà vườn đánh giá Lá, Thân/giả hành và Rễ của từng chậu; bộ phận bị đánh giá Xấu được gắn cờ rủi ro kèm ảnh cận cảnh và ghi vào biên bản nhận cây. Khách hàng xem biên bản trước khi đồng ý và được giữ lại các chậu bị gắn cờ. Bộ phận đã ghi cờ rủi ro không tính là lỗi của Nhà vườn; cây chết, cây thất lạc và các bộ phận khác vẫn xử lý theo hợp đồng.',
         iconKey: 'warning',
         highlightVariant: 'WARNING',
         sortOrder: 6,
