@@ -137,6 +137,7 @@ export const HandoverRecordSheet: React.FC<Props> = ({
     stemCondition?: string | null;
     rootCondition?: string | null;
     riskParts?: string[] | null;
+    rejectReason?: string | null;
     photos?: Array<{ photoUrl: string; caption?: string | null; evidenceType?: string | null }>;
   }>;
   // Biên bản trả cây: chỉ cây vườn đã nhận chăm — cây bị từ chối lúc nhận vẫn ở nhà khách, không có gì để trả.
@@ -387,7 +388,13 @@ export const HandoverRecordSheet: React.FC<Props> = ({
                     Cây này bạn giữ lại, không tính tiền.
                   </Text>
                 ) : kind === 'IN' && plant.handoverDecision === 'REJECT' ? (
-                  <Text style={[styles.note, { color: TONES.bad.fg }]}>Cây này vườn không nhận, không tính tiền.</Text>
+                  <Text style={[styles.note, { color: TONES.bad.fg }]}>
+                    Vườn không nhận cây này
+                    {a?.rejectReason
+                      ? `: ${({ POOR_CONDITION: 'cây yếu', WRONG_PLANT: 'không đúng cây bạn đăng', CANNOT_CARE: 'vườn không chăm được' } as Record<string, string>)[a.rejectReason] ?? a.rejectReason}`
+                      : ''}
+                    . Không tính tiền.
+                  </Text>
                 ) : null}
               </View>
             );

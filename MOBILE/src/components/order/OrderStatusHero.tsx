@@ -7,6 +7,13 @@ import { SchedulePoint, SchedulePointText, pickupSchedule } from './PickupSchedu
 import { customerCancelKind } from './CustomerCancelSection';
 import { keepTime, nextActionDue } from './NextActionBox';
 
+// Lý do vườn từ chối cây (BE rejectReason).
+const REJECT_REASON_LABEL: Record<string, string> = {
+  POOR_CONDITION: 'Cây yếu',
+  WRONG_PLANT: 'Không đúng cây bạn đăng',
+  CANNOT_CARE: 'Vườn không chăm được',
+};
+
 /**
  * Thẻ trạng thái đầu màn chi tiết đơn cho chặng ký → thanh toán → lấy cây → bàn giao:
  * chip trạng thái + hạn, tiêu đề việc cần làm, phần riêng của từng bước, thanh 5 bước.
@@ -322,7 +329,14 @@ export const OrderStatusHero: React.FC<Props> = ({ order, payAmount, onOpenRecor
         <>
           {rejected.length > 0 && (
             <Text style={[styles.note, { color: TONES.bad.fg }]} maxFontSizeMultiplier={MAX_SCALE}>
-              Không nhận: {rejected.map((p) => p.name).join(', ')} (không tính tiền).
+              Không nhận: {rejected
+                .map((p) => {
+                  const r =
+                    order.handover?.assessments?.find((a) => a.plantId === p.id)?.rejectReason ?? p.rejectReason;
+                  return r ? `${p.name} (${REJECT_REASON_LABEL[r] ?? r})` : p.name;
+                })
+                .join(', ')}
+              . Không tính tiền.
             </Text>
           )}
           {keptByMe.length > 0 && (

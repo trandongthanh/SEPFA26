@@ -53,6 +53,8 @@ export interface OrderPlantItem {
   riskParts?: string[] | null;
   // CUSTOMER = bạn giữ lại cây gắn cờ khi xác nhận biên bản (handoverDecision thành REJECT, không tính tiền).
   excludedBy?: 'CUSTOMER' | null;
+  // Lý do vườn từ chối cây lúc nhận (BE f7c3a95): POOR_CONDITION | WRONG_PLANT | CANNOT_CARE; cây không bị từ chối = null.
+  rejectReason?: string | null;
 }
 
 /**
@@ -140,10 +142,13 @@ export interface OrderItem {
       stemCondition?: string | null;
       rootCondition?: string | null;
       riskParts?: string[] | null;
+      rejectReason?: string | null;
       photos?: Array<{ photoUrl: string; caption?: string | null; evidenceType?: string | null }>;
     }>;
   } | null;
   handoverStatus?: string | null;
+  // Khiếu nại phí lấy cây của đơn huỷ (BE f7c3a95); đơn không có phí lấy cây bị giữ = null.
+  pickupFeeComplaint?: OrderPickupFeeComplaint | null;
   returnHandover?: {
     status: string;
     customerConfirmDueAt?: string;
@@ -337,6 +342,18 @@ export interface Abandonment {
   note: string | null;
   plantHoldUntil: string | null;
   plantsCollectedAt: string | null;
+}
+
+export interface OrderPickupFeeComplaint {
+  // null = chưa gửi khiếu nại.
+  status: 'OPEN' | 'UPHELD' | 'REJECTED' | null;
+  dueAt: string;
+  canOpen: boolean;
+  reason: string | null;
+  photoUrls: string[];
+  createdAt: string | null;
+  resolutionNote: string | null;
+  resolvedAt: string | null;
 }
 
 export interface OrderDeadlines {

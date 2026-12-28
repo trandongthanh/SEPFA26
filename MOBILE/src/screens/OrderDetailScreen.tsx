@@ -49,6 +49,7 @@ import {
 } from '../components/order/OrderStatusHero';
 import { NextActionBox } from '../components/order/NextActionBox';
 import { CancelledOrderCard } from '../components/order/CancelledOrderCard';
+import { PickupFeeComplaintSection } from '../components/order/PickupFeeComplaintSection';
 import { EarlyReturnSection } from '../components/order/EarlyReturnSection';
 import { AbandonedOrderCard } from '../components/order/AbandonedOrderCard';
 import { ReturnAbsenceSection } from '../components/order/ReturnAbsenceSection';
@@ -973,6 +974,13 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
 
         {/* Đơn đã huỷ: vì sao, ai huỷ, được hoàn bao nhiêu — tự ẩn với trạng thái khác */}
         <CancelledOrderCard order={order} />
+        {order.status === 'CANCELLED' && (
+          <PickupFeeComplaintSection
+            orderId={order.id}
+            complaint={order.pickupFeeComplaint}
+            onSent={() => fetchDetail()}
+          />
+        )}
 
         {/* Bị nhà vườn báo vắng lúc trả cây: chọn giờ giao lại / chờ quản trị viên (BE returnSchedule) */}
         <ReturnAbsenceSection order={order} onChanged={() => fetchDetail()} />

@@ -29,9 +29,13 @@ const CUSTOMER_COPY: Record<string, [string, string]> = {
     'Vườn tới nhưng không gặp bạn',
     'Vườn đã tới đúng hẹn và gửi ảnh tại chỗ. Vườn giữ phí lấy cây, phần còn lại được hoàn đủ.',
   ],
+  PLANTS_REJECTED: [
+    'Vườn không nhận cây vì tình trạng cây',
+    'Vườn khám từng cây, ghi cây yếu hoặc không đúng cây bạn đăng, kèm ảnh tại chỗ. Vườn giữ phí lấy cây, phần còn lại được hoàn đủ.',
+  ],
   PROVIDER_CANNOT_SERVE: [
     'Vườn không nhận được cây',
-    'Vườn khám xong và không nhận cây nào. Bạn được hoàn đủ, kể cả phí lấy cây.',
+    'Vườn không nhận cây nào. Bạn được hoàn đủ, kể cả phí lấy cây.',
   ],
   CUSTOMER_DECLINED: [
     'Bạn không giao cây',
@@ -82,6 +86,13 @@ export const CancelledOrderCard: React.FC<Props> = ({ order }) => {
           (['Mọi cây vườn nhận đều kèm rủi ro', 'Bạn không giao cây nên được hoàn đủ, kể cả phí lấy cây.'] as const)
         : CUSTOMER_COPY[code] ?? ['Đơn đã bị huỷ', ''];
   const by = order.cancelledBy ? WHO[order.cancelledBy] : null;
+  // Không giao / im lặng mà vườn không có ảnh khám gần nhà bạn → BE hoàn đủ (declineRefund).
+  const sFull = order.settlement;
+  const fullBack =
+    (code === 'CUSTOMER_DECLINED' || code === 'CONFIRM_TIMEOUT') &&
+    !!sFull &&
+    toNumber(sFull.refundAmount) >= toNumber(sFull.packageAmount) + toNumber(sFull.customerFee) + toNumber(sFull.pickupFee);
+  const detailText = fullBack ? 'Vườn không có ảnh khám nào chụp gần nhà bạn nên bạn được hoàn đủ, kể cả phí lấy cây.' : detail;
   const meta = [formatDateTime(order.cancelledAt), by].filter(Boolean).join(' · ');
   // Câu hệ thống ghi đã nằm trong tiêu đề → chỉ hiện ghi chú người bấm huỷ tự gõ.
   const note = order.cancelledBy && order.cancelledBy !== 'SYSTEM' ? order.cancelReason?.trim() : null;
@@ -107,7 +118,7 @@ export const CancelledOrderCard: React.FC<Props> = ({ order }) => {
       <View style={styles.body}>
         <Text style={styles.lbl}>Lý do</Text>
         <Text style={styles.reasonTitle}>{title}</Text>
-        {detail ? <Text style={styles.reasonText}>{detail}</Text> : null}
+        {detailText ? <Text style={styles.reasonText}>{detailText}</Text> : null}
         {!CUSTOMER_COPY[code] && code !== 'PROVIDER_NO_SHOW' && order.cancelReason ? (
           <Text style={styles.reasonText}>{order.cancelReason}</Text>
         ) : null}
