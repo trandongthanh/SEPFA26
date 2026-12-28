@@ -113,44 +113,53 @@ export class ContractTemplateService {
     return [
       scopeClause,
 
-      'Điều 2 – Xác nhận tiếp nhận cây tại địa điểm bàn giao: '
-        + 'Bên B (Nhà vườn) xác nhận cây do Bên A (Khách hàng) giao nhận tại địa chỉ đã hẹn đúng với thực tế hình ảnh chụp ban đầu '
-        + 'và video call khảo sát trước đó — bao gồm tên cây, loài cây, số lượng và hiện trạng tại thời điểm bàn giao.',
+      'Điều 2 – Biên bản nhận cây: '
+        + 'Khi nhận cây tại địa chỉ đã hẹn, Bên B đánh giá từng chậu (lá, thân/giả hành, rễ), ghi cờ rủi ro nếu có '
+        + 'và chụp ảnh minh chứng trên hệ thống LanCare Hub. '
+        + 'Biên bản nhận cây đã được Bên A đồng ý là căn cứ về tình trạng cây khi bắt đầu chăm sóc. '
+        + 'Bên A được giữ lại các chậu bị gắn cờ rủi ro.',
 
       'Điều 3 – Trách nhiệm trong quá trình vận chuyển: '
         + 'Trong quá trình vận chuyển cây (từ địa chỉ nhận về vườn và khi bàn giao trả cây), nếu xảy ra tình trạng cây bị thất lạc '
         + `hoặc hư hỏng dẫn đến hậu quả nghiêm trọng, Bên B sẽ chịu bồi thường tối đa bằng ${COMPENSATION_PERCENT} giá trị khai báo của cây (cây không khai giá: tối đa 2 lần giá gói).`,
 
       'Điều 4 – Trách nhiệm trong quá trình chăm sóc: '
-        + 'Trong suốt thời gian chăm sóc tại nhà vườn, nếu xảy ra bất kỳ tình trạng nào sau đây: '
-        + '(a) Cây suy yếu hơn so với thời điểm tiếp nhận bàn giao; '
-        + '(b) Cây chết; '
-        + '(c) Cây bị thất lạc '
-        + `— Bên B sẽ chịu trách nhiệm bồi thường cho Bên A với mức tối đa bằng ${COMPENSATION_PERCENT} giá trị khai báo của cây `
-        + 'đã được hai bên thống nhất tại thời điểm ký hợp đồng (cây không khai giá: tối đa 2 lần giá gói).',
+        + 'Trong thời gian chăm sóc tại nhà vườn: '
+        + '(a) Cây suy yếu hơn so với biên bản nhận cây do lỗi chăm sóc: Bên B hoàn tiền công chăm sóc của cây đó; '
+        + '(b) Cây chết hoặc bị thất lạc: Bên B hoàn tiền công chăm sóc của cây đó và bồi thường tối đa bằng '
+        + `${COMPENSATION_PERCENT} giá trị khai báo của cây (cây không khai giá: tối đa 2 lần giá gói). `
+        + 'Bộ phận đã ghi cờ rủi ro trong biên bản nhận cây không tính là lỗi của Bên B.',
 
       'Điều 5 – Cam kết của Bên A: '
         + 'Bên A cam kết cây, chủng loại, số lượng, giá trị khai báo, ảnh ban đầu và tình trạng thực tế '
         + 'khi bàn giao là trung thực và chính xác. Nếu thông tin không đúng sự thật, Bên A chịu mọi trách nhiệm phát sinh.',
 
       'Điều 6 – Quyền từ chối nhận cây: '
-        + 'Nếu cây hoặc tình trạng thực tế khác biệt đáng kể so với ảnh ban đầu hoặc nội dung đã trao đổi qua video call, '
-        + 'Bên B có quyền từ chối nhận cây và phải ghi lý do kèm ảnh trên hệ thống. '
+        + 'Bên B được từ chối nhận cây có bộ phận bị đánh giá Xấu hoặc không đúng cây Bên A đã đăng, '
+        + 'và phải ghi lý do kèm ảnh trên hệ thống. '
         + 'Nếu từ chối một phần, Bên A được hoàn giá gói và phí nền tảng của những cây bị từ chối. '
-        + 'Nếu từ chối toàn bộ cây và có đủ bằng chứng, đơn được hủy, Bên B giữ phí vận chuyển và Bên A được hoàn phần còn lại. '
-        + 'Nếu Bên B tự hủy đơn hoặc không có đủ bằng chứng, Bên A được hoàn 100% số tiền đã thanh toán.',
+        + 'Nếu từ chối toàn bộ cây vì lý do này, đơn được hủy, Bên B giữ phí vận chuyển và không bị tính lần hủy đơn. '
+        + 'Bên B cũng giữ phí vận chuyển khi Bên A vắng mặt hoặc không giao cây. '
+        + 'Bên B chỉ được giữ phí vận chuyển khi có ít nhất 1 ảnh chụp cách địa chỉ nhận cây không quá 500 m; '
+        + 'nếu không, Bên A được hoàn 100%. '
+        + 'Nếu Bên B tự hủy đơn hoặc không chăm sóc được cây, Bên A được hoàn 100% và Bên B bị tính 1 lần hủy đơn. '
+        + 'Bên A được khiếu nại khoản phí vận chuyển trong 3 ngày kể từ lúc hủy đơn; Ban quản trị so ảnh và phán quyết.',
 
       'Điều 7 – Báo cáo định kỳ: '
         + 'Bên B có nghĩa vụ gửi báo cáo tình trạng cây định kỳ theo tần suất ghi trong gói dịch vụ, '
-        + 'kèm hình ảnh minh chứng qua hệ thống LanCare Hub.',
+        + 'kèm hình ảnh minh chứng, trong khung nộp do hệ thống LanCare Hub mở cho mỗi kỳ. '
+        + 'Nếu các kỳ bị bỏ lỡ liên tiếp cộng lại từ 6 ngày trở lên, Bên A được chấm dứt hợp đồng và lấy cây về; '
+        + 'Bên B không được trả tiền công cho những ngày đó.',
 
       'Điều 8 – Giải quyết tranh chấp: '
-        + 'Hai bên ưu tiên trao đổi và cung cấp bằng chứng (ảnh ban đầu, video call, biên bản bàn giao) qua hệ thống LanCare Hub. '
-        + 'Mọi tranh chấp được xử lý theo quy trình tranh chấp của nền tảng. '
-        + 'Nếu không giải quyết được, hai bên có quyền khiếu nại lên Ban quản trị hoặc cơ quan có thẩm quyền.',
+        + 'Hai bên ưu tiên trao đổi và cung cấp bằng chứng (ảnh ban đầu, biên bản nhận cây, báo cáo định kỳ, biên bản trả cây) '
+        + 'qua hệ thống LanCare Hub. '
+        + 'Bên A được mở tranh chấp trong 48 giờ sau khi Bên B trả cây. '
+        + 'Hai bên có 3 ngày để thương lượng; quá hạn, Ban quản trị phán quyết cho từng chậu. '
+        + 'Nếu không đồng ý, hai bên có quyền khiếu nại lên cơ quan có thẩm quyền.',
 
       'Điều 9 – Hiệu lực hợp đồng: '
-        + 'Hợp đồng có hiệu lực kể từ khi cả hai bên ký xác nhận giao nhận cây trên hệ thống (chữ ký điện tử) '
+        + 'Hợp đồng có hiệu lực kể từ khi cả hai bên ký điện tử trên hệ thống LanCare Hub '
         + 'và có giá trị trong suốt thời gian thực hiện dịch vụ chăm sóc theo gói đã chọn.',
     ];
   }
@@ -162,7 +171,6 @@ export class ContractTemplateService {
       rate: COMPENSATION_RATE,
       ratePercent: COMPENSATION_PERCENT,
       careConditions: [
-        'Cây suy yếu hơn so với thời điểm tiếp nhận bàn giao',
         'Cây chết trong quá trình chăm sóc',
         'Cây bị thất lạc trong quá trình chăm sóc hoặc lưu giữ',
       ],
