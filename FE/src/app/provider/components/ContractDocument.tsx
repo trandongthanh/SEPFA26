@@ -114,7 +114,7 @@ export default function ContractDocument({ contractData, orderStatus }: { contra
     'Điều 3 – Trách nhiệm trong quá trình vận chuyển: Nếu xảy ra tình trạng cây bị thất lạc hoặc hư hỏng dẫn đến hậu quả nghiêm trọng trong quá trình vận chuyển giao nhận, Bên B cam kết bồi thường tối đa 100% giá trị khai báo của cây (cây không khai giá: tối đa 2 lần giá gói).',
     'Điều 4 – Trách nhiệm trong quá trình chăm sóc: Trong suốt thời gian chăm sóc tại nhà vườn, nếu cây bị suy yếu nặng, chết hoặc thất lạc do lỗi chăm sóc kỹ thuật, Bên B chịu trách nhiệm bồi thường cho Bên A mức tối đa bằng 100% giá trị khai báo của cây đã thống nhất (cây không khai giá: tối đa 2 lần giá gói).',
     'Điều 5 – Cam kết của Bên A: Bên A cam kết thông tin về cây, chủng loại, số lượng, giá trị khai báo và ảnh chụp ban đầu là hoàn toàn trung thực, chính xác.',
-    'Điều 6 – Quyền từ chối nhận cây: Bên B được từ chối nhận cây có bộ phận bị đánh giá Xấu hoặc không đúng cây Bên A đã đăng; khi từ chối hết cây vì lý do này, Bên B giữ phí lấy cây và không bị tính lần huỷ đơn. Bên B cũng giữ phí lấy cây khi Bên A vắng mặt hoặc không giao cây sau khi xem biên bản. Bên B chỉ được giữ phí lấy cây khi có ít nhất 1 ảnh chụp cách địa chỉ nhận cây không quá 500 m. Bên B không chăm sóc được cây thì hoàn Bên A 100% và bị tính 1 lần huỷ đơn. Bên A được khiếu nại khoản phí lấy cây trong 3 ngày kể từ lúc huỷ đơn; Ban quản trị so ảnh và phán quyết.',
+    'Điều 6 – Quyền từ chối nhận cây: Nếu cây hoặc tình trạng thực tế khác biệt đáng kể so với ảnh ban đầu hoặc nội dung đã trao đổi qua video call, Bên B có quyền từ chối nhận cây và phải ghi lý do kèm ảnh trên hệ thống. Nếu từ chối một phần, Bên A được hoàn giá gói và phí nền tảng của những cây bị từ chối. Nếu từ chối toàn bộ cây và có đủ bằng chứng, đơn được hủy, Bên B giữ phí vận chuyển và Bên A được hoàn phần còn lại. Nếu Bên B tự hủy đơn hoặc không có đủ bằng chứng, Bên A được hoàn 100% số tiền đã thanh toán.',
     'Điều 7 – Báo cáo định kỳ: Bên B có nghĩa vụ gửi báo cáo tình trạng cây định kỳ đúng tần suất thỏa thuận kèm hình ảnh minh chứng cụ thể qua Hệ thống LanCare Hub.',
     'Điều 8 – Giải quyết tranh chấp: Mọi tranh chấp được ưu tiên đối soát, hòa giải dựa trên hình ảnh ban đầu, video call và biên bản bàn giao lưu giữ trên LanCare Hub.',
     'Điều 9 – Hiệu lực hợp đồng: Hợp đồng điện tử có hiệu lực kể từ khi cả hai bên hoàn tất ký xác nhận điện tử trên hệ thống và có giá trị pháp lý theo Luật Giao dịch điện tử số 20/2023/QH15.',
@@ -310,6 +310,14 @@ export default function ContractDocument({ contractData, orderStatus }: { contra
               {Number(pricing.provisionalTotal || contractData.provisionalTotal || 0).toLocaleString('vi-VN')} VNĐ
             </span>
           </div>
+          {pricing.customerFee != null && (
+            <div className="flex justify-between items-center py-1">
+              <span className="text-gray-500">Phí nền tảng (6%):</span>
+              <span className="font-semibold text-gray-800">
+                {Number(pricing.customerFee).toLocaleString('vi-VN')} VNĐ
+              </span>
+            </div>
+          )}
           <div className="flex justify-between items-center py-1">
             <span className="text-gray-500">Phí vận chuyển giao nhận:</span>
             <span className="font-semibold text-gray-800">
