@@ -362,4 +362,19 @@ describe('LegalDocumentsService', () => {
     expect(restored.intro).toBe(DEFAULT_LEGAL_DOCUMENTS.TERMS.intro);
     expect(restored.sections).toHaveLength(12);
   });
+
+  it('mặc định TERMS mục 4 có 500 m và mục 5 dùng 2 giờ (không còn 24h)', () => {
+    const sec4 = DEFAULT_LEGAL_DOCUMENTS.TERMS.sections.find(
+      (s) => s.sortOrder === 4,
+    );
+    const sec5 = DEFAULT_LEGAL_DOCUMENTS.TERMS.sections.find(
+      (s) => s.sortOrder === 5,
+    );
+    expect(sec4).toBeDefined();
+    expect(sec4!.content).toContain('500 m');
+
+    expect(sec5).toBeDefined();
+    expect(sec5!.content).toContain('2 giờ');
+    expect(sec5!.content).not.toContain('24h');
+  });
 });

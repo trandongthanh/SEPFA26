@@ -82,12 +82,13 @@ export const DEFAULT_LEGAL_DOCUMENTS: Record<
       {
         title: '4. Yêu cầu bắt buộc về Hình ảnh',
         content:
-          'Để đảm bảo tính minh bạch và làm căn cứ giải quyết tranh chấp (nếu có), cả hai bên **BẮT BUỘC** phải chụp và tải lên hình ảnh tình trạng cây:\n\n' +
+          'Để đảm bảo tính minh bạch và làm căn cứ giải quyết tranh chấp (nếu có), các bên **BẮT BUỘC** chụp và tải lên hình ảnh tình trạng cây ở các bước nhận cây, báo cáo định kỳ và trả cây:\n\n' +
           '> **Quy chuẩn hình ảnh hợp lệ:**\n' +
           '> - Chụp rõ toàn bộ cây, bao gồm cả chậu và giá thể.\n' +
-          '> - Chụp cận cảnh (macro) các dấu hiệu bất thường (đốm lá, rễ hỏng, nấm bệnh) nếu có.\n' +
-          '> - Hình ảnh phải có metadata ghi nhận thời gian thực (hệ thống sẽ tự động trích xuất).\n' +
-          '> - Độ phân giải tối thiểu 1080p, ánh sáng rõ ràng.',
+          '> - Chụp cận cảnh bộ phận được đánh giá Xấu (lá, thân/giả hành, rễ).\n' +
+          '> - Ảnh nhận cây hoặc ảnh khi hủy đơn tại nhà khách phải chụp cách địa chỉ nhận cây không quá 500 m.\n' +
+          '> - Ảnh báo cáo định kỳ phải thấy mã kỳ do hệ thống cấp, viết cạnh thẻ chậu.\n' +
+          '> - Ảnh rõ nét, đủ ánh sáng.',
         iconKey: 'camera',
         highlightVariant: 'NONE',
         sortOrder: 4,
@@ -96,8 +97,8 @@ export const DEFAULT_LEGAL_DOCUMENTS: Record<
       {
         title: '5. Quy trình Check-in / Check-out',
         content:
-          '**Check-in (Bàn giao):** Quá trình dịch vụ chỉ chính thức bắt đầu khi Nhà vườn xác nhận đã nhận cây và hoàn tất tải lên hình ảnh Check-in trên ứng dụng. Khách hàng có 24h để khiếu nại về báo cáo Check-in của nhà vườn.\n\n' +
-          '**Check-out (Hoàn trả):** Dịch vụ kết thúc khi Nhà vườn thực hiện Check-out trên hệ thống kèm hình ảnh minh chứng, và Khách hàng xác nhận đã nhận lại cây an toàn.',
+          '**Nhận cây (Check-in):** Nhà vườn bắt đầu nhận cây từ 3 giờ trước giờ hẹn, tại địa chỉ hẹn, đánh giá từng chậu (lá, thân/giả hành, rễ) và chốt biên bản nhận cây kèm hình ảnh chụp tại chỗ. Khách hàng có **2 giờ** để đồng ý hoặc không đồng ý biên bản (tính từ giờ hẹn nếu biên bản được gửi sớm hơn). Sau khi khách đồng ý, Nhà vườn nộp tiền bảo đảm trong 2 giờ; dịch vụ chăm sóc chính thức bắt đầu khi hệ thống nhận đủ tiền bảo đảm.\n\n' +
+          '**Trả cây (Check-out):** Nhà vườn giao lại cây kèm hình ảnh minh chứng. Khách hàng xác nhận đã nhận lại cây hoặc mở tranh chấp trong **48 giờ**; quá hạn mà khách không phản hồi thì đơn tự hoàn tất.',
         iconKey: null,
         highlightVariant: 'NONE',
         sortOrder: 5,

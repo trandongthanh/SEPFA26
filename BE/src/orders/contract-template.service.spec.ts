@@ -188,4 +188,31 @@ describe('ContractTemplateService — gói chi tiết', () => {
     expect(cu.pricing.grandTotal).toBe('260000');
     expect(cu.contractHtml).not.toContain('Phí nền tảng (6%)');
   });
+
+  it('điều 4, 6, 9 và careConditions khớp luật BR', () => {
+    const clauses = service.generateClauses();
+
+    // Điều 4: cây suy yếu chỉ hoàn tiền công, không bồi thường giá trị cây
+    expect(clauses[3]).toContain('hoàn tiền công');
+    expect(clauses[3]).not.toContain('bất kỳ tình trạng nào sau đây');
+    expect(clauses[3]).toContain(
+      '(a) Cây suy yếu hơn so với biên bản nhận cây do lỗi chăm sóc: Bên B hoàn tiền công chăm sóc của cây đó',
+    );
+
+    // Điều 6: từ chối nhận cây, vắng mặt, ảnh 500 m, 1 lần hủy đơn, khiếu nại 3 ngày
+    expect(clauses[5]).toContain('500 m');
+    expect(clauses[5]).toContain('vắng mặt');
+    expect(clauses[5]).toContain('1 lần hủy đơn');
+    expect(clauses[5]).toContain('trong 3 ngày');
+
+    // Điều 9: hiệu lực từ khi hai bên ký điện tử
+    expect(clauses[8]).toContain('ký điện tử');
+
+    // careConditions còn đúng 2 dòng (chết / thất lạc), không còn "suy yếu"
+    const policy = service.generateCompensationPolicy();
+    expect(policy.careConditions).toHaveLength(2);
+    for (const cond of policy.careConditions) {
+      expect(cond.toLowerCase()).not.toContain('suy yếu');
+    }
+  });
 });
