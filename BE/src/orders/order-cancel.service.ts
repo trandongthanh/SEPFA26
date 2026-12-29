@@ -18,6 +18,7 @@ import {
 import { disburseHoldMs } from '../payments/settle-order';
 import { PaymentComponent } from '../payments/entities/payment-component.entity';
 import { ProviderProfile } from '../providers/entities/provider-profile.entity';
+import { canServeAcceptedOrders } from '../providers/provider-access';
 import { closeAddonsForCancel } from './addon-expiry';
 import {
   CANCEL_LABELS,
@@ -451,13 +452,16 @@ export class OrderCancelService {
     return order;
   }
 
-  // Load đơn với tư cách vườn của đơn — vườn chưa duyệt → 403, vườn khác → 404 (giống handover.service.ts).
+  // Load đơn với tư cách vườn của đơn — vườn bị Admin từ chối → 403, vườn khác → 404 (giống handover.service.ts).
   private async getOrderAsProvider(accountId: string, orderId: string) {
-    const provider = await this.providerRepo.findOne({ where: { accountId } });
+    const provider = await this.providerRepo.findOne({
+      where: { accountId },
+      relations: { account: true },
+    });
     if (!provider) {
       throw new NotFoundException('ORDER_NOT_FOUND');
     }
-    if (provider.verificationStatus !== 'APPROVED') {
+    if (!canServeAcceptedOrders(provider)) {
       throw new ForbiddenException('PROFILE_NOT_APPROVED');
     }
     const order = await this.orderRepo.findOne({

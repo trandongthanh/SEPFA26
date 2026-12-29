@@ -254,7 +254,7 @@ export class UpsertPackageDto {
     maxItems: SUITABLE_SPECIES_CODES_MAX,
     example: ['phalaenopsis-hybrid', 'dendrobium-anosmum'],
     description:
-      'Mã loại lan phù hợp lấy từ GET /orchid-species (trường code). Chỉ tham khảo, không chặn khách đặt',
+      'Mã loại lan phù hợp lấy từ GET /orchid-species (trường code). Phải khai ít nhất 1 loại ở đây hoặc ở customSpeciesNames. Chỉ tham khảo, không chặn khách đặt',
   })
   @IsOptional()
   @IsArray()

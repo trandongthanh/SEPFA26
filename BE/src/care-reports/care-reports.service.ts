@@ -25,6 +25,7 @@ import {
   type PackageCarePlan,
 } from '../providers/care-plan';
 import { ProviderProfile } from '../providers/entities/provider-profile.entity';
+import { canServeAcceptedOrders } from '../providers/provider-access';
 import { ServiceOrder } from '../orders/entities/service-order.entity';
 import { Plant } from '../orders/entities/plant.entity';
 import { CustomerProfile } from '../customers/entities/customer-profile.entity';
@@ -642,8 +643,11 @@ export class CareReportsService {
     if (role !== 'PROVIDER') {
       throw new ForbiddenException('PROVIDER_NOT_ALLOWED');
     }
-    const provider = await this.providerRepo.findOne({ where: { accountId } });
-    if (!provider || provider.verificationStatus !== 'APPROVED') {
+    const provider = await this.providerRepo.findOne({
+      where: { accountId },
+      relations: { account: true },
+    });
+    if (!provider || !canServeAcceptedOrders(provider)) {
       throw new ForbiddenException('PROVIDER_NOT_ALLOWED');
     }
     return provider;

@@ -82,7 +82,7 @@ export class ProvidersController {
   @ApiResponse({
     status: 400,
     description:
-      'CARE_TASK_DAY_OUT_OF_RANGE | CARE_TASK_INTERVAL_OUT_OF_RANGE | CARE_ENVIRONMENT_RANGE_INVALID | REPORT_FREQUENCY_OUT_OF_RANGE (tần suất báo cáo > số ngày gói) | ORCHID_SPECIES_NOT_FOUND',
+      'CARE_TASK_DAY_OUT_OF_RANGE | CARE_TASK_INTERVAL_OUT_OF_RANGE | CARE_ENVIRONMENT_RANGE_INVALID | REPORT_FREQUENCY_OUT_OF_RANGE (tần suất báo cáo > số ngày gói) | SUITABLE_SPECIES_REQUIRED (chưa khai loại lan nào) | ORCHID_SPECIES_NOT_FOUND',
   })
   createPackage(
     @CurrentUser() user: CurrentUserData,
@@ -118,7 +118,7 @@ export class ProvidersController {
   @ApiResponse({
     status: 400,
     description:
-      'CARE_TASK_DAY_OUT_OF_RANGE | CARE_TASK_INTERVAL_OUT_OF_RANGE | CARE_ENVIRONMENT_RANGE_INVALID | REPORT_FREQUENCY_OUT_OF_RANGE (tần suất báo cáo > số ngày gói) | ORCHID_SPECIES_NOT_FOUND',
+      'CARE_TASK_DAY_OUT_OF_RANGE | CARE_TASK_INTERVAL_OUT_OF_RANGE | CARE_ENVIRONMENT_RANGE_INVALID | REPORT_FREQUENCY_OUT_OF_RANGE (tần suất báo cáo > số ngày gói) | SUITABLE_SPECIES_REQUIRED (chưa khai loại lan nào) | ORCHID_SPECIES_NOT_FOUND',
   })
   updatePackage(
     @CurrentUser() user: CurrentUserData,

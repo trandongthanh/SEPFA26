@@ -51,6 +51,7 @@ describe('Care reports (e2e)', () => {
   // Đi hết luồng nhận cây bằng API thật → đơn IN_CARE (giống order-return.e2e-spec).
   const toInCare = async (
     actors: { customer?: OrderActor; provider?: OrderProvider } = {},
+    beforeHandover?: (c: Ctx) => Promise<unknown>,
   ): Promise<Ctx> => {
     const customer = actors.customer ?? (await seed.customer());
     const provider = actors.provider ?? (await seed.provider());
@@ -63,6 +64,7 @@ describe('Care reports (e2e)', () => {
     await postOrder(`${id}/agreement/sign`, customer.auth).expect(200);
     await postOrder(`${id}/agreement/sign`, provider.auth).expect(200);
     await seed.webhook(order.orderCode, order.amountDue).expect(200);
+    await beforeHandover?.({ customer, provider, order });
     await postOrder(`${id}/handover/start`, provider.auth).expect(201);
     for (const plantId of order.plantIds) {
       await postOrder(
@@ -146,6 +148,114 @@ describe('Care reports (e2e)', () => {
       .expect(200);
     return { Authorization: `Bearer ${res.body.accessToken as string}` };
   };
+
+  describe('vườn sửa hồ sơ khi đang có đơn', () => {
+    // Vườn mẫu được duyệt bằng SQL nên tài khoản còn PENDING; Admin duyệt thật thì tài khoản thành ACTIVE.
+    const inCareWithActiveAccount = async () => {
+      const c = await toInCare();
+      await ctx.dataSource.query(
+        `UPDATE accounts SET status = 'ACTIVE' WHERE id = $1`,
+        [c.provider.accountId],
+      );
+      return c;
+    };
+
+    const updateProfile = (auth: Auth) =>
+      request(http)
+        .put(`${API}/providers/me/profile`)
+        .set(auth)
+        .send({ dateOfBirth: '01/01/1990' })
+        .expect(200);
+
+    it('tự sửa ngày sinh → chờ duyệt lại: đơn đang chăm vẫn báo cáo và trả cây được, đơn mới không nhận được', async () => {
+      const c = await inCareWithActiveAccount();
+      const profile = await updateProfile(c.provider.auth);
+      expect(profile.body.verificationStatus).toBe('PENDING');
+
+      await submit(c.provider.auth, reportBody(c)).expect(201);
+
+      const next = await seed.draftOrder(c.customer, c.provider);
+      await ctx.dataSource.query(
+        `UPDATE service_orders SET status = 'PENDING_PROVIDER' WHERE id = $1`,
+        [next.orderId],
+      );
+      const accepted = await postOrder(
+        `${next.orderId}/negotiation/respond`,
+        c.provider.auth,
+        { response: 'ACCEPT' },
+      ).expect(403);
+      expect(accepted.body.message).toBe('PROFILE_NOT_APPROVED');
+
+      await shiftCare(c.order.orderId, 31);
+      await postOrder(
+        `${c.order.orderId}/return/start`,
+        c.provider.auth,
+      ).expect(200);
+    });
+
+    it('sửa hồ sơ trước giờ nhận cây → nhận cây, nộp bảo đảm, dịch vụ thêm, trả lời phản ánh, huỷ đơn đều không bị chặn vì hồ sơ', async () => {
+      const openAccountThenEdit = async (c: Ctx) => {
+        await ctx.dataSource.query(
+          `UPDATE accounts SET status = 'ACTIVE' WHERE id = $1`,
+          [c.provider.accountId],
+        );
+        await updateProfile(c.provider.auth);
+      };
+      // Đi hết nhận cây với hồ sơ đang chờ duyệt lại; bước nào còn chặn thì toInCare đỏ ngay.
+      const c = await toInCare({}, openAccountThenEdit);
+      const id = c.order.orderId;
+
+      await postOrder(`${id}/addons`, c.provider.auth, {
+        title: 'Thay giá thể',
+        reason: 'Giá thể đã mục, rễ bắt đầu úng',
+        price: '100000',
+        photoUrls: ['https://example.com/re-ung.jpg'],
+      }).expect(201);
+
+      // Ba API dưới qua được cổng hồ sơ rồi mới dừng ở luật riêng của nó (không phải 403).
+      await postOrder(`${id}/security-deposit/qr`, c.provider.auth).expect(409);
+      await postOrder(`${id}/cancel`, c.provider.auth, {
+        reason: 'Thử',
+      }).expect(409);
+      const reply = await request(http)
+        .post(
+          `${API}/care-report-feedbacks/6f1c2d3e-4b5a-4c6d-8e7f-9a0b1c2d3e4f/reply`,
+        )
+        .set(c.provider.auth)
+        .send({
+          note: 'Đã kiểm tra lại cây',
+          photos: [
+            {
+              evidenceType: 'OVERVIEW',
+              photoUrl: 'https://example.com/tra-loi.jpg',
+            },
+          ],
+        })
+        .expect(404);
+      expect(reply.body.message).toBe('CARE_FEEDBACK_NOT_FOUND');
+    });
+
+    it('Admin từ chối rồi vườn nộp lại hồ sơ → chờ duyệt nhưng vẫn khoá báo cáo và trả cây', async () => {
+      const c = await inCareWithActiveAccount();
+      const admin = await adminAuth();
+      await request(http)
+        .post(`${API}/admin/providers/${c.provider.profileId}/verify`)
+        .set(admin)
+        .send({ decision: 'REJECTED', note: 'Giấy phép giả' })
+        .expect(201);
+      const profile = await updateProfile(c.provider.auth);
+      expect(profile.body.verificationStatus).toBe('PENDING');
+
+      const report = await submit(c.provider.auth, reportBody(c)).expect(403);
+      expect(report.body.message).toBe('PROVIDER_NOT_ALLOWED');
+      await shiftCare(c.order.orderId, 31);
+      const back = await postOrder(
+        `${c.order.orderId}/return/start`,
+        c.provider.auth,
+      ).expect(403);
+      expect(back.body.message).toBe('PROFILE_NOT_APPROVED');
+    });
+  });
 
   it('nộp kỳ 1 hợp lệ → server tự gán kỳ; chi tiết đơn đếm 1/5; khách xem thấy tên cây + ảnh', async () => {
     const c = await toInCare();

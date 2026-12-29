@@ -25,6 +25,7 @@ import { agreedServiceTotal } from '../payments/settlement';
 import type { PartCondition } from '../care-reports/care-report.constants';
 import { hasMonitoringRules } from '../providers/care-plan';
 import { ProviderProfile } from '../providers/entities/provider-profile.entity';
+import { canServeAcceptedOrders } from '../providers/provider-access';
 import {
   closeAddonsForCancel,
   closeAddonsForRejectedPlants,
@@ -1407,12 +1408,15 @@ export class HandoverService {
 
   // Load đơn với tư cách provider của đơn — người ngoài → 404, chống IDOR.
   private async getOrderAsProvider(accountId: string, orderId: string) {
-    const provider = await this.providerRepo.findOne({ where: { accountId } });
+    const provider = await this.providerRepo.findOne({
+      where: { accountId },
+      relations: { account: true },
+    });
     if (!provider) {
       throw new NotFoundException('ORDER_NOT_FOUND');
     }
-    // D10: vườn bị tước APPROVED (giấy phép giả...) không được tiếp tục bàn giao.
-    if (provider.verificationStatus !== 'APPROVED') {
+    // D10: vườn bị Admin từ chối (giấy phép giả...) không được tiếp tục bàn giao; vườn tự sửa hồ sơ thì vẫn làm tiếp.
+    if (!canServeAcceptedOrders(provider)) {
       throw new ForbiddenException('PROFILE_NOT_APPROVED');
     }
     const order = await this.orderRepo.findOne({
