@@ -715,7 +715,6 @@ export class DisputesService {
       ...view,
       isOverdue: isOverdue(dispute, now),
       resolvedByAccountId: dispute.resolvedByAccountId,
-      resolutionNote: dispute.resolutionNote,
       order: {
         id: order.id,
         orderCode: order.orderCode,
@@ -1220,6 +1219,8 @@ export class DisputesService {
       // Ngày dự kiến có kết quả khi đang chờ admin (hạn mềm).
       adminDueAt: dispute.adminDueAt,
       resolvedAt: dispute.resolvedAt,
+      // Lý do Admin ghi lúc phân xử — cả hai bên đọc được; hai bên tự thoả thuận hoặc khách rút → null.
+      resolutionNote: dispute.resolutionNote,
       plants: disputePlants.map((row) => {
         const plant = plantOf.get(row.plantId);
         return {

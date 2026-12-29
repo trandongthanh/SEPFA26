@@ -105,6 +105,7 @@ describe('PaymentClaimsService', () => {
       expect(view).toEqual({
         id: 'claim-1',
         orderId: 'order-1',
+        serviceOrderId: 'order-1',
         party: 'CUSTOMER',
         amount: '530000',
         transferredAt: new Date('2026-11-25T03:15:00.000Z'),
@@ -261,6 +262,7 @@ describe('PaymentClaimsService', () => {
           {
             id: 'claim-1',
             orderId: 'order-1',
+            serviceOrderId: 'order-1',
             party: 'CUSTOMER',
             amount: '530000',
             transferredAt: null,
