@@ -25,6 +25,7 @@ import { formatVnHourDay } from '../orders/return-deadlines';
 import { loadLaborFacts } from '../payments/settle-order';
 import { hasMonitoringRules } from '../providers/care-plan';
 import { ProviderProfile } from '../providers/entities/provider-profile.entity';
+import { canServeAcceptedOrders } from '../providers/provider-access';
 import { toFeedbackView } from './care-report-feedback.view';
 import { CreateCareReportFeedbackDto } from './dto/create-care-report-feedback.dto';
 import { QueryCareReportFeedbackDto } from './dto/query-care-report-feedback.dto';
@@ -1169,8 +1170,11 @@ export class CareReportFeedbacksService {
   }
 
   private async approvedProvider(accountId: string) {
-    const provider = await this.providerRepo.findOne({ where: { accountId } });
-    if (!provider || provider.verificationStatus !== 'APPROVED') {
+    const provider = await this.providerRepo.findOne({
+      where: { accountId },
+      relations: { account: true },
+    });
+    if (!provider || !canServeAcceptedOrders(provider)) {
       throw new ForbiddenException('PROVIDER_NOT_ALLOWED');
     }
     return provider;

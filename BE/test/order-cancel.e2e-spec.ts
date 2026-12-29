@@ -570,7 +570,7 @@ describe('Huỷ đơn trước khi nhận cây + các hạn tự chạy (e2e)', 
       expect(pub.body).not.toHaveProperty('cancelledOrderCount');
     });
 
-    it('đơn chưa nhận → 409 (dùng nút Từ chối); vườn khác → 404; vườn bị tước duyệt → 403; khách gọi route huỷ nhận cây → 403', async () => {
+    it('đơn chưa nhận → 409 (dùng nút Từ chối); vườn khác → 404; vườn bị Admin từ chối → 403; khách gọi route huỷ nhận cây → 403', async () => {
       const c = await to('PENDING_PROVIDER');
       const notAccepted = await post(`${c.id}/cancel`, c.provider.auth, {
         reason: 'Thử',
@@ -586,7 +586,7 @@ describe('Huỷ đơn trước khi nhận cây + các hạn tự chạy (e2e)', 
       }).expect(403);
 
       await sql(
-        `UPDATE provider_profiles SET verification_status = 'PENDING' WHERE id = $1`,
+        `UPDATE provider_profiles SET verification_status = 'REJECTED' WHERE id = $1`,
         [c.provider.profileId],
       );
       const unapproved = await post(`${c.id}/cancel`, c.provider.auth, {

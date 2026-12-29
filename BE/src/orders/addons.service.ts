@@ -14,6 +14,7 @@ import { formatVnd } from '../notifications/notification.constants';
 import { NotificationsService } from '../notifications/notifications.service';
 import { customerFeeFor } from '../payments/settlement';
 import { ProviderProfile } from '../providers/entities/provider-profile.entity';
+import { canServeAcceptedOrders } from '../providers/provider-access';
 import { expireAddon, expireOverdueAddons } from './addon-expiry';
 import { refundPaidAddon } from './addon-refund';
 import {
@@ -410,17 +411,20 @@ export class AddonsService {
     return order;
   }
 
-  // Cùng luật với handover.service.ts: vườn bị tước APPROVED không được thao tác tiếp trên đơn (chỉ còn xem).
+  // Cùng luật với handover.service.ts: vườn bị Admin từ chối không được thao tác tiếp trên đơn (chỉ còn xem).
   private async getOrderAsProvider(
     accountId: string,
     orderId: string,
     requireApproved = true,
   ) {
-    const provider = await this.providerRepo.findOne({ where: { accountId } });
+    const provider = await this.providerRepo.findOne({
+      where: { accountId },
+      relations: { account: true },
+    });
     if (!provider) {
       throw new NotFoundException('ORDER_NOT_FOUND');
     }
-    if (requireApproved && provider.verificationStatus !== 'APPROVED') {
+    if (requireApproved && !canServeAcceptedOrders(provider)) {
       throw new ForbiddenException('PROFILE_NOT_APPROVED');
     }
     const order = await this.orderRepo.findOne({

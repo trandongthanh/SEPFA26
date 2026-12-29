@@ -209,18 +209,36 @@ describe('Gói chăm sóc chi tiết (e2e)', () => {
     });
   });
 
-  it('không gửi "không gồm" / chỉ số / loại lan → vẫn tạo được (exclusions null, committedMetrics [], suitableSpecies null)', async () => {
+  it('chưa khai loại lan nào → 400 SUITABLE_SPECIES_REQUIRED, cả khi tạo lẫn khi sửa gói', async () => {
+    const { auth } = await approvedProvider();
+    const empty = {
+      ...fullPackage(),
+      suitableSpeciesCodes: [],
+      customSpeciesNames: [],
+    };
+    const created = await createPackage(auth, empty).expect(400);
+    expect(created.body.message).toBe('SUITABLE_SPECIES_REQUIRED');
+
+    const ok = await createPackage(auth, fullPackage()).expect(201);
+    const updated = await request(http)
+      .put(`${API}/providers/me/packages/${ok.body.id}`)
+      .set(auth)
+      .send(empty)
+      .expect(400);
+    expect(updated.body.message).toBe('SUITABLE_SPECIES_REQUIRED');
+  });
+
+  it('không gửi "không gồm" / chỉ số, chỉ tự nhập tên loại lan → vẫn tạo được', async () => {
     const { auth } = await approvedProvider();
     const body = fullPackage();
     delete body.exclusions;
     delete body.committedMetrics;
     delete body.suitableSpeciesCodes;
-    delete body.customSpeciesNames;
     const res = await createPackage(auth, body).expect(201);
     expect(res.body).toMatchObject({
       exclusions: null,
       committedMetrics: [],
-      suitableSpecies: null,
+      suitableSpecies: [{ code: null, name: 'Lan kiếm đột biến' }],
     });
   });
 

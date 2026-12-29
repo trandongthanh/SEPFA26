@@ -30,6 +30,7 @@ import {
 import { OrderStateService } from '../orders/order-state.service';
 import { assertTransition } from '../orders/order-status';
 import { ProviderProfile } from '../providers/entities/provider-profile.entity';
+import { canServeAcceptedOrders } from '../providers/provider-access';
 import { applyBankPayout } from './bank-payout';
 import { DisbursementsService } from './disbursements.service';
 import { SepayWebhookDto } from './dto/sepay-webhook.dto';
@@ -170,12 +171,15 @@ export class PaymentsService {
    */
   async getSecurityDepositQr(accountId: string, orderId: string) {
     // Người ngoài đơn → 404, chống IDOR (cùng luật với các route bàn giao của vườn).
-    const provider = await this.providerRepo.findOne({ where: { accountId } });
+    const provider = await this.providerRepo.findOne({
+      where: { accountId },
+      relations: { account: true },
+    });
     if (!provider) {
       throw new NotFoundException('ORDER_NOT_FOUND');
     }
-    // Vườn bị tước APPROVED không được tiếp tục bàn giao — nộp bảo đảm là bước đưa đơn vào IN_CARE.
-    if (provider.verificationStatus !== 'APPROVED') {
+    // Vườn bị Admin từ chối không được tiếp tục bàn giao — nộp bảo đảm là bước đưa đơn vào IN_CARE.
+    if (!canServeAcceptedOrders(provider)) {
       throw new ForbiddenException('PROFILE_NOT_APPROVED');
     }
     const order = await this.orderRepo.findOne({

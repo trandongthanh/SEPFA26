@@ -459,6 +459,7 @@ describe('ProvidersService — thông tin định danh hợp lệ (không lưu C
         lightMinLux: 10000,
         lightMaxLux: 20000,
       },
+      customSpeciesNames: ['Lan kiếm đột biến'],
     };
 
     const dbWith = (callerProfile: ProviderProfile | null) => {
@@ -525,7 +526,7 @@ describe('ProvidersService — thông tin định danh hợp lệ (không lưu C
       expect(pkg).not.toHaveProperty('maxDeclaredValue');
     });
 
-    it('gói chi tiết: lưu lộ trình (1 lần = null), gồm, điều kiện, môi trường; không gồm/chỉ số/loại lan bỏ trống', async () => {
+    it('gói chi tiết: lưu lộ trình (1 lần = null), gồm, điều kiện, môi trường; không gồm/chỉ số bỏ trống', async () => {
       dbWith(makeProfile({ verificationStatus: 'APPROVED' }));
       const pkg = await service.createPackage(ACCOUNT_ID, packageDto);
       expect(pkg.careSchedule).toEqual(packageDto.careSchedule);
@@ -535,9 +536,30 @@ describe('ProvidersService — thông tin định danh hợp lệ (không lưu C
       expect(pkg.careEnvironment).toEqual(packageDto.careEnvironment);
       expect(pkg.exclusions).toBeNull();
       expect(pkg.committedMetrics).toEqual([]);
-      expect(pkg.suitableSpecies).toBeNull();
+      expect(pkg.suitableSpecies).toEqual([
+        { code: null, name: 'Lan kiếm đột biến' },
+      ]);
       expect(speciesRepo.find).not.toHaveBeenCalled();
     });
+
+    it.each([
+      ['không gửi', {}],
+      ['gửi mảng rỗng', { suitableSpeciesCodes: [], customSpeciesNames: [] }],
+    ])(
+      'chưa khai loại lan nào (%s) → 400, không lưu gói',
+      async (_ten, khai) => {
+        dbWith(makeProfile({ verificationStatus: 'APPROVED' }));
+        await expect(
+          service.createPackage(ACCOUNT_ID, {
+            ...packageDto,
+            suitableSpeciesCodes: undefined,
+            customSpeciesNames: undefined,
+            ...khai,
+          }),
+        ).rejects.toThrow(new BadRequestException('SUITABLE_SPECIES_REQUIRED'));
+        expect(packageRepo.save).not.toHaveBeenCalled();
+      },
+    );
 
     it('loại lan: mã danh mục lấy tên từ danh mục, tên tự nhập lưu code null', async () => {
       dbWith(makeProfile({ verificationStatus: 'APPROVED' }));

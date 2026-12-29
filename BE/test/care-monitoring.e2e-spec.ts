@@ -292,6 +292,7 @@ describe('Giám sát cây đợt 1 (e2e)', () => {
     inclusions: ['Tưới theo lộ trình'],
     acceptanceConditions: ['Cây không thối nhũn'],
     careEnvironment: LEGACY_PLAN.careEnvironment,
+    customSpeciesNames: ['Lan rừng lạ'],
     committedMetrics: ['newShootCount', 'leafCount'],
     ...(monitoringCommitments === undefined ? {} : { monitoringCommitments }),
   });

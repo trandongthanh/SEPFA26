@@ -866,14 +866,15 @@ export class ProvidersService {
   }
 
   // Mã lan phải có trong danh mục và đang dùng; tên lấy từ danh mục (vườn không tự đặt tên cho mã).
-  // Tên tự nhập lưu code = null. Không khai gì → null (FE không hiện cảnh báo loại lan).
+  // Tên tự nhập lưu code = null. Bắt buộc khai ít nhất 1 loại khi tạo và khi sửa gói (chốt 28/12/2026); gói cũ còn
+  // null vẫn bán bình thường tới lần sửa kế tiếp.
   private async resolveSuitableSpecies(
     dto: UpsertPackageDto,
-  ): Promise<SuitableSpecies[] | null> {
+  ): Promise<SuitableSpecies[]> {
     const codes = dto.suitableSpeciesCodes ?? [];
     const customNames = dto.customSpeciesNames ?? [];
     if (codes.length === 0 && customNames.length === 0) {
-      return null;
+      throw new BadRequestException('SUITABLE_SPECIES_REQUIRED');
     }
     let fromCatalog: SuitableSpecies[] = [];
     if (codes.length > 0) {
