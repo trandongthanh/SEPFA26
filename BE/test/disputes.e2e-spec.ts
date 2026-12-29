@@ -1233,6 +1233,15 @@ describe('Tranh chấp lúc trả cây (e2e)', () => {
       customerReceives: '3824000',
       order: { status: 'COMPLETED' },
     });
+    // Hai bên cũng đọc được lý do; không lộ Admin nào phân xử.
+    for (const auth of [second.customer.auth, second.provider.auth]) {
+      const seen = await get(
+        `orders/${second.order.orderId}/dispute`,
+        auth,
+      ).expect(200);
+      expect(seen.body.resolutionNote).toBe('Cả hai cây chết do vườn bỏ tưới');
+      expect(seen.body).not.toHaveProperty('resolvedByAccountId');
+    }
     const again = await resolve(secondId, {
       plants: both,
       note: 'Xử lại',

@@ -247,6 +247,8 @@ export class PaymentClaimsService {
     return {
       id: claim.id,
       orderId: claim.serviceOrderId,
+      // Cùng giá trị với orderId: web đọc tên này để ghép phiếu với khoản tiền chưa khớp.
+      serviceOrderId: claim.serviceOrderId,
       party: claim.party,
       amount: claim.amount,
       transferredAt: claim.transferredAt,

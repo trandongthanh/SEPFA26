@@ -55,6 +55,14 @@ class TransactionAlreadyRefundedError extends Error {
 
 const PG_UNIQUE_VIOLATION = '23505';
 
+interface ShortPayment {
+  // Ai chuyển: khách (tiền đơn, dịch vụ thêm) hay vườn (tiền bảo đảm).
+  payer: 'CUSTOMER' | 'PROVIDER';
+  purpose: string;
+  received: bigint;
+  due: bigint;
+}
+
 @Injectable()
 export class PaymentsService {
   private readonly logger = new Logger(PaymentsService.name);
@@ -450,7 +458,7 @@ export class PaymentsService {
       this.logger.warn(
         `Webhook ${sepayTxnId}: đơn ${orderCode} thiếu tiền (nhận ${transferAmount}, cần ${amountDue})`,
       );
-      await this.recordPendingTransaction(
+      const recorded = await this.recordPendingTransaction(
         log,
         sepayTxnId,
         dto,
@@ -458,6 +466,14 @@ export class PaymentsService {
         order.id,
         'INSUFFICIENT_AMOUNT',
       );
+      if (recorded) {
+        await this.notifyShortPayment(order, {
+          payer: 'CUSTOMER',
+          purpose: `đơn ${orderCode}`,
+          received: transferAmount,
+          due: amountDue,
+        });
+      }
       return { success: true, ignored: 'INSUFFICIENT_AMOUNT' };
     }
 
@@ -724,7 +740,7 @@ export class PaymentsService {
       this.logger.warn(
         `Webhook ${sepayTxnId}: add-on ${addonCode} không ghi nhận được (${ignored}, nhận ${transferAmount})`,
       );
-      await this.recordPendingTransaction(
+      const recorded = await this.recordPendingTransaction(
         log,
         sepayTxnId,
         dto,
@@ -732,6 +748,14 @@ export class PaymentsService {
         orderId,
         addonUnmatchedReason(ignored),
       );
+      if (recorded && ignored === 'INSUFFICIENT_AMOUNT') {
+        await this.notifyShortPaymentByOrderId(orderId, {
+          payer: 'CUSTOMER',
+          purpose: `dịch vụ thêm "${found.title}"`,
+          received: transferAmount,
+          due: BigInt(found.price) + BigInt(found.customerFee),
+        });
+      }
       return { success: true, ignored };
     }
     if (addonOrderInfo) {
@@ -919,7 +943,7 @@ export class PaymentsService {
       this.logger.warn(
         `Webhook ${sepayTxnId}: tiền bảo đảm ${depositCode} không ghi nhận được (${ignored}, nhận ${transferAmount})`,
       );
-      await this.recordPendingTransaction(
+      const recorded = await this.recordPendingTransaction(
         log,
         sepayTxnId,
         dto,
@@ -927,6 +951,14 @@ export class PaymentsService {
         orderId,
         depositUnmatchedReason(ignored),
       );
+      if (recorded && ignored === 'INSUFFICIENT_AMOUNT') {
+        await this.notifyShortPaymentByOrderId(orderId, {
+          payer: 'PROVIDER',
+          purpose: 'tiền bảo đảm',
+          received: transferAmount,
+          due: BigInt(found.amount),
+        });
+      }
       return { success: true, ignored };
     }
     if (depositOrderInfo) {
@@ -1151,8 +1183,8 @@ export class PaymentsService {
     rawBody: Record<string, unknown>,
     serviceOrderId: string | null,
     reason: UnmatchedReason,
-  ): Promise<void> {
-    await this.dataSource.transaction(async (manager) => {
+  ): Promise<boolean> {
+    return this.dataSource.transaction(async (manager) => {
       const exists = await manager.findOne(PaymentTransaction, {
         where: { sepayTxnId },
       });
@@ -1171,7 +1203,66 @@ export class PaymentsService {
         );
       }
       await manager.update(PaymentWebhookLog, log.id, { processed: true });
+      // true = lần này mới ghi khoản tiền; SePay gửi lại chồng nhau thì false → không báo người chuyển lần 2.
+      return !exists;
     });
+  }
+
+  /**
+   * Chuyển THIẾU tiền: khoản đã vào sổ chờ Admin hoàn nhưng đơn đứng yên → báo người chuyển và Admin, không thì
+   * người chuyển tưởng đã trả xong rồi đơn tự huỷ vì quá hạn. Ví dụ cần 484.000, chuyển 460.000: phải chuyển lại đủ
+   * 484.000 trong MỘT lần (không cộng dồn), 460.000 được hoàn nguyên khoản.
+   */
+  private async notifyShortPayment(
+    order: Pick<ServiceOrder, 'id' | 'orderCode' | 'customerId' | 'providerId'>,
+    short: ShortPayment,
+  ): Promise<void> {
+    const received = `${formatVnd(short.received)}đ`;
+    const due = `${formatVnd(short.due)}đ`;
+    const base = {
+      type: 'SYSTEM_ANNOUNCEMENT' as const,
+      refEntity: 'ORDER' as const,
+      refId: order.id,
+      metadata: {
+        event: 'PAYMENT_INSUFFICIENT',
+        orderId: order.id,
+        orderCode: order.orderCode,
+        received: short.received.toString(),
+        due: short.due.toString(),
+      },
+    };
+    const toPayer = {
+      ...base,
+      title: `Đơn ${order.orderCode}: chuyển thiếu tiền`,
+      body: `Hệ thống nhận được ${received} cho ${short.purpose}, cần đủ ${due} trong một lần chuyển. Khoản này chưa được tính. Vui lòng chuyển lại đủ ${due}; ${received} đã chuyển sẽ được quản trị viên hoàn lại.`,
+    };
+    if (short.payer === 'CUSTOMER') {
+      await this.notifications?.notifyOrderCustomerSafe(order, toPayer);
+    } else {
+      await this.notifications?.notifyOrderProviderSafe(order, toPayer);
+    }
+    await this.notifications?.notifyAdminsSafe({
+      ...base,
+      title: `Tiền chuyển thiếu, đơn ${order.orderCode}`,
+      body: `${short.payer === 'CUSTOMER' ? 'Khách' : 'Nhà vườn'} chuyển ${received} cho ${short.purpose}, cần ${due}. Khoản này đang chờ hoàn ở mục Tiền chưa khớp.`,
+    });
+  }
+
+  private async notifyShortPaymentByOrderId(
+    orderId: string,
+    short: ShortPayment,
+  ): Promise<void> {
+    try {
+      const order = await this.orderRepo.findOne({ where: { id: orderId } });
+      if (order) {
+        await this.notifyShortPayment(order, short);
+      }
+    } catch (err) {
+      // Tiền đã ghi sổ xong: không để lỗi lúc báo làm webhook trả 500.
+      this.logger.warn(
+        `Không báo được chuyển thiếu tiền của đơn ${orderId}: ${String(err)}`,
+      );
+    }
   }
 
   // "Còn phải trả" = Σ (amount + customer_fee) của component PENDING — một nguồn sự thật duy nhất,

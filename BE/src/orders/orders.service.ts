@@ -641,6 +641,21 @@ export class OrdersService {
 
     // Tên cây + phiên NHẬN cây mới nhất: nạp gộp một lần cho cả trang, không truy vấn từng đơn.
     const ids = data.map((order) => order.id);
+    // Gói đã bị vườn xoá (xoá mềm) không theo được câu nối ở trên → nạp riêng tên, đơn cũ vẫn hiện đúng gói.
+    const deletedPackageIds = data
+      .filter((order) => !order.servicePackage)
+      .map((order) => order.servicePackageId);
+    const deletedPackages =
+      deletedPackageIds.length > 0
+        ? await this.packageRepo.find({
+            where: { id: In(deletedPackageIds) },
+            select: { id: true, name: true },
+            withDeleted: true,
+          })
+        : [];
+    const deletedPackageOf = new Map(
+      deletedPackages.map((pkg) => [pkg.id, { id: pkg.id, name: pkg.name }]),
+    );
     const [plants, handovers] =
       ids.length > 0
         ? await Promise.all([
@@ -682,8 +697,14 @@ export class OrdersService {
       // abandonedByAccountId: id tài khoản Admin chốt "khách bỏ cây" — không đưa ra cho khách / vườn.
       data: data.map(({ customer, provider, ...listed }) => {
         const { abandonedByAccountId: _abandonedBy, ...order } = listed;
+        // App và web đọc servicePackage.name ở thẻ đơn.
+        const servicePackage =
+          order.servicePackage ??
+          deletedPackageOf.get(order.servicePackageId) ??
+          null;
         return {
           ...order,
+          servicePackage,
           customer: customer
             ? {
                 id: customer.id,
@@ -698,7 +719,7 @@ export class OrdersService {
                 address: provider.address,
               }
             : null,
-          servicePackageName: order.servicePackage?.name ?? null,
+          servicePackageName: servicePackage?.name ?? null,
           customerName: customer?.account?.fullName ?? null,
           gardenName: provider?.displayName ?? null,
           // Tên các cây của đơn (thẻ đơn hiện được, ô tìm cũng tìm theo tên cây).
@@ -803,35 +824,48 @@ export class OrdersService {
     }
 
     const plantIds = order.plants.map((plant) => plant.id);
-    const [photos, negotiation, agreement, handover, customer, provider] =
-      await Promise.all([
-        plantIds.length > 0
-          ? this.photoRepo
-              .createQueryBuilder('photo')
-              .where('photo.plant_id IN (:...plantIds)', { plantIds })
-              .orderBy('photo.created_at', 'ASC')
-              .getMany()
-          : Promise.resolve([]),
-        this.dataSource
-          .getRepository(Negotiation)
-          .findOne({ where: { serviceOrderId: order.id } }),
-        this.dataSource
-          .getRepository(ServiceAgreement)
-          .findOne({ where: { serviceOrderId: order.id } }),
-        // Luôn là phiên NHẬN cây (IN) — trước đây không lọc chiều, có phiên trả thì trả nhầm.
-        this.dataSource.getRepository(Handover).findOne({
-          where: { serviceOrderId: order.id, handoverType: 'IN' },
-          order: { createdAt: 'DESC' },
-        }),
-        this.customerRepo.findOne({
-          where: { id: order.customerId },
-          relations: { account: true },
-        }),
-        this.providerRepo.findOne({
-          where: { id: order.providerId },
-          relations: { account: true },
-        }),
-      ]);
+    const [
+      photos,
+      negotiation,
+      agreement,
+      handover,
+      customer,
+      provider,
+      servicePackage,
+    ] = await Promise.all([
+      plantIds.length > 0
+        ? this.photoRepo
+            .createQueryBuilder('photo')
+            .where('photo.plant_id IN (:...plantIds)', { plantIds })
+            .orderBy('photo.created_at', 'ASC')
+            .getMany()
+        : Promise.resolve([]),
+      this.dataSource
+        .getRepository(Negotiation)
+        .findOne({ where: { serviceOrderId: order.id } }),
+      this.dataSource
+        .getRepository(ServiceAgreement)
+        .findOne({ where: { serviceOrderId: order.id } }),
+      // Luôn là phiên NHẬN cây (IN) — trước đây không lọc chiều, có phiên trả thì trả nhầm.
+      this.dataSource.getRepository(Handover).findOne({
+        where: { serviceOrderId: order.id, handoverType: 'IN' },
+        order: { createdAt: 'DESC' },
+      }),
+      this.customerRepo.findOne({
+        where: { id: order.customerId },
+        relations: { account: true },
+      }),
+      this.providerRepo.findOne({
+        where: { id: order.providerId },
+        relations: { account: true },
+      }),
+      this.packageRepo.findOne({
+        where: { id: order.servicePackageId },
+        select: { id: true, name: true },
+        // Vườn xoá gói (xoá mềm) thì đơn đang chạy vẫn phải hiện đúng tên gói.
+        withDeleted: true,
+      }),
+    ]);
     const signatures = agreement
       ? await this.agreementSignatureRepo.find({
           where: { agreementId: agreement.id, signPhase: 'ONLINE' },
@@ -928,6 +962,10 @@ export class OrdersService {
     const { abandonedByAccountId: _abandonedBy, ...orderView } = order;
     return {
       ...orderView,
+      // Tên gói để app / web hiện đúng gói đã đặt; số ngày, giá, tần suất đọc ở các cột *Snapshot của đơn.
+      servicePackage: servicePackage
+        ? { id: servicePackage.id, name: servicePackage.name }
+        : null,
       // Các mốc giờ để app hiện đồng hồ đếm. Ba hạn chờ rỗng với đơn tạo trước khi có luật hạn.
       // freeCancelUntil: khách huỷ đơn đã thanh toán miễn phí tới mốc này (giờ hẹn − 3 giờ);
       // noShowFrom: từ mốc này (giờ hẹn + 30 phút) mới báo được "vườn không tới" / "khách vắng nhà".
@@ -1316,7 +1354,10 @@ export class OrdersService {
           where: { agreementId: agreement.id },
           order: { signedAt: 'ASC' },
         }),
-        this.packageRepo.findOne({ where: { id: order.servicePackageId } }),
+        this.packageRepo.findOne({
+          where: { id: order.servicePackageId },
+          withDeleted: true, // gói đã bị vườn xoá vẫn phải có tên trong hợp đồng
+        }),
       ]);
 
     if (!customer || !provider) {

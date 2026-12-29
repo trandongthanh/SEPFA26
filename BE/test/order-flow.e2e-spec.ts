@@ -193,6 +193,47 @@ describe('Order flow DRAFT → IN_CARE (e2e)', () => {
     expect(days).toBe(30);
   });
 
+  it('chi tiết đơn trả đúng tên gói đã đặt cho cả khách và vườn', async () => {
+    const c = await setup();
+    await submit(c);
+    for (const auth of [c.customer.auth, c.provider.auth]) {
+      const res = await request(http)
+        .get(`${API}/orders/${c.order.orderId}`)
+        .set(auth)
+        .expect(200);
+      expect(res.body.servicePackage).toEqual({
+        id: c.provider.packageId,
+        name: 'Gói thường',
+      });
+    }
+  });
+
+  it('vườn xoá gói khi đơn còn chạy → chi tiết đơn và danh sách vẫn hiện tên gói', async () => {
+    const c = await setup();
+    await submit(c);
+    await request(http)
+      .delete(`${API}/providers/me/packages/${c.provider.packageId}`)
+      .set(c.provider.auth)
+      .expect((res) => expect(res.status).toBeLessThan(300));
+
+    const detail = await request(http)
+      .get(`${API}/orders/${c.order.orderId}`)
+      .set(c.customer.auth)
+      .expect(200);
+    expect(detail.body.servicePackage).toEqual({
+      id: c.provider.packageId,
+      name: 'Gói thường',
+    });
+    const list = await request(http)
+      .get(`${API}/orders`)
+      .set(c.customer.auth)
+      .expect(200);
+    expect(list.body.data[0]).toMatchObject({
+      servicePackage: { id: c.provider.packageId, name: 'Gói thường' },
+      servicePackageName: 'Gói thường',
+    });
+  });
+
   it('vườn REJECT → REJECTED, sau đó ACCEPT bị 409', async () => {
     const c = await setup();
     await submit(c);

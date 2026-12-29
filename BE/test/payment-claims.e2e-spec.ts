@@ -295,6 +295,7 @@ describe('Phiếu báo đã chuyển tiền + hoàn kèm phiếu + biên lai (e2
       const row = filtered.data.find((x: Row) => x.id === lan.id);
       expect(row).toMatchObject({
         orderId: id,
+        serviceOrderId: id,
         orderCode: c.order.orderCode,
         party: 'CUSTOMER',
         submittedBy: { accountId: c.customer.accountId },

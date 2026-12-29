@@ -43,6 +43,7 @@ export class ResolveDisputeDto {
   plants!: DisputePlantVerdictDto[];
 
   @ApiProperty({
+    description: 'Lý do kết luận. Khách và vườn đều đọc được sau khi phân xử',
     example:
       'Biên bản nhận ghi cây A khoẻ, không cờ rủi ro; báo cáo kỳ 2–4 không có ảnh cây A. Kết luận vườn làm chết cây.',
   })
